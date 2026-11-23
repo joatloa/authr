@@ -292,14 +292,11 @@ pub async fn verify_password<D: AuthDatabase + 'static>(
     let body = body.into_inner();
 
     // ----- Find authenticated user
-    let authenticated = req
-        .extensions()
-        .get::<AuthenticatedSession>()
-        .cloned()
-        .ok_or_else(|| {
-            tracing::warn!("Verify Password: No authenticated session found");
-            AuthrError::InvalidCredentials
-        })?;
+    let extensions = req.extensions();
+    let authenticated = extensions.get::<AuthenticatedSession>().ok_or_else(|| {
+        tracing::warn!("Verify Password: No authenticated session found");
+        AuthrError::InvalidCredentials
+    })?;
 
     // ----- Verify password
     let credential = ctx
