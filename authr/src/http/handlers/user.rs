@@ -281,7 +281,8 @@ pub async fn delete_user<D: AuthDatabase + 'static>(
             return Ok(HttpResponse::BadRequest().json(json!({"message": "Password is required"})));
         };
 
-        if ctx.is_password_vaild(&password) || !ctx.verify_password(password, password_hash).await?
+        if password.len() > ctx.config().email_and_password.max_password_length
+            || !ctx.verify_password(password, password_hash).await?
         {
             tracing::warn!(user_id = %user_id, "User deletion rejected: invalid password");
             return Err(AuthrError::InvalidPassword);
