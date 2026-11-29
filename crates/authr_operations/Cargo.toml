@@ -1,0 +1,32 @@
+[package]
+name = "authr_operations"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Framework-independent authentication use cases for authr."
+readme = "./README.md"
+exclude = [
+    "/tests/**"
+]
+
+[dependencies]
+authr_core = { workspace = true }
+authr_common = { workspace = true }
+authr_oauth = { workspace = true }
+
+chrono = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tracing = { workspace = true }
+url = { workspace = true }
+uuid = { workspace = true }
+
+[dev-dependencies]
+authr_database = { workspace = true, default-features = false, features = ["redb"] }
+async-trait = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+mockito = { workspace = true }
+reqwest = { workspace = true }

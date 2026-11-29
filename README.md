@@ -1,115 +1,235 @@
 # authr
 
-**A flexible authentication library for Rust applications.**
+**A modular authentication library for Rust applications.**
 
-`authr` is an authentication library built with Rust, Actix Web, and Diesel. It provides email-and-password authentication, OAuth 2.0 integrations, session management, and database persistence.
+`authr` is a Rust authentication library designed to provide the building blocks for authentication without tying the core authentication logic to a web framework or a specific database.
 
-The goal is to provide a flexible authentication foundation that can be integrated into Rust applications without having to implement authentication infrastructure from scratch.
+The project is split into focused crates:
+
+| Crate              | Responsibility                                                                           |
+| ------------------ | ---------------------------------------------------------------------------------------- |
+| `authr`            | Convenience facade and Actix Web server integration                                      |
+| `authr_common`     | Shared domain types                                                                      |
+| `authr_core`       | Configuration, runtime context, cryptography, storage abstraction, and database contract |
+| `authr_oauth`      | OAuth 2.0 and OpenID Connect clients and provider abstractions                           |
+| `authr_operations` | Framework-independent authentication operations                                          |
+| `authr_database`   | Database implementations                                                                 |
+| `authr_http`       | Actix Web handlers, routes, cookies, and middleware                                      |
+
+The core, oauth, common and operation crates can be used independently of the Actix and Diesel/Redb integration.
 
 ## Features
 
-- **Email and password authentication** — sign-up and sign-in with Argon2 password hashing.
-- **OAuth 2.0** — authentication through external OAuth providers.
-- **Session management** — create, validate, update, and revoke user sessions.
-- **Database persistence** — Diesel-powered storage with connection pooling.
-- **Multiple database backends** — MySQL, PostgreSQL, and SQLite.
-- **Actix Web integration** — HTTP routes and session middleware.
-- **Secure token handling** — cryptographic hashing and secret derivation.
+### Authentication
+
+- Email and password sign-up and sign-in.
+- Argon2 password hashing.
+- Password reset flows.
+- Optional email verification, including configurable delivery integrations.
+- OAuth 2.0 sign-in using authorization-code flow and PKCE.
+- OpenID Connect discovery, ID token validation, and provider logout support.
+
+### User and account management
+
+- Update user profile information.
+- Delete user accounts, with optional verification-email integration.
+- Link and unlink social accounts.
+- Configure account-linking policies, including trusted providers and email matching rules.
+- List linked accounts and retrieve or refresh provider access tokens.
+
+### Session management
+
+- Create and validate sessions.
+- Configurable session lifetime and refresh behavior.
+- List active sessions.
+- Revoke one session, all sessions, or all other sessions.
+- Session freshness checks for sensitive operations.
+
+### Security and infrastructure
+
+- Hashed session tokens and derived application secrets.
+- Optional encryption of persisted OAuth tokens.
+- CSRF and origin protection in the HTTP integration.
+- Configurable rate limiting, including per-route rules.
+- Actix Web integration with a configurable route prefix.
+
+### Database support
+
+- In-memory `redb` backend for development and testing.
+- Diesel-backed MySQL, PostgreSQL, and SQLite backends.
+- Database migrations for the SQL backends.
 
 ## Installation
 
-Add `authr` to your `Cargo.toml`:
+Add the facade crate to your `Cargo.toml`.
 
-```
+The default features enable the Actix Web integration and the in-memory `redb` backend:
+
+```toml
 [dependencies]
 authr = "0.1"
 ```
 
-By default, the MySQL backend is enabled.
+### Choosing a database backend
 
-### Database backends
+Disable default features when selecting a Diesel backend. Enable `http` for the Actix integration and the database feature you want:
 
-You can choose a different database backend using Cargo features.
+```toml
+# MySQL
+authr = { version = "0.1", default-features = false, features = ["http", "mysql"] }
 
-| Backend    | Feature           |
-| ---------- | ----------------- |
-| MySQL      | `mysql` (default) |
-| PostgreSQL | `postgres`        |
-| SQLite     | `sqlite`          |
+# PostgreSQL
+authr = { version = "0.1", default-features = false, features = ["http", "postgres"] }
 
-To use PostgreSQL:
-
-```
-[dependencies]
-authr = { version = "0.1", default-features = false, features = ["postgres"] }
+# SQLite
+authr = { version = "0.1", default-features = false, features = ["http", "sqlite"] }
 ```
 
-To use SQLite:
+The `redb` backend is enabled by default. It is an in-memory backend and is best suited to development, tests, and benchmarks rather than durable application data.
 
-```
-[dependencies]
-authr = { version = "0.1", default-features = false, features = ["sqlite"] }
+## Quick start
+
+This example starts Authr with the default in-memory backend:
+
+```rust
+use std::{error::Error, sync::Arc};
+
+use authr::{
+    core::config::AuthrConfig,
+    database::redb::RedbDatabase,
+    server::{create_context, run_authr},
+};
+
+#[actix_web::main]
+async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
+    let secret = std::env::var("AUTHR_SECRET")?;
+
+    let config = AuthrConfig::new(
+        "My Application",
+        "http://127.0.0.1:6767",
+        secret,
+    );
+
+    let database = Arc::new(RedbDatabase::new()?);
+    let context = create_context(config, database).await?;
+
+    run_authr(context, ("127.0.0.1", 6767)).await?;
+
+    Ok(())
+}
 ```
 
-Select one database backend at a time.
+Set `AUTHR_SECRET` to a secret containing at least 32 bytes. For production deployments, use a securely generated secret and a persistent database backend.
+
+The example above uses `redb`. For a SQL backend, initialize the selected adapter and pass it to `create_context` in the same way:
+
+```rust
+use std::sync::Arc;
+
+use authr::{
+    core::config::AuthrConfig,
+    database::diesel::DieselDatabase,
+    server::{create_context, run_authr},
+};
+
+// Inside an async function:
+let config = AuthrConfig::new("My Application", base_url, secret);
+let database = Arc::new(DieselDatabase::from_url(&database_url).await?);
+let context = create_context(config, database).await?;
+
+run_authr(context, ("127.0.0.1", 6767)).await?;
+```
+
+The database is initialized separately and supplied when creating the context. `run_authr` receives the initialized context and takes care of attaching it to the Actix application, configuring the HTTP routes and middleware, and starting the server.
+
+For more examples, see the [examples directory](./examples).
 
 ## Configuration
 
-`authr` provides an `AuthrConfig` configuration structure for controlling authentication behavior.
+Create an `AuthrConfig` with:
 
-Configuration includes:
+```rust
+let config = AuthrConfig::new(
+    "My Application",
+    "https://example.com",
+    secret,
+);
+```
 
-- Application name
-- Base URL and authentication route prefix
-- Database connection URL
-- Application secret
-- Email-and-password authentication settings
-- Social authentication providers
-- Logging configuration
+The default authentication route prefix is `/api/auth`. The configuration exposes settings for:
 
-The default authentication route prefix is `/api/auth`.
+- Email and password authentication, including password length limits, sign-up behavior, email-verification requirements, and password-reset token lifetime.
+- Email verification, including token lifetime, automatic sign-in after verification, and whether verification messages are sent on sign-up or sign-in.
+- Sessions, including expiration, refresh age, and freshness requirements.
+- Account linking, including implicit linking, trusted providers, unlinking policy, and OAuth token encryption.
+- User account deletion and its verification-token lifetime.
+- Global and custom HTTP rate limits.
+- Social authentication providers.
 
-## Authentication
+Email delivery is application-integrated. Implement the relevant sender trait and configure it for the feature you enable; Authr does not require a particular email provider.
 
-### Email and password
+For example, the available integration traits include `EmailVerificationSender`, `PasswordResetSender`, and `DeleteAccountVerificationSender`.
 
-`authr` supports account registration and email-based sign-in.
+## HTTP endpoints
 
-Passwords are hashed using Argon2 rather than being stored in plaintext. Authentication operations also support session creation and management.
+With the default route prefix (`/api/auth`), the Actix integration exposes the following routes.
 
-### OAuth 2.0
+| Area               | Endpoint                   | Method |
+| ------------------ | -------------------------- | ------ |
+| Authentication     | `/sign-up`                 | `POST` |
+| Authentication     | `/sign-in/email`           | `POST` |
+| Authentication     | `/sign-in/social`          | `POST` |
+| Authentication     | `/callback/{provider}`     | `GET`  |
+| Authentication     | `/sign-out`                | `POST` |
+| Authentication     | `/get-session`             | `GET`  |
+| Password           | `/request-password-reset`  | `POST` |
+| Password           | `/reset-password/{token}`  | `GET`  |
+| Password           | `/reset-password`          | `POST` |
+| Email verification | `/send-verification-email` | `POST` |
+| Email verification | `/verify-email`            | `GET`  |
+| User               | `/update-user`             | `POST` |
+| User               | `/delete-user`             | `POST` |
+| Password           | `/verify-password`         | `POST` |
+| Password           | `/change-password`         | `POST` |
+| Password           | `/set-password`            | `POST` |
+| Accounts           | `/list-accounts`           | `GET`  |
+| Accounts           | `/get-access-token`        | `POST` |
+| Accounts           | `/refresh-token`           | `POST` |
+| Accounts           | `/account-info`            | `GET`  |
+| Accounts           | `/link-account`            | `POST` |
+| Accounts           | `/unlink-account`          | `POST` |
+| Sessions           | `/list-sessions`           | `GET`  |
+| Sessions           | `/revoke-session`          | `POST` |
+| Sessions           | `/revoke-sessions`         | `POST` |
+| Sessions           | `/revoke-other-sessions`   | `POST` |
 
-External authentication providers can be configured through the social provider configuration.
+Routes that operate on an existing user account require an authenticated session. Sensitive operations may additionally require a fresh session.
 
-OAuth authentication handles the authorization flow, authorization-code exchange, access-token refresh, and retrieval of provider user information.
+## Using the crates independently
 
-The library currently includes Google as an OAuth provider.
+The facade is optional. Applications can depend on individual crates when they need more control over integration:
 
-## Database
+- Use `authr_core` for configuration, runtime context, cryptography, storage, and the `AuthDatabase` contract.
+- Use `authr_database` for the supplied database adapters.
+- Use `authr_operations` to call authentication use cases without going through HTTP handlers.
+- Use `authr_http` when integrating the handlers and middleware into an existing Actix Web application.
+- Use `authr_oauth` to work directly with the OAuth 2.0 and OpenID Connect abstractions.
 
-Database operations are handled through Diesel.
+## Future features
 
-Supported backends:
+The following capabilities are not implemented yet and are planned or under consideration:
 
-- MySQL
-- PostgreSQL
-- SQLite
+- **Email address changes** — allow an authenticated user to request an email change, verify ownership of the new address, and apply the change only after confirmation. The sender integration has been sketched, but the complete flow and HTTP endpoints are not implemented.
+- **Custom user fields** — support application-defined user fields without requiring changes to Authr's built-in user model and database schema.
+- **More built-in OAuth/OIDC providers** — expand the set of ready-to-use providers beyond Google. Custom providers can already be supplied through the provider abstraction.
+- **Additional web-framework integrations** — provide integrations beyond the current Actix Web adapter.
 
-The library provides persistence for:
-
-- Users
-- Accounts
-- Sessions
-- Verifications
-
-Database migrations are included in the crate and are initialized by the database adapter.
+This list describes future work, not functionality available in the current release.
 
 ## Documentation
 
-API documentation is available on [docs.rs](https://docs.rs/authr).
-
-For installation and source code, visit the [GitHub repository](https://github.com/joatloa/authr).
+- API documentation: [docs.rs/authr](https://docs.rs/authr)
 
 ## License
 
-This project is licensed under the MIT License.
+This project is licensed under the MIT License. See [LICENSE](LICENSE).

@@ -1,14 +1,20 @@
+
 use std::{env, error::Error};
 
-use authr::core::auth::{AuthrConfig, EmailAndPassword, SocialProviders, run_authr};
 use dotenvy::dotenv;
 use tracing_subscriber::EnvFilter;
+
+use authr::{
+    core::config::AuthrConfig,
+    database::diesel::DieselDatabase,
+    oauth::SocialProviders,
+    server::{create_context, run_authr},
+};
 
 #[actix_web::main]
 async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
     dotenv().ok();
 
-    // ----- Tracing
     tracing_subscriber::fmt()
         .with_env_filter(
             EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
@@ -16,19 +22,20 @@ async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
         .init();
 
     // ----- Configuration
-    let config = AuthrConfig {
-        app_name: "Mysql Test".to_string(),
-        base_url: "http://127.0.0.1:6767".into(),
-        base_path: "/api/auth".to_string(),
-        secret: env::var("SECRET").expect("error: SECRET must be set"),
-        database_url: env::var("DATABASE_URL").expect("error: DATABASE_URL must be set"),
-        email_and_password: EmailAndPassword::default(),
-        social_providers: SocialProviders::new(vec![]),
-        disable_logs: false,
-    };
+    let mut auth_config = AuthrConfig::new(
+        "Mysql Test",
+        "http://127.0.0.1:6767",
+        env::var("SECRET").expect("SECRET must be set"),
+    );
 
-    // ----- Start Authr
-    run_authr(config).await?;
+    // ----- Database
+    let database_url = env::var("DATABASE_URL").expect("DATABASE_URL must be set");
+    let database = DieselDatabase::from_url(&database_url).await?;
+
+    // ----- Context and Server
+    let context = create_context(auth_config, database).await?;
+
+    run_authr(context, (127.0.0.1, 6767)).await?;
 
     Ok(())
 }

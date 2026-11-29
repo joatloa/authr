@@ -1,0 +1,66 @@
+[package]
+name = "authr_database"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Database implementations for authr."
+readme = "./README.md"
+exclude = [
+    "/tests/**"
+]
+
+[dependencies]
+authr_common = { workspace = true }
+authr_core = { workspace = true }
+
+# Database
+diesel = { workspace = true, optional = true }
+diesel_async = { workspace = true, optional = true, features = ["deadpool", "migrations"] }
+diesel_migrations = { workspace = true, optional = true }
+redb = { workspace = true, optional = true }
+
+# Async
+async-trait = { workspace = true }
+
+# Serialization
+serde = { workspace = true }
+serde_json = { workspace = true, optional = true }
+
+# Utilities
+uuid = { workspace = true }
+chrono = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+
+[features]
+default = ["redb"]
+
+redb = ["dep:redb", "dep:serde_json"]
+
+mysql = [
+    "dep:diesel",
+    "dep:diesel_async",
+    "dep:diesel_migrations",
+    "diesel/mysql",
+    "diesel_async/mysql",
+]
+
+postgres = [
+    "dep:diesel",
+    "dep:diesel_async",
+    "dep:diesel_migrations",
+    "diesel/postgres",
+    "diesel_async/postgres",
+]
+
+sqlite = [
+    "dep:diesel",
+    "dep:diesel_async",
+    "dep:diesel_migrations",
+    "diesel/sqlite",
+    "diesel_async/sqlite",
+]

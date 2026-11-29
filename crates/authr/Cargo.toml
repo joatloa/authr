@@ -1,0 +1,58 @@
+[package]
+name = "authr"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "A flexible authentication library for Rust applications, with OAuth 2.0, OpenID Connect, and database integrations."
+repository.workspace = true
+documentation = "https://docs.rs/authr"
+readme = "./README.md"
+keywords = ["authentication", "auth", "oauth", "actix", "diesel"]
+categories = ["authentication", "web-programming", "database"]
+exclude = ["/benches/**"]
+
+[dependencies]
+authr_common = { workspace = true }
+authr_core = { workspace = true }
+authr_operations = { workspace = true }
+authr_database = { workspace = true, optional = true }
+authr_http = { workspace = true, optional = true }
+authr_oauth = { workspace = true, optional = true }
+actix-web = { workspace = true, optional = true }
+
+[dev-dependencies]
+chrono = { workspace = true }
+criterion = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread"] }
+uuid = { workspace = true }
+
+[features]
+default = ["http", "redb"]
+
+http = ["dep:actix-web", "dep:authr_http", "oauth"]
+
+oauth = ["dep:authr_oauth"]
+
+database = ["dep:authr_database"]
+redb = ["database", "authr_database/redb"]
+mysql = ["database", "authr_database/mysql"]
+postgres = ["database", "authr_database/postgres"]
+sqlite = ["database", "authr_database/sqlite"]
+
+[[bench]]
+name = "store"
+harness = false
+required-features = ["redb"]
+
+[[bench]]
+name = "auth"
+harness = false
+required-features = ["redb", "http"]
+
+[[bench]]
+name = "middleware"
+harness = false
+required-features = ["redb", "http"]

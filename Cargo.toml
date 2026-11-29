@@ -1,7 +1,77 @@
 [workspace]
 resolver = "2"
-members = ["authr","examples/mysql"]
+members = [
+    "crates/authr",
+    "crates/authr_common",
+    "crates/authr_core",
+    "crates/authr_database",
+    "crates/authr_http",
+    "crates/authr_operations",
+    "crates/authr_oauth",
+    "examples/mysql",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+authors = ["joatloa"]
+license = "MIT"
+repository = "https://github.com/joatloa/authr"
 
 [workspace.dependencies]
+# Internal crates
+authr_core = { path = "crates/authr_core", version = "0.1.0" }
+authr_common = { path = "crates/authr_common", version = "0.1.0" }
+authr_database = { path = "crates/authr_database", version = "0.1.0", default-features = false }
+authr_http = { path = "crates/authr_http", version = "0.1.0" }
+authr_operations = { path = "crates/authr_operations", version = "0.1.0" }
+authr_oauth = { path = "crates/authr_oauth", version = "0.1.0" }
+
+# HTTP
 actix-web = "4"
-diesel = { version = "2.4.0", features = ["mysql"] }
+
+# Database
+diesel = { version = "2.4.0", default-features = false, features = ["chrono"] }
+diesel_async = { package = "diesel-async", version = "0.10.0", default-features = false }
+diesel_migrations = "2.4.0"
+redb = "4.5"
+
+# Async
+tokio = { version = "1", features = ["sync"] }
+async-trait = "0.1"
+
+# Serialization
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# Cryptography
+argon2 = "0.5"
+rand = "0.8"
+hmac = "0.13"
+sha2 = "0.11.1"
+base64 = "0.22"
+hkdf = "0.13"
+chacha20poly1305 = "0.10"
+
+# HTTP client
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+mockito = "1"
+
+# OAuth / OIDC
+oauth2 = "5"
+openidconnect = "~4.0.1"
+
+# Identifiers
+uuid = { version = "1", features = ["v4", "serde"] }
+
+# Utilities
+chrono = { version = "0.4", features = ["serde"] }
+url = { version = "2.5", features = ["serde"] }
+email_address = "0.2.9"
+thiserror = "2"
+tracing = "0.1.44"
+
+# Development
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+criterion = { version = "0.7", features = ["async_tokio"] }

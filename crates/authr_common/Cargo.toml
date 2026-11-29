@@ -1,0 +1,16 @@
+[package]
+name = "authr_common"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Shared domain types for the authr crates."
+readme = "./README.md"
+
+[dependencies]
+chrono = { workspace = true }
+rand = { workspace = true }
+serde = { workspace = true }
+uuid = { workspace = true }
