@@ -14,3 +14,6 @@ chrono = { workspace = true }
 rand = { workspace = true }
 serde = { workspace = true }
 uuid = { workspace = true }
+
+[package.metadata.workspaces]
+independent = true

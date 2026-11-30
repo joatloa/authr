@@ -13,6 +13,8 @@ use authr_operations::auth::{
 mod common;
 use common::oauth::MockOAuth;
 
+use crate::common::log::init_tracing;
+
 // -------------------- Constants --------------------
 
 const CALLBACK_URL: &str = "https://app.example.com/dashboard";
@@ -60,6 +62,8 @@ fn metadata() -> MetadataConfig {
 
 #[tokio::test]
 async fn sign_in_social_returns_authorization_url_and_browser_binding() {
+    init_tracing();
+
     // ----- Setup
     let oauth = MockOAuth::new().await;
     let ctx = oauth.create_context().await;
@@ -96,6 +100,8 @@ async fn sign_in_social_returns_authorization_url_and_browser_binding() {
 
 #[tokio::test]
 async fn sign_in_social_rejects_unknown_provider() {
+    init_tracing();
+
     // ----- Setup
     let oauth = MockOAuth::new().await;
     let ctx = oauth.create_context().await;
@@ -117,6 +123,8 @@ async fn sign_in_social_rejects_unknown_provider() {
 
 #[tokio::test]
 async fn callback_authenticates_user_and_creates_account_and_session() {
+    init_tracing();
+
     // ----- Setup
     let oauth = MockOAuth::new().await;
     let ctx = oauth.create_context().await;
@@ -176,6 +184,8 @@ async fn callback_authenticates_user_and_creates_account_and_session() {
 
 #[tokio::test]
 async fn callback_rejects_invalid_browser_binding_without_consuming_state() {
+    init_tracing();
+
     // ----- Setup
     let oauth = MockOAuth::new().await;
     let ctx = oauth.create_context().await;
@@ -219,6 +229,8 @@ async fn callback_rejects_invalid_browser_binding_without_consuming_state() {
 
 #[tokio::test]
 async fn callback_returns_error_when_token_exchange_fails() {
+    init_tracing();
+
     // ----- Setup
     let oauth = MockOAuth::with_responses(400, r#"{"error":"invalid_grant"}"#, 200, r#"{}"#).await;
     let ctx = oauth.create_context().await;
@@ -250,6 +262,8 @@ async fn callback_returns_error_when_token_exchange_fails() {
 
 #[tokio::test]
 async fn callback_rejects_unverified_provider_email() {
+    init_tracing();
+
     // ----- Setup
     let oauth = MockOAuth::with_responses(
         200,

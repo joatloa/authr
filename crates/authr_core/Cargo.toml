@@ -35,3 +35,6 @@ thiserror = { workspace = true }
 email_address = { workspace = true }
 tracing = { workspace = true }
 url = { workspace = true }
+
+[package.metadata.workspaces]
+independent = true

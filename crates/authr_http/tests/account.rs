@@ -1,104 +1,15 @@
-use actix_web::{App, http::header, test as actix_test, web};
-use chrono::Duration;
+use actix_web::{http::StatusCode, test as actix_test};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use authr_common::types::{Account, Session, User};
-use authr_core::context::AuthrContext;
-use authr_database::redb::RedbDatabase;
-use authr_http::{middleware::rate_limit::RateLimiter, router};
-
 mod common;
-
-use common::{
-    create_context,
+use crate::common::{
+    AUTH_BASE_PATH, auth_request, create_context, create_session_for_user_id,
+    create_social_account, create_user,
     log::init_tracing,
     oauth::{ACCESS_TOKEN, MockOAuth},
+    post_auth_request, unauthenticated_request,
 };
-
-// -------------------- Constants --------------------
-
-const AUTH_BASE_PATH: &str = "/api/auth";
-const REQUEST_ORIGIN: &str = "https://auth.example.com";
-const SESSION_COOKIE: &str = "authr_session";
-
-// -------------------- Helpers --------------------
-
-/// Creates a user and an authenticated session in the test database.
-async fn create_user_and_session(ctx: &AuthrContext<RedbDatabase>) -> (User, Session) {
-    let user = User::new(
-        "Test User".to_owned(),
-        "user@example.com".to_owned(),
-        true,
-        None,
-    );
-
-    ctx.store().create_user(user.clone()).await.unwrap();
-
-    let session = Session::new(user.id, None, None);
-    let session = ctx
-        .store()
-        .create_session(session, Duration::days(1))
-        .await
-        .unwrap();
-
-    (user, session)
-}
-
-/// Creates a social account belonging to the specified user.
-async fn create_social_account(
-    ctx: &AuthrContext<RedbDatabase>,
-    user_id: Uuid,
-    account_id: &str,
-    access_token: Option<&str>,
-    refresh_token: Option<&str>,
-) -> Account {
-    let account = Account::new_social(
-        user_id,
-        "test".to_owned(),
-        account_id.to_owned(),
-        access_token.map(str::to_owned),
-        refresh_token.map(str::to_owned),
-        None,
-        None,
-        Some("profile email".to_owned()),
-        None,
-    );
-
-    ctx.store().create_account(account).await.unwrap()
-}
-
-/// Builds the application with the authentication router configured.
-
-macro_rules! init_app {
-    ($context:expr) => {{
-        let ctx = web::Data::new($context);
-
-        let limiter = RateLimiter::new(
-            ctx.config().rate_limit.clone(),
-            ctx.config().base_path.clone(),
-        );
-
-        actix_test::init_service(
-            App::new()
-                .app_data(ctx.clone())
-                .app_data(web::Data::new(limiter))
-                .service(web::scope(AUTH_BASE_PATH).configure(router::config::<RedbDatabase>)),
-        )
-        .await
-    }};
-}
-
-/// Creates a request containing the headers required by the CSRF middleware.
-fn authenticated_request(session: &Session) -> actix_web::test::TestRequest {
-    actix_test::TestRequest::default()
-        .insert_header((header::HOST, "auth.example.com"))
-        .insert_header((header::ORIGIN, REQUEST_ORIGIN))
-        .insert_header((
-            header::COOKIE,
-            format!("{SESSION_COOKIE}={}", session.token),
-        ))
-}
 
 // -------------------- List Accounts --------------------
 
@@ -107,7 +18,8 @@ async fn list_accounts_returns_accounts_with_expected_json_fields() {
     // ----- Setup
     init_tracing();
     let ctx = create_context().await;
-    let (user, session) = create_user_and_session(&ctx).await;
+    let user = create_user(&ctx, "user@example.com", true).await;
+    let session = create_session_for_user_id(&ctx, user.id).await;
 
     let account = create_social_account(
         &ctx,
@@ -118,10 +30,10 @@ async fn list_accounts_returns_accounts_with_expected_json_fields() {
     )
     .await;
 
-    let app = init_app!(ctx);
+    let (app, _) = init_app!(ctx);
 
     // ----- List accounts
-    let request = authenticated_request(&session)
+    let request = auth_request(&session.token)
         .uri(&format!("{AUTH_BASE_PATH}/list-accounts"))
         .to_request();
 
@@ -137,7 +49,6 @@ async fn list_accounts_returns_accounts_with_expected_json_fields() {
     assert_eq!(returned_account["accountId"], "provider-account-123");
     assert_eq!(returned_account["userId"], user.id.to_string());
 
-    // Verify the HTTP response uses camelCase field names.
     assert!(returned_account.get("provider_id").is_none());
     assert!(returned_account.get("account_id").is_none());
     assert!(returned_account.get("user_id").is_none());
@@ -148,12 +59,13 @@ async fn list_accounts_returns_empty_array_when_user_has_no_accounts() {
     // ----- Setup
     init_tracing();
     let ctx = create_context().await;
-    let (_, session) = create_user_and_session(&ctx).await;
+    let user = create_user(&ctx, "user@example.com", true).await;
+    let session = create_session_for_user_id(&ctx, user.id).await;
 
-    let app = init_app!(ctx);
+    let (app, _) = init_app!(ctx);
 
     // ----- List accounts
-    let request = authenticated_request(&session)
+    let request = auth_request(&session.token)
         .uri(&format!("{AUTH_BASE_PATH}/list-accounts"))
         .to_request();
 
@@ -170,14 +82,14 @@ async fn link_social_account_rejects_unknown_request_fields() {
     // ----- Setup
     init_tracing();
     let ctx = create_context().await;
-    let (_, session) = create_user_and_session(&ctx).await;
+    let user = create_user(&ctx, "user@example.com", true).await;
+    let session = create_session_for_user_id(&ctx, user.id).await;
 
-    let app = init_app!(ctx);
+    let (app, _) = init_app!(ctx);
 
     // ----- Send request with an unknown field
-    let request = authenticated_request(&session)
+    let request = post_auth_request(&session.token)
         .uri(&format!("{AUTH_BASE_PATH}/link-account"))
-        .method(actix_web::http::Method::POST)
         .set_json(json!({
             "provider": "test",
             "unknownField": true
@@ -187,7 +99,7 @@ async fn link_social_account_rejects_unknown_request_fields() {
     let response = actix_test::call_service(&app, request).await;
 
     // ----- Verify response
-    assert_eq!(response.status(), actix_web::http::StatusCode::BAD_REQUEST);
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
 }
 
 #[tokio::test]
@@ -195,14 +107,14 @@ async fn link_social_account_rejects_invalid_callback_url() {
     // ----- Setup
     init_tracing();
     let ctx = create_context().await;
-    let (_, session) = create_user_and_session(&ctx).await;
+    let user = create_user(&ctx, "user@example.com", true).await;
+    let session = create_session_for_user_id(&ctx, user.id).await;
 
-    let app = init_app!(ctx);
+    let (app, _) = init_app!(ctx);
 
     // ----- Send request with an untrusted callback URL
-    let request = authenticated_request(&session)
+    let request = post_auth_request(&session.token)
         .uri(&format!("{AUTH_BASE_PATH}/link-account"))
-        .method(actix_web::http::Method::POST)
         .set_json(json!({
             "provider": "test",
             "callbackURL": "https://evil.example.com/redirect",
@@ -213,7 +125,7 @@ async fn link_social_account_rejects_invalid_callback_url() {
     let response = actix_test::call_service(&app, request).await;
 
     // ----- Verify response
-    assert_eq!(response.status(), actix_web::http::StatusCode::BAD_REQUEST);
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
 }
 
 // -------------------- Unlink Account --------------------
@@ -223,19 +135,19 @@ async fn unlink_account_returns_success_response() {
     // ----- Setup
     init_tracing();
     let ctx = create_context().await;
-    let (user, session) = create_user_and_session(&ctx).await;
+    let user = create_user(&ctx, "user@example.com", true).await;
+    let session = create_session_for_user_id(&ctx, user.id).await;
 
     // Two accounts ensure that unlinking one is allowed by default.
     let account = create_social_account(&ctx, user.id, "provider-account-1", None, None).await;
 
     create_social_account(&ctx, user.id, "provider-account-2", None, None).await;
 
-    let app = init_app!(ctx);
+    let (app, _) = init_app!(ctx);
 
     // ----- Unlink account
-    let request = authenticated_request(&session)
+    let request = post_auth_request(&session.token)
         .uri(&format!("{AUTH_BASE_PATH}/unlink-account"))
-        .method(actix_web::http::Method::POST)
         .set_json(json!({
             "accountId": account.id.to_string()
         }))
@@ -252,14 +164,14 @@ async fn unlink_account_rejects_unknown_request_fields() {
     // ----- Setup
     init_tracing();
     let ctx = create_context().await;
-    let (_, session) = create_user_and_session(&ctx).await;
+    let user = create_user(&ctx, "user@example.com", true).await;
+    let session = create_session_for_user_id(&ctx, user.id).await;
 
-    let app = init_app!(ctx);
+    let (app, _) = init_app!(ctx);
 
     // ----- Send request with an unknown field
-    let request = authenticated_request(&session)
+    let request = post_auth_request(&session.token)
         .uri(&format!("{AUTH_BASE_PATH}/unlink-account"))
-        .method(actix_web::http::Method::POST)
         .set_json(json!({
             "accountId": Uuid::new_v4().to_string(),
             "unexpected": true
@@ -269,7 +181,7 @@ async fn unlink_account_rejects_unknown_request_fields() {
     let response = actix_test::call_service(&app, request).await;
 
     // ----- Verify response
-    assert_eq!(response.status(), actix_web::http::StatusCode::BAD_REQUEST);
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
 }
 
 // -------------------- Get Access Token --------------------
@@ -279,7 +191,8 @@ async fn get_access_token_returns_expected_json_fields() {
     // ----- Setup
     init_tracing();
     let ctx = create_context().await;
-    let (user, session) = create_user_and_session(&ctx).await;
+    let user = create_user(&ctx, "user@example.com", true).await;
+    let session = create_session_for_user_id(&ctx, user.id).await;
 
     let account = create_social_account(
         &ctx,
@@ -290,12 +203,11 @@ async fn get_access_token_returns_expected_json_fields() {
     )
     .await;
 
-    let app = init_app!(ctx);
+    let (app, _) = init_app!(ctx);
 
     // ----- Get access token
-    let request = authenticated_request(&session)
+    let request = post_auth_request(&session.token)
         .uri(&format!("{AUTH_BASE_PATH}/get-access-token"))
-        .method(actix_web::http::Method::POST)
         .set_json(json!({
             "accountId": account.id.to_string()
         }))
@@ -318,14 +230,14 @@ async fn get_access_token_rejects_unknown_request_fields() {
     // ----- Setup
     init_tracing();
     let ctx = create_context().await;
-    let (_, session) = create_user_and_session(&ctx).await;
+    let user = create_user(&ctx, "user@example.com", true).await;
+    let session = create_session_for_user_id(&ctx, user.id).await;
 
-    let app = init_app!(ctx);
+    let (app, _) = init_app!(ctx);
 
     // ----- Send request with an unknown field
-    let request = authenticated_request(&session)
+    let request = post_auth_request(&session.token)
         .uri(&format!("{AUTH_BASE_PATH}/get-access-token"))
-        .method(actix_web::http::Method::POST)
         .set_json(json!({
             "accountId": Uuid::new_v4().to_string(),
             "unexpected": true
@@ -335,7 +247,7 @@ async fn get_access_token_rejects_unknown_request_fields() {
     let response = actix_test::call_service(&app, request).await;
 
     // ----- Verify response
-    assert_eq!(response.status(), actix_web::http::StatusCode::BAD_REQUEST);
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
 }
 
 // -------------------- Refresh Token --------------------
@@ -346,7 +258,8 @@ async fn refresh_token_returns_expected_json_fields() {
     init_tracing();
     let oauth = MockOAuth::new().await;
     let ctx = oauth.create_context().await;
-    let (user, session) = create_user_and_session(&ctx).await;
+    let user = create_user(&ctx, "user@example.com", true).await;
+    let session = create_session_for_user_id(&ctx, user.id).await;
 
     let account = create_social_account(
         &ctx,
@@ -357,12 +270,11 @@ async fn refresh_token_returns_expected_json_fields() {
     )
     .await;
 
-    let app = init_app!(ctx);
+    let (app, _) = init_app!(ctx);
 
     // ----- Refresh token
-    let request = authenticated_request(&session)
+    let request = post_auth_request(&session.token)
         .uri(&format!("{AUTH_BASE_PATH}/refresh-token"))
-        .method(actix_web::http::Method::POST)
         .set_json(json!({
             "accountId": account.id.to_string()
         }))
@@ -391,15 +303,16 @@ async fn account_info_returns_provider_information_with_expected_json_fields() {
     init_tracing();
     let oauth = MockOAuth::new().await;
     let ctx = oauth.create_context().await;
-    let (user, session) = create_user_and_session(&ctx).await;
+    let user = create_user(&ctx, "user@example.com", true).await;
+    let session = create_session_for_user_id(&ctx, user.id).await;
 
     let account =
         create_social_account(&ctx, user.id, "provider-account", Some(ACCESS_TOKEN), None).await;
 
-    let app = init_app!(ctx);
+    let (app, _) = init_app!(ctx);
 
     // ----- Get account info
-    let request = authenticated_request(&session)
+    let request = auth_request(&session.token)
         .uri(&format!(
             "{AUTH_BASE_PATH}/account-info?accountId={}",
             account.id
@@ -426,12 +339,13 @@ async fn account_info_rejects_unknown_query_fields() {
     // ----- Setup
     init_tracing();
     let ctx = create_context().await;
-    let (_, session) = create_user_and_session(&ctx).await;
+    let user = create_user(&ctx, "user@example.com", true).await;
+    let session = create_session_for_user_id(&ctx, user.id).await;
 
-    let app = init_app!(ctx);
+    let (app, _) = init_app!(ctx);
 
     // ----- Send request with an unknown query field
-    let request = authenticated_request(&session)
+    let request = auth_request(&session.token)
         .uri(&format!(
             "{AUTH_BASE_PATH}/account-info?accountId={}&unexpected=true",
             Uuid::new_v4()
@@ -441,7 +355,7 @@ async fn account_info_rejects_unknown_query_fields() {
     let response = actix_test::call_service(&app, request).await;
 
     // ----- Verify response
-    assert_eq!(response.status(), actix_web::http::StatusCode::BAD_REQUEST);
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
 }
 
 // -------------------- Authentication --------------------
@@ -451,16 +365,15 @@ async fn protected_account_route_rejects_missing_session() {
     // ----- Setup
     init_tracing();
     let ctx = create_context().await;
-    let app = init_app!(ctx);
+    let (app, _) = init_app!(ctx);
 
     // ----- Send request without a session cookie
-    let request = actix_test::TestRequest::get()
+    let request = unauthenticated_request()
         .uri(&format!("{AUTH_BASE_PATH}/list-accounts"))
-        .insert_header((header::HOST, "auth.example.com"))
         .to_request();
 
     let response = actix_test::call_service(&app, request).await;
 
     // ----- Verify response
-    assert_eq!(response.status(), actix_web::http::StatusCode::UNAUTHORIZED);
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
 }

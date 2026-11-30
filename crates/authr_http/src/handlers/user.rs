@@ -4,13 +4,14 @@ use serde_json::json;
 
 use authr_core::{context::AuthrContext, database::AuthDatabase};
 use authr_operations::user::{
-    DeleteUserInput, UpdateUserInput, delete_user as delete_user_operation,
+    DeleteUserCallbackInput, DeleteUserInput, DeleteUserResult, UpdateUserInput,
+    delete_user as delete_user_operation, delete_user_callback as delete_user_callback_operation,
     update_user as update_user_operation,
 };
 
 use crate::{
     cookies::build_removal_session_cookie, error::ServerError,
-    middleware::session::AuthenticatedSession,
+    middleware::session::AuthenticatedSession, utils::request_origin,
 };
 
 // -------------------- Update User --------------------
@@ -73,6 +74,8 @@ pub async fn update_user<D: AuthDatabase + 'static>(
 pub struct DeleteUserRequest {
     /// Current password, required when the user has a credential password.
     pub password: Option<String>,
+    /// Optional URL to redirect to after successful deletion.
+    pub callback_url: Option<String>,
 }
 
 #[tracing::instrument(name = "auth.delete_user", skip_all)]
@@ -84,18 +87,79 @@ pub async fn delete_user<D: AuthDatabase + 'static>(
     // ----- Retrieve Authenticated Session
     let authenticated = get_authenticated_session(&req)?;
 
+    // ----- Validate Callback URL
+    if let Some(callback_url) = body.callback_url.as_deref()
+        && !is_valid_delete_callback_url(&ctx, callback_url)
+    {
+        return Err(ServerError::InvalidCallbackUrl);
+    }
+
     // ----- Delete User
-    delete_user_operation(
+    let result = delete_user_operation(
         &ctx,
         DeleteUserInput {
             user_id: authenticated.user.id.to_string(),
             session_token: authenticated.token,
             password: body.password.clone(),
+            request_origin: request_origin(&ctx, &req)?,
+            callback_url: body.callback_url.clone(),
         },
     )
     .await?;
 
-    // ----- Clear Session Cookie
+    // ----- Build Response
+    match result {
+        DeleteUserResult::Deleted => Ok(HttpResponse::Ok()
+            .cookie(build_removal_session_cookie())
+            .json(json!({
+                "success": true,
+            }))),
+        DeleteUserResult::VerificationEmailSent => Ok(HttpResponse::Ok().json(json!({
+            "success": true,
+            "message": "Verification email sent",
+        }))),
+    }
+}
+
+// -------------------- Delete User Callback --------------------
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DeleteUserCallbackRequest {
+    pub token: String,
+}
+
+#[tracing::instrument(name = "auth.delete_user_callback", skip_all)]
+pub async fn delete_user_callback<D: AuthDatabase + 'static>(
+    req: HttpRequest,
+    ctx: web::Data<AuthrContext<D>>,
+    query: web::Query<DeleteUserCallbackRequest>,
+) -> Result<HttpResponse, ServerError> {
+    // ----- Retrieve Authenticated Session
+    let authenticated = get_authenticated_session(&req)?;
+
+    // ----- Complete Account Deletion
+    let result = delete_user_callback_operation(
+        &ctx,
+        DeleteUserCallbackInput {
+            user_id: authenticated.user.id.to_string(),
+            token: query.token.clone(),
+        },
+    )
+    .await?;
+
+    // ----- Redirect or Return Success
+    if let Some(callback_url) = result.callback_url {
+        if !is_valid_delete_callback_url(&ctx, &callback_url) {
+            return Err(ServerError::InvalidCallbackUrl);
+        }
+
+        return Ok(HttpResponse::Found()
+            .append_header((actix_web::http::header::LOCATION, callback_url))
+            .cookie(build_removal_session_cookie())
+            .finish());
+    }
+
     Ok(HttpResponse::Ok()
         .cookie(build_removal_session_cookie())
         .json(json!({
@@ -104,6 +168,14 @@ pub async fn delete_user<D: AuthDatabase + 'static>(
 }
 
 // -------------------- Helpers --------------------
+
+fn is_valid_delete_callback_url<D: AuthDatabase + 'static>(
+    ctx: &AuthrContext<D>,
+    callback_url: &str,
+) -> bool {
+    callback_url.starts_with('/') && !callback_url.starts_with("//")
+        || ctx.config().base_url.is_allowed(callback_url)
+}
 
 fn get_authenticated_session(req: &HttpRequest) -> Result<AuthenticatedSession, ServerError> {
     req.extensions()

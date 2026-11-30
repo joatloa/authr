@@ -23,13 +23,9 @@ use authr_http::middleware::{
 };
 
 mod common;
-use common::{create_context, log::init_tracing};
+use crate::common::{create_context, log::init_tracing};
 
 // -------------------- Helpers --------------------
-
-async fn create_test_context() -> AuthrContext<RedbDatabase> {
-    create_context().await
-}
 
 async fn create_user_and_session(ctx: &AuthrContext<RedbDatabase>) -> (User, Session) {
     let user = User::new(
@@ -72,7 +68,7 @@ fn trusted_origin_request() -> actix_web::dev::ServiceRequest {
 async fn origin_accepts_trusted_origin() {
     // ----- Setup
     init_tracing();
-    let ctx = create_test_context().await;
+    let ctx = create_context().await;
     let req = trusted_origin_request();
 
     // ----- Validate origin
@@ -83,7 +79,7 @@ async fn origin_accepts_trusted_origin() {
 async fn origin_rejects_untrusted_origin() {
     // ----- Setup
     init_tracing();
-    let ctx = create_test_context().await;
+    let ctx = create_context().await;
     let req = actix_test::TestRequest::default()
         .insert_header((header::ORIGIN, "https://evil.example.com"))
         .to_srv_request();
@@ -96,7 +92,7 @@ async fn origin_rejects_untrusted_origin() {
 async fn origin_rejects_null_origin() {
     // ----- Setup
     init_tracing();
-    let ctx = create_test_context().await;
+    let ctx = create_context().await;
     let req = actix_test::TestRequest::default()
         .insert_header((header::ORIGIN, "null"))
         .to_srv_request();
@@ -109,7 +105,7 @@ async fn origin_rejects_null_origin() {
 async fn origin_rejects_malformed_origin() {
     // ----- Setup
     init_tracing();
-    let ctx = create_test_context().await;
+    let ctx = create_context().await;
     let req = actix_test::TestRequest::default()
         .insert_header((header::ORIGIN, "not a valid origin"))
         .to_srv_request();
@@ -122,7 +118,7 @@ async fn origin_rejects_malformed_origin() {
 async fn origin_accepts_trusted_referer_when_origin_is_missing() {
     // ----- Setup
     init_tracing();
-    let ctx = create_test_context().await;
+    let ctx = create_context().await;
     let req = actix_test::TestRequest::default()
         .insert_header((header::REFERER, "https://auth.example.com/account/settings"))
         .to_srv_request();
@@ -135,7 +131,7 @@ async fn origin_accepts_trusted_referer_when_origin_is_missing() {
 async fn origin_rejects_untrusted_referer() {
     // ----- Setup
     init_tracing();
-    let ctx = create_test_context().await;
+    let ctx = create_context().await;
     let req = actix_test::TestRequest::default()
         .insert_header((header::REFERER, "https://evil.example.com/account"))
         .to_srv_request();
@@ -148,7 +144,7 @@ async fn origin_rejects_untrusted_referer() {
 async fn origin_does_not_fall_back_to_referer_when_origin_is_untrusted() {
     // ----- Setup
     init_tracing();
-    let ctx = create_test_context().await;
+    let ctx = create_context().await;
     let req = actix_test::TestRequest::default()
         .insert_header((header::ORIGIN, "https://evil.example.com"))
         .insert_header((header::REFERER, "https://auth.example.com/account"))
@@ -162,7 +158,7 @@ async fn origin_does_not_fall_back_to_referer_when_origin_is_untrusted() {
 async fn origin_rejects_duplicate_origin_headers() {
     // ----- Setup
     init_tracing();
-    let ctx = create_test_context().await;
+    let ctx = create_context().await;
     let req = actix_test::TestRequest::default()
         .append_header((header::ORIGIN, "https://auth.example.com"))
         .append_header((header::ORIGIN, "https://auth.example.com"))
@@ -176,7 +172,7 @@ async fn origin_rejects_duplicate_origin_headers() {
 async fn origin_rejects_missing_referer_when_origin_is_missing() {
     // ----- Setup
     init_tracing();
-    let ctx = create_test_context().await;
+    let ctx = create_context().await;
     let req = actix_test::TestRequest::default().to_srv_request();
 
     // ----- Validate origin
@@ -238,7 +234,7 @@ async fn csrf_allows_unsafe_request_without_browser_metadata() {
 async fn csrf_allows_unsafe_request_with_trusted_origin() {
     // ----- Setup
     init_tracing();
-    let ctx = create_test_context().await;
+    let ctx = create_context().await;
 
     let app = actix_test::init_service(
         App::new()
@@ -268,7 +264,7 @@ async fn csrf_allows_unsafe_request_with_trusted_origin() {
 async fn csrf_rejects_unsafe_request_with_untrusted_origin() {
     // ----- Setup
     init_tracing();
-    let ctx = create_test_context().await;
+    let ctx = create_context().await;
 
     let app = actix_test::init_service(
         App::new()
@@ -360,7 +356,7 @@ async fn csrf_requires_context_when_origin_validation_is_needed() {
 async fn resolve_session_returns_none_for_unknown_token() {
     // ----- Setup
     init_tracing();
-    let ctx = create_test_context().await;
+    let ctx = create_context().await;
 
     // ----- Resolve session
     let result = resolve_session(&ctx, "unknown-session-token")
@@ -375,7 +371,7 @@ async fn resolve_session_returns_none_for_unknown_token() {
 async fn resolve_session_returns_authenticated_session() {
     // ----- Setup
     init_tracing();
-    let ctx = create_test_context().await;
+    let ctx = create_context().await;
     let (user, session) = create_user_and_session(&ctx).await;
 
     // ----- Resolve session
@@ -395,7 +391,7 @@ async fn resolve_session_returns_authenticated_session() {
 async fn require_session_rejects_missing_cookie() {
     // ----- Setup
     init_tracing();
-    let ctx = create_test_context().await;
+    let ctx = create_context().await;
 
     let app = actix_test::init_service(
         App::new()
@@ -418,7 +414,7 @@ async fn require_session_rejects_missing_cookie() {
 async fn require_session_rejects_unknown_cookie() {
     // ----- Setup
     init_tracing();
-    let ctx = create_test_context().await;
+    let ctx = create_context().await;
 
     let app = actix_test::init_service(
         App::new()
@@ -444,7 +440,7 @@ async fn require_session_rejects_unknown_cookie() {
 async fn require_session_attaches_authenticated_session() {
     // ----- Setup
     init_tracing();
-    let ctx = create_test_context().await;
+    let ctx = create_context().await;
     let (user, session) = create_user_and_session(&ctx).await;
 
     let app = actix_test::init_service(

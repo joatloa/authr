@@ -1,7 +1,15 @@
 use chrono::{Duration, Utc};
+use url::Url;
 
-use authr_common::types::User;
-use authr_core::{context::AuthrContext, database::AuthDatabase, error::AuthrCoreError};
+use authr_common::types::{User, Verification};
+use authr_core::{
+    context::AuthrContext, crypto::generate_random_token, database::AuthDatabase,
+    error::AuthrCoreError,
+};
+
+// -------------------- Constants --------------------
+
+const VERIFICATION_PREFIX_DELETE_USER: &str = "delete-user:";
 
 // -------------------- Update User --------------------
 
@@ -66,11 +74,19 @@ pub async fn update_user<D: AuthDatabase + 'static>(
 
 // -------------------- Delete User --------------------
 
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct DeleteUserInput {
     pub user_id: String,
     pub session_token: String,
     pub password: Option<String>,
+    pub request_origin: String,
+    pub callback_url: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub enum DeleteUserResult {
+    Deleted,
+    VerificationEmailSent,
 }
 
 #[tracing::instrument(
@@ -82,7 +98,7 @@ pub struct DeleteUserInput {
 pub async fn delete_user<D: AuthDatabase + 'static>(
     ctx: &AuthrContext<D>,
     input: DeleteUserInput,
-) -> Result<(), AuthrCoreError> {
+) -> Result<DeleteUserResult, AuthrCoreError> {
     let store = ctx.store();
     let config = ctx.config();
 
@@ -107,13 +123,12 @@ pub async fn delete_user<D: AuthDatabase + 'static>(
         .await?
         .ok_or(AuthrCoreError::UserNotFound)?;
 
-    // ----- Retrieve credential account
-    let credential = store
-        .find_account_by_provider("credential", &input.user_id)
-        .await?;
-
     // ----- Verify password or require a fresh session
     if let Some(password) = input.password.as_deref() {
+        let credential = store
+            .find_account_by_provider("credential", &input.user_id)
+            .await?;
+
         if password.chars().count() > config.email_and_password.max_password_length {
             return Err(AuthrCoreError::InvalidPassword);
         }
@@ -141,19 +156,138 @@ pub async fn delete_user<D: AuthDatabase + 'static>(
         }
     }
 
-    // ----- Delete related records
-    store.delete_user_sessions(&input.user_id).await?;
-    store.delete_accounts_by_user_id(&input.user_id).await?;
+    // ----- Send deletion verification when configured
+    if let Some(sender) = config.user.delete_user_sender.as_ref() {
+        let token = generate_random_token();
+        let identifier = format!("{VERIFICATION_PREFIX_DELETE_USER}{token}");
+        let expires_at = Utc::now() + config.user.delete_token_expires_in;
 
-    // ----- Delete user
-    if !store.delete_user_by_id(&input.user_id).await? {
-        return Err(AuthrCoreError::UserNotFound);
+        let value = serde_json::to_string(&(input.user_id.clone(), input.callback_url.clone()))
+            .map_err(|_| {
+                AuthrCoreError::InvalidConfiguration(
+                    "failed to serialize account deletion verification",
+                )
+            })?;
+
+        let verification = Verification::new(identifier.clone(), value, expires_at);
+
+        // ----- Persist verification
+        store.create_verification(verification).await?;
+
+        // ----- Build callback URL
+        let mut url =
+            Url::parse(&input.request_origin).map_err(|_| AuthrCoreError::InvalidCallbackUrl)?;
+
+        {
+            let mut segments = url
+                .path_segments_mut()
+                .map_err(|_| AuthrCoreError::InvalidCallbackUrl)?;
+
+            segments.pop_if_empty();
+            segments.extend(
+                config
+                    .base_path
+                    .split('/')
+                    .filter(|segment| !segment.is_empty()),
+            );
+            segments.push("delete-user");
+            segments.push("callback");
+        }
+
+        url.query_pairs_mut().append_pair("token", &token);
+
+        // ----- Send verification email
+        if let Err(error) = sender
+            .send_delete_account_verification(user.clone(), url.to_string(), token)
+            .await
+        {
+            tracing::error!(
+                error = %error,
+                user_id = %input.user_id,
+                "Failed to send account deletion verification email"
+            );
+
+            store
+                .delete_verifications_by_identifier(&identifier)
+                .await?;
+
+            return Err(AuthrCoreError::VerificationEmailDeliveryFailed);
+        }
+
+        tracing::info!(
+            user_id = %user.id,
+            "Account deletion verification email sent"
+        );
+
+        return Ok(DeleteUserResult::VerificationEmailSent);
     }
 
+    // ----- Delete user immediately when no sender is configured
+    store.delete_user_by_id(&input.user_id).await?;
+
+    Ok(DeleteUserResult::Deleted)
+}
+
+// -------------------- Delete User Callback --------------------
+
+#[derive(Debug)]
+pub struct DeleteUserCallbackInput {
+    pub user_id: String,
+    pub token: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct DeleteUserCallbackResult {
+    pub callback_url: Option<String>,
+}
+
+#[tracing::instrument(
+    target = "operations::user::delete_user_callback",
+    skip_all,
+    fields(user_id = %input.user_id),
+    err
+)]
+pub async fn delete_user_callback<D: AuthDatabase + 'static>(
+    ctx: &AuthrContext<D>,
+    input: DeleteUserCallbackInput,
+) -> Result<DeleteUserCallbackResult, AuthrCoreError> {
+    let store = ctx.store();
+    let config = ctx.config();
+
+    // ----- Check whether deletion is enabled
+    if !config.user.delete_user_enabled {
+        return Err(AuthrCoreError::AuthenticationDisabled("User deletion"));
+    }
+
+    // ----- Consume verification
+    let identifier = format!("{VERIFICATION_PREFIX_DELETE_USER}{}", input.token);
+
+    let verification = store
+        .consume_verification(&identifier)
+        .await?
+        .ok_or(AuthrCoreError::InvalidVerificationToken)?;
+
+    // ----- Validate expiration
+    if verification.expires_at <= Utc::now() {
+        return Err(AuthrCoreError::VerificationExpired);
+    }
+
+    // ----- Validate verification ownership
+    let (user_id, callback_url): (String, Option<String>) =
+        serde_json::from_str(&verification.value)
+            .map_err(|_| AuthrCoreError::InvalidVerificationToken)?;
+
+    if user_id != input.user_id {
+        return Err(AuthrCoreError::InvalidVerificationToken);
+    }
+
+    // ----- Delete user
+    store.delete_user_by_id(&user_id).await?;
+
     tracing::info!(
-        user_id = %user.id,
-        "User account deleted"
+        user_id = %input.user_id,
+        "Account deletion completed after verification"
     );
 
-    Ok(())
+    Ok(DeleteUserCallbackResult { callback_url })
 }

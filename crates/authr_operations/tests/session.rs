@@ -1,55 +1,30 @@
 use authr_core::error::AuthrCoreError;
 use authr_operations::{
-    auth::{
-        MetadataConfig,
-        email::{SignInEmailInput, SignUpInput, sign_in_email, sign_up},
-    },
+    auth::email::{sign_in_email, sign_up},
     session::{get_session, list_sessions, revoke_other_sessions, revoke_session, revoke_sessions},
 };
 
 mod common;
-use common::create_context;
 
-// -------------------- Constants --------------------
-
-const REQUEST_ORIGIN: &str = "https://app.example.com";
+use crate::common::{
+    REQUEST_ORIGIN, TEST_PASSWORD, create_context, log::init_tracing, metadata_config,
+    sign_in_input, sign_up_input,
+};
 
 // -------------------- Helpers --------------------
-
-fn sign_up_input(email: &str) -> SignUpInput {
-    SignUpInput {
-        email: email.to_string(),
-        password: "password123".to_string(),
-        name: "Test User".to_string(),
-        image: None,
-        remember_me: false,
-        callback_url: None,
-    }
-}
-
-fn sign_in_input(email: &str) -> SignInEmailInput {
-    SignInEmailInput {
-        email: email.to_string(),
-        password: "password123".to_string(),
-        remember_me: false,
-        callback_url: None,
-    }
-}
-
-fn metadata_config() -> MetadataConfig {
-    MetadataConfig {
-        ip_address: None,
-        user_agent: None,
-    }
-}
 
 async fn create_user_with_session(
     ctx: &authr_core::context::AuthrContext<authr_database::redb::RedbDatabase>,
     email: &str,
 ) -> (String, String) {
-    let result = sign_up(ctx, sign_up_input(email), metadata_config(), REQUEST_ORIGIN)
-        .await
-        .unwrap();
+    let result = sign_up(
+        ctx,
+        sign_up_input(email, TEST_PASSWORD),
+        metadata_config(),
+        REQUEST_ORIGIN,
+    )
+    .await
+    .unwrap();
 
     (result.user.id.to_string(), result.token.unwrap())
 }
@@ -58,16 +33,23 @@ async fn create_additional_session(
     ctx: &authr_core::context::AuthrContext<authr_database::redb::RedbDatabase>,
     email: &str,
 ) -> String {
-    sign_in_email(ctx, sign_in_input(email), metadata_config(), REQUEST_ORIGIN)
-        .await
-        .unwrap()
-        .token
+    sign_in_email(
+        ctx,
+        sign_in_input(email, TEST_PASSWORD),
+        metadata_config(),
+        REQUEST_ORIGIN,
+    )
+    .await
+    .unwrap()
+    .token
 }
 
 // -------------------- Get session --------------------
 
 #[tokio::test]
 async fn get_session_returns_session_and_user() {
+    init_tracing();
+
     // ----- Setup
     let ctx = create_context().await;
     let (user_id, token) = create_user_with_session(&ctx, "test@example.com").await;
@@ -85,6 +67,8 @@ async fn get_session_returns_session_and_user() {
 
 #[tokio::test]
 async fn get_session_returns_none_for_unknown_token() {
+    init_tracing();
+
     // ----- Setup
     let ctx = create_context().await;
 
@@ -99,6 +83,8 @@ async fn get_session_returns_none_for_unknown_token() {
 
 #[tokio::test]
 async fn list_sessions_returns_all_active_user_sessions() {
+    init_tracing();
+
     // ----- Setup
     let ctx = create_context().await;
     let (user_id, current_token) = create_user_with_session(&ctx, "test@example.com").await;
@@ -139,6 +125,8 @@ async fn list_sessions_returns_all_active_user_sessions() {
 
 #[tokio::test]
 async fn list_sessions_rejects_invalid_current_session() {
+    init_tracing();
+
     // ----- Setup
     let ctx = create_context().await;
     let (user_id, _) = create_user_with_session(&ctx, "test@example.com").await;
@@ -152,6 +140,8 @@ async fn list_sessions_rejects_invalid_current_session() {
 
 #[tokio::test]
 async fn list_sessions_rejects_session_owned_by_another_user() {
+    init_tracing();
+
     // ----- Setup
     let ctx = create_context().await;
     let (user_id, _) = create_user_with_session(&ctx, "test@example.com").await;
@@ -169,6 +159,8 @@ async fn list_sessions_rejects_session_owned_by_another_user() {
 
 #[tokio::test]
 async fn revoke_session_deletes_owned_session() {
+    init_tracing();
+
     // ----- Setup
     let ctx = create_context().await;
     let (user_id, current_token) = create_user_with_session(&ctx, "test@example.com").await;
@@ -194,6 +186,8 @@ async fn revoke_session_deletes_owned_session() {
 
 #[tokio::test]
 async fn revoke_session_returns_false_for_unknown_session() {
+    init_tracing();
+
     // ----- Setup
     let ctx = create_context().await;
     let (user_id, current_token) = create_user_with_session(&ctx, "test@example.com").await;
@@ -209,6 +203,8 @@ async fn revoke_session_returns_false_for_unknown_session() {
 
 #[tokio::test]
 async fn revoke_session_does_not_revoke_another_users_session() {
+    init_tracing();
+
     // ----- Setup
     let ctx = create_context().await;
     let (user_id, current_token) = create_user_with_session(&ctx, "test@example.com").await;
@@ -234,6 +230,8 @@ async fn revoke_session_does_not_revoke_another_users_session() {
 
 #[tokio::test]
 async fn revoke_session_rejects_invalid_current_session() {
+    init_tracing();
+
     // ----- Setup
     let ctx = create_context().await;
     let (user_id, _) = create_user_with_session(&ctx, "test@example.com").await;
@@ -255,6 +253,8 @@ async fn revoke_session_rejects_invalid_current_session() {
 
 #[tokio::test]
 async fn revoke_sessions_deletes_all_user_sessions() {
+    init_tracing();
+
     // ----- Setup
     let ctx = create_context().await;
     let (user_id, current_token) = create_user_with_session(&ctx, "test@example.com").await;
@@ -285,6 +285,8 @@ async fn revoke_sessions_deletes_all_user_sessions() {
 
 #[tokio::test]
 async fn revoke_sessions_rejects_invalid_current_session() {
+    init_tracing();
+
     // ----- Setup
     let ctx = create_context().await;
     let (user_id, _) = create_user_with_session(&ctx, "test@example.com").await;
@@ -300,6 +302,8 @@ async fn revoke_sessions_rejects_invalid_current_session() {
 
 #[tokio::test]
 async fn revoke_other_sessions_preserves_current_session() {
+    init_tracing();
+
     // ----- Setup
     let ctx = create_context().await;
     let (user_id, current_token) = create_user_with_session(&ctx, "test@example.com").await;
@@ -330,6 +334,8 @@ async fn revoke_other_sessions_preserves_current_session() {
 
 #[tokio::test]
 async fn revoke_other_sessions_rejects_invalid_current_session() {
+    init_tracing();
+
     // ----- Setup
     let ctx = create_context().await;
     let (user_id, _) = create_user_with_session(&ctx, "test@example.com").await;

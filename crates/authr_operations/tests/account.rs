@@ -13,10 +13,7 @@ use authr_operations::{
         UnlinkAccountInput, account_info, callback_link_social_account, get_access_token,
         link_social_account, list_accounts, refresh_token, unlink_account,
     },
-    auth::{
-        MetadataConfig,
-        email::{SignUpInput, sign_up},
-    },
+    auth::email::sign_up,
 };
 
 mod common;
@@ -25,9 +22,13 @@ use common::{
     oauth::{ACCESS_TOKEN, MockOAuth},
 };
 
+use crate::common::{
+    REQUEST_ORIGIN, TEST_PASSWORD, create_database, log::init_tracing, metadata_config,
+    sign_up_input,
+};
+
 // -------------------- Constants --------------------
 
-const REQUEST_ORIGIN: &str = "https://app.example.com";
 const REDIRECT_URI: &str = "https://auth.example.com/api/auth/callback/test";
 
 // -------------------- Helpers --------------------
@@ -46,28 +47,15 @@ async fn remove_credential_account(ctx: &AuthrContext<RedbDatabase>, user_id: Uu
         .unwrap();
 }
 
-fn sign_up_input(email: &str) -> SignUpInput {
-    SignUpInput {
-        email: email.to_owned(),
-        password: "password123".to_owned(),
-        name: "Test User".to_owned(),
-        image: None,
-        remember_me: false,
-        callback_url: None,
-    }
-}
-
-fn metadata_config() -> MetadataConfig {
-    MetadataConfig {
-        ip_address: None,
-        user_agent: None,
-    }
-}
-
 async fn create_user(ctx: &AuthrContext<RedbDatabase>, email: &str) -> (Uuid, Uuid) {
-    let result = sign_up(ctx, sign_up_input(email), metadata_config(), REQUEST_ORIGIN)
-        .await
-        .unwrap();
+    let result = sign_up(
+        ctx,
+        sign_up_input(email, TEST_PASSWORD),
+        metadata_config(),
+        REQUEST_ORIGIN,
+    )
+    .await
+    .unwrap();
 
     let user_id = result.user.id;
     let session_id = result.session.unwrap().id;
@@ -154,6 +142,8 @@ fn callback_input(
 
 #[tokio::test]
 async fn list_accounts_returns_empty_list_when_user_has_no_accounts() {
+    init_tracing();
+
     // ----- Setup
     let ctx = create_context().await;
     let (user_id, _) = create_user(&ctx, "user@example.com").await;
@@ -170,6 +160,8 @@ async fn list_accounts_returns_empty_list_when_user_has_no_accounts() {
 
 #[tokio::test]
 async fn list_accounts_returns_user_accounts() {
+    init_tracing();
+
     // ----- Setup
     let ctx = create_context().await;
     let (user_id, _) = create_user(&ctx, "user@example.com").await;
@@ -224,6 +216,8 @@ async fn list_accounts_returns_user_accounts() {
 
 #[tokio::test]
 async fn list_accounts_does_not_return_other_users_accounts() {
+    init_tracing();
+
     // ----- Setup
     let ctx = create_context().await;
     let (user_id, _) = create_user(&ctx, "user@example.com").await;
@@ -245,6 +239,8 @@ async fn list_accounts_does_not_return_other_users_accounts() {
 
 #[tokio::test]
 async fn account_info_returns_provider_user_info() {
+    init_tracing();
+
     // ----- Setup
     let oauth = MockOAuth::new().await;
     let ctx = oauth.create_context().await;
@@ -283,6 +279,8 @@ async fn account_info_returns_provider_user_info() {
 
 #[tokio::test]
 async fn account_info_rejects_account_owned_by_another_user() {
+    init_tracing();
+
     // ----- Setup
     let ctx = create_context().await;
     let (user_id, _) = create_user(&ctx, "user@example.com").await;
@@ -314,6 +312,8 @@ async fn account_info_rejects_account_owned_by_another_user() {
 
 #[tokio::test]
 async fn account_info_rejects_account_without_access_token() {
+    init_tracing();
+
     // ----- Setup
     let oauth = MockOAuth::new().await;
     let ctx = oauth.create_context().await;
@@ -342,6 +342,8 @@ async fn account_info_rejects_account_without_access_token() {
 
 #[tokio::test]
 async fn get_access_token_returns_stored_credentials() {
+    init_tracing();
+
     // ----- Setup
     let ctx = create_context().await;
     let (user_id, _) = create_user(&ctx, "user@example.com").await;
@@ -378,6 +380,8 @@ async fn get_access_token_returns_stored_credentials() {
 
 #[tokio::test]
 async fn get_access_token_rejects_account_owned_by_another_user() {
+    init_tracing();
+
     // ----- Setup
     let ctx = create_context().await;
     let (user_id, _) = create_user(&ctx, "user@example.com").await;
@@ -409,6 +413,8 @@ async fn get_access_token_rejects_account_owned_by_another_user() {
 
 #[tokio::test]
 async fn get_access_token_refreshes_expired_credentials() {
+    init_tracing();
+
     // ----- Setup
     let oauth = MockOAuth::new().await;
     let ctx = oauth.create_context().await;
@@ -447,6 +453,8 @@ async fn get_access_token_refreshes_expired_credentials() {
 
 #[tokio::test]
 async fn refresh_token_updates_and_persists_credentials() {
+    init_tracing();
+
     // ----- Setup
     let oauth = MockOAuth::new().await;
     let ctx = oauth.create_context().await;
@@ -499,6 +507,8 @@ async fn refresh_token_updates_and_persists_credentials() {
 
 #[tokio::test]
 async fn refresh_token_rejects_account_without_refresh_token() {
+    init_tracing();
+
     // ----- Setup
     let oauth = MockOAuth::new().await;
     let ctx = oauth.create_context().await;
@@ -532,6 +542,8 @@ async fn refresh_token_rejects_account_without_refresh_token() {
 
 #[tokio::test]
 async fn link_social_account_creates_authorization_url_and_transaction() {
+    init_tracing();
+
     // ----- Setup
     let oauth = MockOAuth::new().await;
     let ctx = oauth.create_context().await;
@@ -567,6 +579,8 @@ async fn link_social_account_creates_authorization_url_and_transaction() {
 
 #[tokio::test]
 async fn link_social_account_rejects_invalid_session() {
+    init_tracing();
+
     // ----- Setup
     let oauth = MockOAuth::new().await;
     let ctx = oauth.create_context().await;
@@ -595,6 +609,8 @@ async fn link_social_account_rejects_invalid_session() {
 
 #[tokio::test]
 async fn link_social_account_rejects_when_linking_is_disabled() {
+    init_tracing();
+
     // ----- Setup
     let oauth = MockOAuth::new().await;
 
@@ -606,7 +622,7 @@ async fn link_social_account_rejects_when_linking_is_disabled() {
     config.social_providers = SocialProviders::new([oauth.provider()]);
     config.account.linking_enabled = false;
 
-    let ctx = create_context_with(common::create_database().await, config).await;
+    let ctx = create_context_with(create_database().await, config).await;
     let (user_id, session_id) = create_user(&ctx, "user@example.com").await;
 
     // ----- Link account
@@ -634,6 +650,8 @@ async fn link_social_account_rejects_when_linking_is_disabled() {
 
 #[tokio::test]
 async fn callback_link_social_account_creates_account() {
+    init_tracing();
+
     // ----- Setup
     let oauth = MockOAuth::new().await;
     let ctx = oauth.create_context().await;
@@ -681,6 +699,8 @@ async fn callback_link_social_account_creates_account() {
 
 #[tokio::test]
 async fn callback_link_social_account_rejects_missing_browser_binding() {
+    init_tracing();
+
     // ----- Setup
     let oauth = MockOAuth::new().await;
     let ctx = oauth.create_context().await;
@@ -709,6 +729,8 @@ async fn callback_link_social_account_rejects_missing_browser_binding() {
 
 #[tokio::test]
 async fn callback_link_social_account_rejects_invalid_browser_binding() {
+    init_tracing();
+
     // ----- Setup
     let oauth = MockOAuth::new().await;
     let ctx = oauth.create_context().await;
@@ -741,6 +763,8 @@ async fn callback_link_social_account_rejects_invalid_browser_binding() {
 
 #[tokio::test]
 async fn callback_link_social_account_rejects_provider_mismatch() {
+    init_tracing();
+
     // ----- Setup
     let oauth = MockOAuth::new().await;
     let ctx = oauth.create_context().await;
@@ -762,6 +786,8 @@ async fn callback_link_social_account_rejects_provider_mismatch() {
 
 #[tokio::test]
 async fn callback_link_social_account_rejects_email_mismatch() {
+    init_tracing();
+
     // ----- Setup
     let oauth = MockOAuth::new().await;
     let ctx = oauth.create_context().await;
@@ -781,6 +807,8 @@ async fn callback_link_social_account_rejects_email_mismatch() {
 
 #[tokio::test]
 async fn callback_link_social_account_rejects_account_linked_to_another_user() {
+    init_tracing();
+
     // ----- Setup
     let oauth = MockOAuth::new().await;
     let ctx = oauth.create_context().await;
@@ -805,6 +833,8 @@ async fn callback_link_social_account_rejects_account_linked_to_another_user() {
 
 #[tokio::test]
 async fn callback_link_social_account_returns_provider_error() {
+    init_tracing();
+
     // ----- Setup
     let oauth = MockOAuth::new().await;
     let ctx = oauth.create_context().await;
@@ -835,6 +865,8 @@ async fn callback_link_social_account_returns_provider_error() {
 
 #[tokio::test]
 async fn unlink_account_removes_account_when_user_has_multiple_accounts() {
+    init_tracing();
+
     // ----- Setup
     let ctx = create_context().await;
     let (user_id, _) = create_user(&ctx, "user@example.com").await;
@@ -871,6 +903,8 @@ async fn unlink_account_removes_account_when_user_has_multiple_accounts() {
 
 #[tokio::test]
 async fn unlink_account_rejects_removing_last_account_by_default() {
+    init_tracing();
+
     // ----- Setup
     let ctx = create_context().await;
     let (user_id, _) = create_user(&ctx, "user@example.com").await;
@@ -897,6 +931,8 @@ async fn unlink_account_rejects_removing_last_account_by_default() {
 
 #[tokio::test]
 async fn unlink_account_allows_removing_last_account_when_configured() {
+    init_tracing();
+
     // ----- Setup
     let mut config = AuthrConfig::new(
         "Authr Tests",
@@ -905,7 +941,7 @@ async fn unlink_account_allows_removing_last_account_when_configured() {
     );
     config.account.allow_unlinking_all = true;
 
-    let ctx = create_context_with(common::create_database().await, config).await;
+    let ctx = create_context_with(create_database().await, config).await;
     let (user_id, _) = create_user(&ctx, "user@example.com").await;
     remove_credential_account(&ctx, user_id).await;
 
@@ -937,6 +973,8 @@ async fn unlink_account_allows_removing_last_account_when_configured() {
 
 #[tokio::test]
 async fn unlink_account_rejects_account_owned_by_another_user() {
+    init_tracing();
+
     // ----- Setup
     let ctx = create_context().await;
     let (user_id, _) = create_user(&ctx, "user@example.com").await;

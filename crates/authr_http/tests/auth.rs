@@ -1,39 +1,19 @@
 use actix_web::{
-    App,
     dev::ServiceResponse,
     http::{StatusCode, header},
-    test as actix_test, web,
+    test as actix_test,
 };
 use serde_json::{Value, json};
 use url::Url;
 
-use authr_database::redb::RedbDatabase;
-use authr_http::{middleware::rate_limit::RateLimiter, router};
-
 mod common;
-use common::{create_context, log::init_tracing, oauth::MockOAuth};
+
+use crate::common::{
+    AUTH_BASE_PATH, create_context, create_user_with_session, log::init_tracing, oauth::MockOAuth,
+    post_auth_request, unauthenticated_post_request, unauthenticated_request,
+};
 
 // -------------------- Helpers --------------------
-
-macro_rules! init_app {
-    ($context:expr) => {{
-        let ctx = web::Data::new($context);
-        let limiter = RateLimiter::new(
-            ctx.config().rate_limit.clone(),
-            ctx.config().base_path.clone(),
-        );
-
-        let app = actix_test::init_service(
-            App::new()
-                .app_data(ctx.clone())
-                .app_data(web::Data::new(limiter))
-                .service(web::scope("/api/auth").configure(router::config::<RedbDatabase>)),
-        )
-        .await;
-
-        (app, ctx)
-    }};
-}
 
 fn response_cookies<B>(response: &ServiceResponse<B>) -> Vec<String> {
     response
@@ -61,12 +41,6 @@ fn has_removal_cookie(cookies: &[String], name: &str) -> bool {
     })
 }
 
-fn auth_request() -> actix_web::test::TestRequest {
-    actix_test::TestRequest::default()
-        .insert_header((header::HOST, "auth.example.com"))
-        .insert_header((header::ORIGIN, "https://auth.example.com"))
-}
-
 // -------------------- Email sign-up --------------------
 
 #[actix_web::test]
@@ -76,9 +50,8 @@ async fn sign_up_returns_user_token_and_session_cookie() {
     let (app, ctx) = init_app!(create_context().await);
 
     // ----- Send sign-up request
-    let request = auth_request()
-        .method(actix_web::http::Method::POST)
-        .uri("/api/auth/sign-up")
+    let request = unauthenticated_post_request()
+        .uri(&format!("{AUTH_BASE_PATH}/sign-up"))
         .set_json(json!({
             "email": "user@example.com",
             "password": "secure-password-123",
@@ -124,9 +97,8 @@ async fn sign_up_accepts_relative_callback_url() {
     let (app, _) = init_app!(create_context().await);
 
     // ----- Send sign-up request
-    let request = auth_request()
-        .method(actix_web::http::Method::POST)
-        .uri("/api/auth/sign-up")
+    let request = unauthenticated_post_request()
+        .uri(&format!("{AUTH_BASE_PATH}/sign-up"))
         .set_json(json!({
             "email": "user@example.com",
             "password": "secure-password-123",
@@ -148,9 +120,8 @@ async fn sign_up_rejects_external_callback_url() {
     let (app, ctx) = init_app!(create_context().await);
 
     // ----- Send sign-up request
-    let request = auth_request()
-        .method(actix_web::http::Method::POST)
-        .uri("/api/auth/sign-up")
+    let request = unauthenticated_post_request()
+        .uri(&format!("{AUTH_BASE_PATH}/sign-up"))
         .set_json(json!({
             "email": "user@example.com",
             "password": "secure-password-123",
@@ -184,9 +155,8 @@ async fn sign_up_rejects_unknown_request_fields() {
     let (app, _) = init_app!(create_context().await);
 
     // ----- Send sign-up request
-    let request = auth_request()
-        .method(actix_web::http::Method::POST)
-        .uri("/api/auth/sign-up")
+    let request = unauthenticated_post_request()
+        .uri(&format!("{AUTH_BASE_PATH}/sign-up"))
         .set_json(json!({
             "email": "user@example.com",
             "password": "secure-password-123",
@@ -209,10 +179,9 @@ async fn sign_in_returns_user_token_and_session_cookie() {
     init_tracing();
     let (app, _) = init_app!(create_context().await);
 
-    // ----- Create user
-    let request = actix_test::TestRequest::post()
-        .uri("/api/auth/sign-up")
-        .insert_header((header::HOST, "auth.example.com"))
+    // ----- Create user through sign-up
+    let request = unauthenticated_post_request()
+        .uri(&format!("{AUTH_BASE_PATH}/sign-up"))
         .set_json(json!({
             "email": "user@example.com",
             "password": "secure-password-123",
@@ -224,9 +193,8 @@ async fn sign_in_returns_user_token_and_session_cookie() {
     assert_eq!(response.status(), StatusCode::OK);
 
     // ----- Send sign-in request
-    let request = auth_request()
-        .method(actix_web::http::Method::POST)
-        .uri("/api/auth/sign-in/email")
+    let request = unauthenticated_post_request()
+        .uri(&format!("{AUTH_BASE_PATH}/sign-in/email"))
         .set_json(json!({
             "email": "user@example.com",
             "password": "secure-password-123"
@@ -258,9 +226,8 @@ async fn sign_in_rejects_external_callback_url() {
     let (app, _) = init_app!(create_context().await);
 
     // ----- Send sign-in request
-    let request = auth_request()
-        .method(actix_web::http::Method::POST)
-        .uri("/api/auth/sign-in/email")
+    let request = unauthenticated_post_request()
+        .uri(&format!("{AUTH_BASE_PATH}/sign-in/email"))
         .set_json(json!({
             "email": "user@example.com",
             "password": "secure-password-123",
@@ -287,9 +254,8 @@ async fn sign_in_social_returns_authorization_url_and_binding_cookie() {
     let (app, _) = init_app!(oauth.create_context().await);
 
     // ----- Send social sign-in request
-    let request = auth_request()
-        .method(actix_web::http::Method::POST)
-        .uri("/api/auth/sign-in/social")
+    let request = unauthenticated_post_request()
+        .uri(&format!("{AUTH_BASE_PATH}/sign-in/social"))
         .set_json(json!({
             "provider": "test",
             "callbackUrl": "https://auth.example.com/after-login",
@@ -337,9 +303,8 @@ async fn sign_in_social_redirects_to_provider_by_default() {
     let (app, _) = init_app!(oauth.create_context().await);
 
     // ----- Send social sign-in request
-    let request = auth_request()
-        .method(actix_web::http::Method::POST)
-        .uri("/api/auth/sign-in/social")
+    let request = unauthenticated_post_request()
+        .uri(&format!("{AUTH_BASE_PATH}/sign-in/social"))
         .set_json(json!({
             "provider": "test",
             "callbackUrl": "https://auth.example.com/after-login"
@@ -376,9 +341,8 @@ async fn sign_in_social_rejects_external_callback_url() {
     let (app, _) = init_app!(oauth.create_context().await);
 
     // ----- Send social sign-in request
-    let request = auth_request()
-        .method(actix_web::http::Method::POST)
-        .uri("/api/auth/sign-in/social")
+    let request = unauthenticated_post_request()
+        .uri(&format!("{AUTH_BASE_PATH}/sign-in/social"))
         .set_json(json!({
             "provider": "test",
             "callbackUrl": "https://evil.example.org"
@@ -401,9 +365,8 @@ async fn sign_in_social_rejects_unknown_provider() {
     let (app, _) = init_app!(create_context().await);
 
     // ----- Send social sign-in request
-    let request = auth_request()
-        .method(actix_web::http::Method::POST)
-        .uri("/api/auth/sign-in/social")
+    let request = unauthenticated_post_request()
+        .uri(&format!("{AUTH_BASE_PATH}/sign-in/social"))
         .set_json(json!({
             "provider": "unknown",
             "disableRedirect": true
@@ -429,9 +392,8 @@ async fn oauth_callback_completes_sign_in_and_clears_binding_cookie() {
     let (app, ctx) = init_app!(oauth.create_context().await);
 
     // ----- Start social sign-in
-    let request = auth_request()
-        .method(actix_web::http::Method::POST)
-        .uri("/api/auth/sign-in/social")
+    let request = unauthenticated_post_request()
+        .uri(&format!("{AUTH_BASE_PATH}/sign-in/social"))
         .set_json(json!({
             "provider": "test",
             "callbackUrl": "https://auth.example.com/after-login",
@@ -458,11 +420,11 @@ async fn oauth_callback_completes_sign_in_and_clears_binding_cookie() {
 
     // ----- Complete OAuth callback
     let callback_uri =
-        format!("/api/auth/callback/test?code=test-authorization-code&state={state}");
+        format!("{AUTH_BASE_PATH}/callback/test?code=test-authorization-code&state={state}");
 
-    let request = auth_request()
-        .method(actix_web::http::Method::GET)
+    let request = unauthenticated_request()
         .uri(&callback_uri)
+        .method(actix_web::http::Method::GET)
         .insert_header((header::COOKIE, binding_cookie_pair))
         .to_request();
 
@@ -510,9 +472,8 @@ async fn oauth_callback_returns_provider_error_and_clears_binding_cookie() {
     let (app, _) = init_app!(oauth.create_context().await);
 
     // ----- Start social sign-in
-    let request = auth_request()
-        .method(actix_web::http::Method::POST)
-        .uri("/api/auth/sign-in/social")
+    let request = unauthenticated_post_request()
+        .uri(&format!("{AUTH_BASE_PATH}/sign-in/social"))
         .set_json(json!({
             "provider": "test",
             "callbackUrl": "https://auth.example.com/after-login",
@@ -538,12 +499,12 @@ async fn oauth_callback_returns_provider_error_and_clears_binding_cookie() {
 
     // ----- Send provider error callback
     let callback_uri = format!(
-        "/api/auth/callback/test?error=access_denied&error_description=User%20cancelled&state={state}"
+        "{AUTH_BASE_PATH}/callback/test?error=access_denied&error_description=User%20cancelled&state={state}"
     );
 
-    let request = auth_request()
-        .method(actix_web::http::Method::GET)
+    let request = unauthenticated_request()
         .uri(&callback_uri)
+        .method(actix_web::http::Method::GET)
         .insert_header((header::COOKIE, binding_cookie))
         .to_request();
 
@@ -574,28 +535,11 @@ async fn sign_out_clears_session_cookie_and_returns_success() {
     let (app, ctx) = init_app!(create_context().await);
 
     // ----- Create user session
-    let request = auth_request()
-        .method(actix_web::http::Method::POST)
-        .uri("/api/auth/sign-up")
-        .set_json(json!({
-            "email": "user@example.com",
-            "password": "secure-password-123",
-            "name": "Test User"
-        }))
-        .to_request();
-
-    let response = actix_test::call_service(&app, request).await;
-    assert_eq!(response.status(), StatusCode::OK);
-
-    let body: Value = actix_test::read_body_json(response).await;
-    let token = body["token"].as_str().unwrap().to_owned();
+    let (_, token) = create_user_with_session(ctx.get_ref(), "user@example.com").await;
 
     // ----- Send sign-out request
-    let request = auth_request()
-        .method(actix_web::http::Method::POST)
-        .uri("/api/auth/sign-out")
-        .insert_header((header::ORIGIN, "https://auth.example.com"))
-        .insert_header((header::COOKIE, format!("authr_session={token}")))
+    let request = post_auth_request(&token)
+        .uri(&format!("{AUTH_BASE_PATH}/sign-out"))
         .set_json(json!({}))
         .to_request();
 
@@ -622,31 +566,14 @@ async fn sign_out_clears_session_cookie_and_returns_success() {
 async fn sign_out_can_return_provider_logout_url_without_redirecting() {
     // ----- Setup
     init_tracing();
-    let (app, _) = init_app!(create_context().await);
+    let (app, ctx) = init_app!(create_context().await);
 
     // ----- Create user session
-    let request = auth_request()
-        .method(actix_web::http::Method::POST)
-        .uri("/api/auth/sign-up")
-        .set_json(json!({
-            "email": "user@example.com",
-            "password": "secure-password-123",
-            "name": "Test User"
-        }))
-        .to_request();
-
-    let response = actix_test::call_service(&app, request).await;
-    assert_eq!(response.status(), StatusCode::OK);
-
-    let body: Value = actix_test::read_body_json(response).await;
-    let token = body["token"].as_str().unwrap();
+    let (_, token) = create_user_with_session(ctx.get_ref(), "user@example.com").await;
 
     // ----- Send sign-out request
-    let request = auth_request()
-        .method(actix_web::http::Method::POST)
-        .uri("/api/auth/sign-out")
-        .insert_header((header::ORIGIN, "https://auth.example.com"))
-        .insert_header((header::COOKIE, format!("authr_session={token}")))
+    let request = post_auth_request(&token)
+        .uri(&format!("{AUTH_BASE_PATH}/sign-out"))
         .set_json(json!({
             "disableRedirect": true
         }))
@@ -670,31 +597,14 @@ async fn sign_out_can_return_provider_logout_url_without_redirecting() {
 async fn sign_out_redirects_to_callback_url_when_no_provider_logout_url_exists() {
     // ----- Setup
     init_tracing();
-    let (app, _) = init_app!(create_context().await);
+    let (app, ctx) = init_app!(create_context().await);
 
     // ----- Create user session
-    let request = auth_request()
-        .method(actix_web::http::Method::POST)
-        .uri("/api/auth/sign-up")
-        .set_json(json!({
-            "email": "user@example.com",
-            "password": "secure-password-123",
-            "name": "Test User"
-        }))
-        .to_request();
-
-    let response = actix_test::call_service(&app, request).await;
-    assert_eq!(response.status(), StatusCode::OK);
-
-    let body: Value = actix_test::read_body_json(response).await;
-    let token = body["token"].as_str().unwrap();
+    let (_, token) = create_user_with_session(ctx.get_ref(), "user@example.com").await;
 
     // ----- Send sign-out request
-    let request = auth_request()
-        .method(actix_web::http::Method::POST)
-        .uri("/api/auth/sign-out")
-        .insert_header((header::ORIGIN, "https://auth.example.com"))
-        .insert_header((header::COOKIE, format!("authr_session={token}")))
+    let request = post_auth_request(&token)
+        .uri(&format!("{AUTH_BASE_PATH}/sign-out"))
         .set_json(json!({
             "callbackUrl": "https://auth.example.com/signed-out"
         }))
@@ -721,28 +631,11 @@ async fn sign_out_rejects_external_callback_url_without_consuming_session() {
     let (app, ctx) = init_app!(create_context().await);
 
     // ----- Create user session
-    let request = auth_request()
-        .method(actix_web::http::Method::POST)
-        .uri("/api/auth/sign-up")
-        .set_json(json!({
-            "email": "user@example.com",
-            "password": "secure-password-123",
-            "name": "Test User"
-        }))
-        .to_request();
-
-    let response = actix_test::call_service(&app, request).await;
-    assert_eq!(response.status(), StatusCode::OK);
-
-    let body: Value = actix_test::read_body_json(response).await;
-    let token = body["token"].as_str().unwrap().to_owned();
+    let (_, token) = create_user_with_session(ctx.get_ref(), "user@example.com").await;
 
     // ----- Send sign-out request
-    let request = auth_request()
-        .method(actix_web::http::Method::POST)
-        .uri("/api/auth/sign-out")
-        .insert_header((header::ORIGIN, "https://auth.example.com"))
-        .insert_header((header::COOKIE, format!("authr_session={token}")))
+    let request = post_auth_request(&token)
+        .uri(&format!("{AUTH_BASE_PATH}/sign-out"))
         .set_json(json!({
             "callbackUrl": "https://evil.example.org"
         }))

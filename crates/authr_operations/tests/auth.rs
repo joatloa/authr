@@ -2,8 +2,8 @@ use authr_common::types::Account;
 use authr_core::{config::AuthrConfig, context::AuthrContext, error::AuthrCoreError};
 use authr_database::redb::RedbDatabase;
 use authr_operations::auth::{
-    MetadataConfig, SignOutInput,
-    email::{SignInEmailInput, SignUpInput, sign_in_email, sign_up},
+    SignOutInput,
+    email::{sign_in_email, sign_up},
     sign_out,
 };
 
@@ -12,42 +12,15 @@ use common::{create_context, create_context_with};
 use url::Url;
 
 use crate::common::{
+    REQUEST_ORIGIN, create_database,
+    log::init_tracing,
+    metadata_config,
     oauth::{ACCESS_TOKEN, MockOAuth},
     oidc::MockOidc,
+    sign_in_input, sign_up_input,
 };
 
-// -------------------- Constants --------------------
-
-const REQUEST_ORIGIN: &str = "https://app.example.com";
-
 // -------------------- Helpers --------------------
-
-fn sign_up_input(email: &str, password: &str) -> SignUpInput {
-    SignUpInput {
-        email: email.to_string(),
-        password: password.to_string(),
-        name: "Test User".to_string(),
-        image: None,
-        remember_me: false,
-        callback_url: None,
-    }
-}
-
-fn sign_in_input(email: &str, password: &str) -> SignInEmailInput {
-    SignInEmailInput {
-        email: email.to_string(),
-        password: password.to_string(),
-        remember_me: false,
-        callback_url: None,
-    }
-}
-
-fn metadata_config() -> MetadataConfig {
-    MetadataConfig {
-        ip_address: None,
-        user_agent: None,
-    }
-}
 
 async fn create_sign_out_session(
     ctx: &AuthrContext<RedbDatabase>,
@@ -71,6 +44,8 @@ async fn create_sign_out_session(
 
 #[tokio::test]
 async fn sign_up_creates_user_and_session() {
+    init_tracing();
+
     // ----- Setup
     let ctx = create_context().await;
 
@@ -95,10 +70,21 @@ async fn sign_up_creates_user_and_session() {
     let session = ctx.store().find_session_by_token(&token).await.unwrap();
 
     assert!(session.is_some());
+
+    // ----- Verify user persistence
+    let stored_user = ctx
+        .store()
+        .find_user_by_email("test@example.com")
+        .await
+        .unwrap();
+
+    assert_eq!(stored_user.unwrap().id, result.user.id);
 }
 
 #[tokio::test]
 async fn sign_up_normalizes_email_and_name() {
+    init_tracing();
+
     // ----- Setup
     let ctx = create_context().await;
     let mut input = sign_up_input("  TEST@EXAMPLE.COM  ", "password123");
@@ -116,6 +102,8 @@ async fn sign_up_normalizes_email_and_name() {
 
 #[tokio::test]
 async fn sign_up_rejects_invalid_email() {
+    init_tracing();
+
     // ----- Setup
     let ctx = create_context().await;
 
@@ -134,6 +122,8 @@ async fn sign_up_rejects_invalid_email() {
 
 #[tokio::test]
 async fn sign_up_rejects_invalid_password() {
+    init_tracing();
+
     // ----- Setup
     let ctx = create_context().await;
 
@@ -152,6 +142,8 @@ async fn sign_up_rejects_invalid_password() {
 
 #[tokio::test]
 async fn sign_up_rejects_empty_name() {
+    init_tracing();
+
     // ----- Setup
     let ctx = create_context().await;
     let mut input = sign_up_input("test@example.com", "password123");
@@ -166,6 +158,8 @@ async fn sign_up_rejects_empty_name() {
 
 #[tokio::test]
 async fn sign_up_rejects_existing_email() {
+    init_tracing();
+
     // ----- Setup
     let ctx = create_context().await;
     let input = sign_up_input("test@example.com", "password123");
@@ -183,6 +177,8 @@ async fn sign_up_rejects_existing_email() {
 
 #[tokio::test]
 async fn sign_up_without_auto_sign_in_does_not_create_session() {
+    init_tracing();
+
     // ----- Setup
     let mut config = AuthrConfig::new(
         "Authr Tests",
@@ -191,7 +187,7 @@ async fn sign_up_without_auto_sign_in_does_not_create_session() {
     );
     config.email_and_password.auto_sign_in = false;
 
-    let ctx = create_context_with(common::create_database().await, config).await;
+    let ctx = create_context_with(create_database().await, config).await;
 
     // ----- Sign up
     let result = sign_up(
@@ -210,6 +206,8 @@ async fn sign_up_without_auto_sign_in_does_not_create_session() {
 
 #[tokio::test]
 async fn sign_up_rejects_when_authentication_is_disabled() {
+    init_tracing();
+
     // ----- Setup
     let mut config = AuthrConfig::new(
         "Authr Tests",
@@ -218,7 +216,7 @@ async fn sign_up_rejects_when_authentication_is_disabled() {
     );
     config.email_and_password.enabled = false;
 
-    let ctx = create_context_with(common::create_database().await, config).await;
+    let ctx = create_context_with(create_database().await, config).await;
 
     // ----- Sign up
     let result = sign_up(
@@ -238,6 +236,8 @@ async fn sign_up_rejects_when_authentication_is_disabled() {
 
 #[tokio::test]
 async fn sign_up_rejects_when_registration_is_disabled() {
+    init_tracing();
+
     // ----- Setup
     let mut config = AuthrConfig::new(
         "Authr Tests",
@@ -246,7 +246,7 @@ async fn sign_up_rejects_when_registration_is_disabled() {
     );
     config.email_and_password.disable_sign_up = true;
 
-    let ctx = create_context_with(common::create_database().await, config).await;
+    let ctx = create_context_with(create_database().await, config).await;
 
     // ----- Sign up
     let result = sign_up(
@@ -268,6 +268,8 @@ async fn sign_up_rejects_when_registration_is_disabled() {
 
 #[tokio::test]
 async fn sign_in_with_valid_credentials_creates_session() {
+    init_tracing();
+
     // ----- Setup
     let ctx = create_context().await;
 
@@ -305,6 +307,8 @@ async fn sign_in_with_valid_credentials_creates_session() {
 
 #[tokio::test]
 async fn sign_in_normalizes_email() {
+    init_tracing();
+
     // ----- Setup
     let ctx = create_context().await;
 
@@ -333,6 +337,8 @@ async fn sign_in_normalizes_email() {
 
 #[tokio::test]
 async fn sign_in_rejects_unknown_email() {
+    init_tracing();
+
     // ----- Setup
     let ctx = create_context().await;
 
@@ -351,6 +357,8 @@ async fn sign_in_rejects_unknown_email() {
 
 #[tokio::test]
 async fn sign_in_rejects_incorrect_password() {
+    init_tracing();
+
     // ----- Setup
     let ctx = create_context().await;
 
@@ -378,6 +386,8 @@ async fn sign_in_rejects_incorrect_password() {
 
 #[tokio::test]
 async fn sign_in_rejects_invalid_email() {
+    init_tracing();
+
     // ----- Setup
     let ctx = create_context().await;
 
@@ -396,6 +406,8 @@ async fn sign_in_rejects_invalid_email() {
 
 #[tokio::test]
 async fn sign_in_rejects_invalid_password() {
+    init_tracing();
+
     // ----- Setup
     let ctx = create_context().await;
 
@@ -414,6 +426,8 @@ async fn sign_in_rejects_invalid_password() {
 
 #[tokio::test]
 async fn sign_in_rejects_when_authentication_is_disabled() {
+    init_tracing();
+
     // ----- Setup
     let mut config = AuthrConfig::new(
         "Authr Tests",
@@ -422,7 +436,7 @@ async fn sign_in_rejects_when_authentication_is_disabled() {
     );
     config.email_and_password.enabled = false;
 
-    let ctx = create_context_with(common::create_database().await, config).await;
+    let ctx = create_context_with(create_database().await, config).await;
 
     // ----- Sign in
     let result = sign_in_email(
@@ -444,6 +458,8 @@ async fn sign_in_rejects_when_authentication_is_disabled() {
 
 #[tokio::test]
 async fn sign_out_consumes_session_without_provider_logout() {
+    init_tracing();
+
     // ----- Setup
     let oauth = MockOAuth::new().await;
     let ctx = oauth.create_context().await;
@@ -488,6 +504,8 @@ async fn sign_out_consumes_session_without_provider_logout() {
 
 #[tokio::test]
 async fn sign_out_without_session_token_returns_no_provider_logout_url() {
+    init_tracing();
+
     // ----- Setup
     let ctx = create_context().await;
 
@@ -500,6 +518,8 @@ async fn sign_out_without_session_token_returns_no_provider_logout_url() {
 
 #[tokio::test]
 async fn sign_out_with_unknown_session_token_returns_no_provider_logout_url() {
+    init_tracing();
+
     // ----- Setup
     let ctx = create_context().await;
 
@@ -519,6 +539,8 @@ async fn sign_out_with_unknown_session_token_returns_no_provider_logout_url() {
 
 #[tokio::test]
 async fn sign_out_consumes_session_when_provider_does_not_support_logout() {
+    init_tracing();
+
     // ----- Setup
     let oidc = MockOidc::without_end_session_endpoint().await;
     let ctx = oidc.create_context().await;
@@ -566,6 +588,8 @@ async fn sign_out_consumes_session_when_provider_does_not_support_logout() {
 
 #[tokio::test]
 async fn sign_out_generates_oidc_provider_logout_url() {
+    init_tracing();
+
     // ----- Setup
     let oidc = MockOidc::new().await;
     let ctx = oidc.create_context().await;
@@ -636,6 +660,8 @@ async fn sign_out_generates_oidc_provider_logout_url() {
 
 #[tokio::test]
 async fn sign_up_requires_verification_without_creating_session() {
+    init_tracing();
+
     // ----- Setup
     let mut config = AuthrConfig::new(
         "Authr Tests",
@@ -646,7 +672,7 @@ async fn sign_up_requires_verification_without_creating_session() {
     config.email_verification.enabled = true;
     config.email_verification.send_on_sign_up = false;
 
-    let ctx = create_context_with(common::create_database().await, config).await;
+    let ctx = create_context_with(create_database().await, config).await;
 
     // ----- Sign up
     let result = sign_up(
@@ -665,6 +691,8 @@ async fn sign_up_requires_verification_without_creating_session() {
 
 #[tokio::test]
 async fn sign_in_rejects_unverified_email_when_verification_is_required() {
+    init_tracing();
+
     // ----- Setup
     let mut config = AuthrConfig::new(
         "Authr Tests",
@@ -676,7 +704,7 @@ async fn sign_in_rejects_unverified_email_when_verification_is_required() {
     config.email_verification.send_on_sign_up = false;
     config.email_verification.send_on_sign_in = false;
 
-    let ctx = create_context_with(common::create_database().await, config).await;
+    let ctx = create_context_with(create_database().await, config).await;
 
     sign_up(
         &ctx,

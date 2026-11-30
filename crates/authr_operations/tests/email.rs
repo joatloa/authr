@@ -1,9 +1,5 @@
-use std::{
-    error::Error,
-    sync::{Arc, Mutex},
-};
+use std::sync::Arc;
 
-use async_trait::async_trait;
 use authr_common::types::{User, Verification};
 use authr_core::{
     config::{AuthrConfig, EmailVerificationSender},
@@ -20,63 +16,9 @@ use uuid::Uuid;
 mod common;
 use common::{create_context, create_context_with, create_database};
 
-// -------------------- Constants --------------------
-
-const REQUEST_ORIGIN: &str = "https://app.example.com";
+use crate::common::{REQUEST_ORIGIN, integrations::MockEmailVerificationSender, log::init_tracing};
 
 // -------------------- Helpers --------------------
-
-#[derive(Debug, Clone)]
-struct SentEmail {
-    email: String,
-    url: String,
-    token: String,
-}
-
-#[derive(Debug, Default)]
-struct TestEmailSender {
-    sent: Mutex<Option<SentEmail>>,
-    should_fail: bool,
-}
-
-impl TestEmailSender {
-    fn new() -> Self {
-        Self::default()
-    }
-
-    fn failing() -> Self {
-        Self {
-            sent: Mutex::new(None),
-            should_fail: true,
-        }
-    }
-
-    fn sent(&self) -> Option<SentEmail> {
-        self.sent.lock().unwrap().clone()
-    }
-}
-
-#[async_trait]
-impl EmailVerificationSender for TestEmailSender {
-    async fn send_verification(
-        &self,
-        user: User,
-        url: String,
-        token: String,
-    ) -> Result<(), Box<dyn Error + Send + Sync>> {
-        *self.sent.lock().unwrap() = Some(SentEmail {
-            email: user.email,
-            url,
-            token,
-        });
-
-        if self.should_fail {
-            return Err(Box::new(std::io::Error::other("delivery failed")));
-        }
-
-        Ok(())
-    }
-}
 
 async fn create_context_with_verification(
     sender: Option<Arc<dyn EmailVerificationSender>>,
@@ -145,6 +87,8 @@ async fn create_verification(
 
 #[tokio::test]
 async fn send_verification_email_requires_sender() {
+    init_tracing();
+
     // ----- Setup
     let ctx = create_context_with_verification(None).await;
 
@@ -168,8 +112,10 @@ async fn send_verification_email_requires_sender() {
 
 #[tokio::test]
 async fn send_verification_email_ignores_unknown_email() {
+    init_tracing();
+
     // ----- Setup
-    let sender = Arc::new(TestEmailSender::new());
+    let sender = Arc::new(MockEmailVerificationSender::new());
     let ctx = create_context_with_verification(Some(sender.clone())).await;
 
     // ----- Send verification email
@@ -190,8 +136,10 @@ async fn send_verification_email_ignores_unknown_email() {
 
 #[tokio::test]
 async fn send_verification_email_ignores_already_verified_user() {
+    init_tracing();
+
     // ----- Setup
-    let sender = Arc::new(TestEmailSender::new());
+    let sender = Arc::new(MockEmailVerificationSender::new());
     let ctx = create_context_with_verification(Some(sender.clone())).await;
     create_user(&ctx, "user@example.com", true).await;
 
@@ -213,8 +161,10 @@ async fn send_verification_email_ignores_already_verified_user() {
 
 #[tokio::test]
 async fn send_verification_email_sends_normalized_address_and_callback_url() {
+    init_tracing();
+
     // ----- Setup
-    let sender = Arc::new(TestEmailSender::new());
+    let sender = Arc::new(MockEmailVerificationSender::new());
     let ctx = create_context_with_verification(Some(sender.clone())).await;
     create_user(&ctx, "user@example.com", false).await;
 
@@ -261,8 +211,10 @@ async fn send_verification_email_sends_normalized_address_and_callback_url() {
 
 #[tokio::test]
 async fn send_verification_email_uses_default_callback_url() {
+    init_tracing();
+
     // ----- Setup
-    let sender = Arc::new(TestEmailSender::new());
+    let sender = Arc::new(MockEmailVerificationSender::new());
     let ctx = create_context_with_verification(Some(sender.clone())).await;
     create_user(&ctx, "user@example.com", false).await;
 
@@ -293,8 +245,10 @@ async fn send_verification_email_uses_default_callback_url() {
 
 #[tokio::test]
 async fn send_verification_email_returns_delivery_error() {
+    init_tracing();
+
     // ----- Setup
-    let sender = Arc::new(TestEmailSender::failing());
+    let sender = Arc::new(MockEmailVerificationSender::failing());
     let ctx = create_context_with_verification(Some(sender.clone())).await;
     create_user(&ctx, "user@example.com", false).await;
 
@@ -321,6 +275,8 @@ async fn send_verification_email_returns_delivery_error() {
 
 #[tokio::test]
 async fn verify_email_requires_enabled_verification() {
+    init_tracing();
+
     // ----- Setup
     let ctx = create_context().await;
 
@@ -342,6 +298,8 @@ async fn verify_email_requires_enabled_verification() {
 
 #[tokio::test]
 async fn verify_email_rejects_unknown_token() {
+    init_tracing();
+
     // ----- Setup
     let ctx = create_context_with_verification(None).await;
 
@@ -363,6 +321,8 @@ async fn verify_email_rejects_unknown_token() {
 
 #[tokio::test]
 async fn verify_email_rejects_expired_token() {
+    init_tracing();
+
     // ----- Setup
     let ctx = create_context_with_verification(None).await;
     let user = create_user(&ctx, "user@example.com", false).await;
@@ -399,6 +359,8 @@ async fn verify_email_rejects_expired_token() {
 
 #[tokio::test]
 async fn verify_email_rejects_missing_user() {
+    init_tracing();
+
     // ----- Setup
     let ctx = create_context_with_verification(None).await;
     let token = Uuid::new_v4().to_string();
@@ -426,6 +388,8 @@ async fn verify_email_rejects_missing_user() {
 
 #[tokio::test]
 async fn verify_email_marks_user_as_verified() {
+    init_tracing();
+
     // ----- Setup
     let ctx = create_context_with_verification(None).await;
     let user = create_user(&ctx, "user@example.com", false).await;
@@ -465,6 +429,8 @@ async fn verify_email_marks_user_as_verified() {
 
 #[tokio::test]
 async fn verify_email_reports_already_verified_user() {
+    init_tracing();
+
     // ----- Setup
     let ctx = create_context_with_verification(None).await;
     let user = create_user(&ctx, "user@example.com", true).await;

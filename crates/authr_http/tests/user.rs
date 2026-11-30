@@ -1,114 +1,18 @@
+use std::sync::Arc;
+
 use actix_web::{
-    App,
-    http::{Method, StatusCode, header},
-    test as actix_test, web,
+    http::{StatusCode, header},
+    test,
 };
 use serde_json::{Value, json};
 
-use authr_core::{config::AuthrConfig, context::AuthrContext};
-use authr_database::redb::RedbDatabase;
-use authr_http::{middleware::rate_limit::RateLimiter, router};
-use authr_operations::auth::{
-    MetadataConfig,
-    email::{SignUpInput, sign_up},
-};
-
 mod common;
-use common::{create_context, log::init_tracing};
-
-// -------------------- Constants --------------------
-
-const AUTH_BASE_PATH: &str = "/api/auth";
-const SESSION_COOKIE: &str = "authr_session";
-const REQUEST_ORIGIN: &str = "https://auth.example.com";
-const PASSWORD: &str = "password123";
-
-// -------------------- Helpers --------------------
-
-macro_rules! init_app {
-    ($context:expr) => {{
-        let ctx = web::Data::new($context);
-        let limiter = RateLimiter::new(
-            ctx.config().rate_limit.clone(),
-            ctx.config().base_path.clone(),
-        );
-
-        let app = actix_test::init_service(
-            App::new()
-                .app_data(ctx.clone())
-                .app_data(web::Data::new(limiter))
-                .service(web::scope(AUTH_BASE_PATH).configure(router::config::<RedbDatabase>)),
-        )
-        .await;
-
-        (app, ctx)
-    }};
-}
-
-fn auth_request(token: &str) -> actix_web::test::TestRequest {
-    actix_test::TestRequest::default()
-        .insert_header((header::HOST, "auth.example.com"))
-        .insert_header((header::ORIGIN, REQUEST_ORIGIN))
-        .insert_header((header::COOKIE, format!("{SESSION_COOKIE}={token}")))
-}
-
-fn unauthenticated_request() -> actix_web::test::TestRequest {
-    actix_test::TestRequest::default()
-        .insert_header((header::HOST, "auth.example.com"))
-        .insert_header((header::ORIGIN, REQUEST_ORIGIN))
-}
-
-fn post_auth_request(token: &str) -> actix_web::test::TestRequest {
-    auth_request(token).method(Method::POST)
-}
-
-fn unauthenticated_post_request() -> actix_web::test::TestRequest {
-    unauthenticated_request().method(Method::POST)
-}
-
-fn metadata_config() -> MetadataConfig {
-    MetadataConfig {
-        ip_address: None,
-        user_agent: None,
-    }
-}
-
-fn sign_up_input(email: &str) -> SignUpInput {
-    SignUpInput {
-        email: email.to_owned(),
-        password: PASSWORD.to_owned(),
-        name: "Test User".to_owned(),
-        image: None,
-        remember_me: false,
-        callback_url: None,
-    }
-}
-
-async fn create_user_with_session(
-    ctx: &AuthrContext<RedbDatabase>,
-    email: &str,
-) -> (String, String) {
-    let result = sign_up(ctx, sign_up_input(email), metadata_config(), REQUEST_ORIGIN)
-        .await
-        .unwrap();
-
-    (
-        result.user.id.to_string(),
-        result.token.expect("sign-up should create a session"),
-    )
-}
-
-async fn create_context_with_deletion() -> AuthrContext<RedbDatabase> {
-    let mut config = AuthrConfig::new(
-        "Authr Tests",
-        "https://auth.example.com",
-        "a-secure-test-secret-with-at-least-32-bytes",
-    );
-
-    config.user.delete_user_enabled = true;
-
-    common::create_context_with(common::create_database().await, config).await
-}
+use crate::common::{
+    AUTH_BASE_PATH, PASSWORD, auth_request, create_context, create_context_with_deletion,
+    create_context_with_deletion_sender, create_user_with_password_and_session,
+    create_user_with_session, integrations::MockDeleteAccountVerificationSender, log::init_tracing,
+    post_auth_request, unauthenticated_post_request, unauthenticated_request,
+};
 
 // -------------------- Update User --------------------
 
@@ -129,12 +33,12 @@ async fn update_user_returns_updated_user() {
         }))
         .to_request();
 
-    let response = actix_test::call_service(&app, request).await;
+    let response = test::call_service(&app, request).await;
 
     // ----- Verify Response
     assert_eq!(response.status(), StatusCode::OK);
 
-    let body = actix_test::read_body(response).await;
+    let body = test::read_body(response).await;
     let body: Value = serde_json::from_slice(&body).unwrap();
 
     assert_eq!(body["user"]["name"], "Updated User");
@@ -161,7 +65,7 @@ async fn update_user_preserves_image_when_field_is_omitted() {
         }))
         .to_request();
 
-    let response = actix_test::call_service(&app, request).await;
+    let response = test::call_service(&app, request).await;
     assert_eq!(response.status(), StatusCode::OK);
 
     // ----- Update User Without Changing Image
@@ -172,12 +76,12 @@ async fn update_user_preserves_image_when_field_is_omitted() {
         }))
         .to_request();
 
-    let response = actix_test::call_service(&app, request).await;
+    let response = test::call_service(&app, request).await;
 
     // ----- Verify Response
     assert_eq!(response.status(), StatusCode::OK);
 
-    let body = actix_test::read_body(response).await;
+    let body = test::read_body(response).await;
     let body: Value = serde_json::from_slice(&body).unwrap();
 
     assert_eq!(body["user"]["name"], "Updated User");
@@ -201,7 +105,7 @@ async fn update_user_clears_image_when_null_is_provided() {
         }))
         .to_request();
 
-    let response = actix_test::call_service(&app, request).await;
+    let response = test::call_service(&app, request).await;
     assert_eq!(response.status(), StatusCode::OK);
 
     // ----- Remove Profile Image
@@ -212,12 +116,12 @@ async fn update_user_clears_image_when_null_is_provided() {
         }))
         .to_request();
 
-    let response = actix_test::call_service(&app, request).await;
+    let response = test::call_service(&app, request).await;
 
     // ----- Verify Response
     assert_eq!(response.status(), StatusCode::OK);
 
-    let body = actix_test::read_body(response).await;
+    let body = test::read_body(response).await;
     let body: Value = serde_json::from_slice(&body).unwrap();
 
     assert!(body["user"]["image"].is_null());
@@ -241,7 +145,7 @@ async fn update_user_rejects_unknown_request_fields() {
         }))
         .to_request();
 
-    let response = actix_test::call_service(&app, request).await;
+    let response = test::call_service(&app, request).await;
 
     // ----- Verify Response
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
@@ -262,7 +166,7 @@ async fn update_user_requires_authentication() {
         }))
         .to_request();
 
-    let response = actix_test::call_service(&app, request).await;
+    let response = test::call_service(&app, request).await;
 
     // ----- Verify Response
     assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
@@ -276,7 +180,8 @@ async fn delete_user_deletes_account_and_clears_cookie() {
 
     // ----- Setup
     let ctx = create_context_with_deletion().await;
-    let (user_id, token) = create_user_with_session(&ctx, "test@example.com").await;
+    let (user_id, token) =
+        create_user_with_password_and_session(&ctx, "test@example.com", PASSWORD).await;
     let (app, ctx) = init_app!(ctx);
 
     // ----- Delete User
@@ -287,22 +192,18 @@ async fn delete_user_deletes_account_and_clears_cookie() {
         }))
         .to_request();
 
-    let response = actix_test::call_service(&app, request).await;
+    let response = test::call_service(&app, request).await;
 
     // ----- Verify Response
     assert_eq!(response.status(), StatusCode::OK);
     assert!(response.headers().contains_key(header::SET_COOKIE));
 
-    let body = actix_test::read_body(response).await;
+    let body = test::read_body(response).await;
     let body: Value = serde_json::from_slice(&body).unwrap();
 
-    assert_eq!(
-        body,
-        json!({
-            "success": true,
-        })
-    );
+    assert_eq!(body, json!({ "success": true }));
 
+    // ----- Verify Deletion
     let user = ctx.store().find_user_by_id(&user_id).await.unwrap();
     let sessions = ctx
         .store()
@@ -312,6 +213,182 @@ async fn delete_user_deletes_account_and_clears_cookie() {
 
     assert!(user.is_none());
     assert!(sessions.is_empty());
+}
+
+#[actix_web::test]
+async fn delete_user_sends_verification_email_without_deleting_account() {
+    init_tracing();
+
+    // ----- Setup
+    let sender = Arc::new(MockDeleteAccountVerificationSender::new());
+    let ctx = create_context_with_deletion_sender(sender.clone()).await;
+    let (user_id, token) =
+        create_user_with_password_and_session(&ctx, "test@example.com", PASSWORD).await;
+    let (app, ctx) = init_app!(ctx);
+
+    // ----- Request Deletion
+    let request = post_auth_request(&token)
+        .uri(&format!("{AUTH_BASE_PATH}/delete-user"))
+        .set_json(json!({
+            "password": PASSWORD,
+            "callbackUrl": "/account-deleted",
+        }))
+        .to_request();
+
+    let response = test::call_service(&app, request).await;
+
+    // ----- Verify Response
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(!response.headers().contains_key(header::SET_COOKIE));
+
+    let body = test::read_body(response).await;
+    let body: Value = serde_json::from_slice(&body).unwrap();
+
+    assert_eq!(
+        body,
+        json!({
+            "success": true,
+            "message": "Verification email sent",
+        })
+    );
+
+    // ----- Verify Account Still Exists
+    let user = ctx.store().find_user_by_id(&user_id).await.unwrap();
+    let sessions = ctx
+        .store()
+        .find_sessions_by_user_id(&user_id)
+        .await
+        .unwrap();
+
+    assert!(user.is_some());
+    assert_eq!(sessions.len(), 1);
+    assert!(!sender.sent().is_none());
+}
+
+#[actix_web::test]
+async fn delete_user_callback_deletes_account_and_redirects() {
+    init_tracing();
+
+    // ----- Setup
+    let sender = Arc::new(MockDeleteAccountVerificationSender::new());
+    let ctx = create_context_with_deletion_sender(sender.clone()).await;
+    let (user_id, session_token) =
+        create_user_with_password_and_session(&ctx, "test@example.com", PASSWORD).await;
+    let (app, ctx) = init_app!(ctx);
+
+    // ----- Request Deletion
+    let request = post_auth_request(&session_token)
+        .uri(&format!("{AUTH_BASE_PATH}/delete-user"))
+        .set_json(json!({
+            "password": PASSWORD,
+            "callbackUrl": "/account-deleted",
+        }))
+        .to_request();
+
+    let response = test::call_service(&app, request).await;
+    assert_eq!(response.status(), StatusCode::OK);
+
+    // ----- Complete Deletion
+    let verification_url = sender.sent().unwrap().url;
+    let request = auth_request(&session_token)
+        .uri(&verification_url)
+        .to_request();
+
+    let response = test::call_service(&app, request).await;
+
+    // ----- Verify Response
+    assert_eq!(response.status(), StatusCode::FOUND);
+    assert_eq!(
+        response.headers().get(header::LOCATION).unwrap(),
+        "/account-deleted"
+    );
+    assert!(response.headers().contains_key(header::SET_COOKIE));
+
+    // ----- Verify Deletion
+    let user = ctx.store().find_user_by_id(&user_id).await.unwrap();
+    let sessions = ctx
+        .store()
+        .find_sessions_by_user_id(&user_id)
+        .await
+        .unwrap();
+
+    assert!(user.is_none());
+    assert!(sessions.is_empty());
+}
+
+#[actix_web::test]
+async fn delete_user_callback_returns_success_without_redirect() {
+    init_tracing();
+
+    // ----- Setup
+    let sender = Arc::new(MockDeleteAccountVerificationSender::new());
+    let ctx = create_context_with_deletion_sender(sender.clone()).await;
+    let (user_id, session_token) =
+        create_user_with_password_and_session(&ctx, "test@example.com", PASSWORD).await;
+    let (app, ctx) = init_app!(ctx);
+
+    // ----- Request Deletion
+    let request = post_auth_request(&session_token)
+        .uri(&format!("{AUTH_BASE_PATH}/delete-user"))
+        .set_json(json!({
+            "password": PASSWORD,
+        }))
+        .to_request();
+
+    let response = test::call_service(&app, request).await;
+    assert_eq!(response.status(), StatusCode::OK);
+
+    // ----- Complete Deletion
+    let verification_url = sender.sent().unwrap().url;
+    let request = auth_request(&session_token)
+        .uri(&verification_url)
+        .to_request();
+
+    let response = test::call_service(&app, request).await;
+
+    // ----- Verify Response
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(response.headers().contains_key(header::SET_COOKIE));
+
+    let body = test::read_body(response).await;
+    let body: Value = serde_json::from_slice(&body).unwrap();
+
+    assert_eq!(body, json!({ "success": true }));
+
+    // ----- Verify Deletion
+    let user = ctx.store().find_user_by_id(&user_id).await.unwrap();
+    let sessions = ctx
+        .store()
+        .find_sessions_by_user_id(&user_id)
+        .await
+        .unwrap();
+
+    assert!(user.is_none());
+    assert!(sessions.is_empty());
+}
+
+#[actix_web::test]
+async fn delete_user_rejects_invalid_callback_url() {
+    init_tracing();
+
+    // ----- Setup
+    let ctx = create_context_with_deletion().await;
+    let (_, token) = create_user_with_session(&ctx, "test@example.com").await;
+    let (app, _) = init_app!(ctx);
+
+    // ----- Request Deletion
+    let request = post_auth_request(&token)
+        .uri(&format!("{AUTH_BASE_PATH}/delete-user"))
+        .set_json(json!({
+            "password": PASSWORD,
+            "callbackURL": "https://evil.example.com",
+        }))
+        .to_request();
+
+    let response = test::call_service(&app, request).await;
+
+    // ----- Verify Response
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
 }
 
 #[actix_web::test]
@@ -332,7 +409,7 @@ async fn delete_user_rejects_unknown_request_fields() {
         }))
         .to_request();
 
-    let response = actix_test::call_service(&app, request).await;
+    let response = test::call_service(&app, request).await;
 
     // ----- Verify Response
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
@@ -353,7 +430,27 @@ async fn delete_user_requires_authentication() {
         }))
         .to_request();
 
-    let response = actix_test::call_service(&app, request).await;
+    let response = test::call_service(&app, request).await;
+
+    // ----- Verify Response
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[actix_web::test]
+async fn delete_user_callback_requires_authentication() {
+    init_tracing();
+
+    // ----- Setup
+    let (app, _) = init_app!(create_context_with_deletion().await);
+
+    // ----- Complete Deletion
+    let request = unauthenticated_request()
+        .uri(&format!(
+            "{AUTH_BASE_PATH}/delete-user/callback?token=invalid"
+        ))
+        .to_request();
+
+    let response = test::call_service(&app, request).await;
 
     // ----- Verify Response
     assert_eq!(response.status(), StatusCode::UNAUTHORIZED);

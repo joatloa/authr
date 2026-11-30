@@ -78,6 +78,10 @@ fn protected_routes<D: AuthDatabase + 'static>(cfg: &mut ServiceConfig) {
         // ----- User
         .route("/update-user", web::post().to(handlers::update_user::<D>))
         .route("/delete-user", web::post().to(handlers::delete_user::<D>))
+        .route(
+            "/delete-user/callback",
+            web::get().to(handlers::delete_user_callback::<D>),
+        )
         // ----- Password
         .route(
             "/verify-password",

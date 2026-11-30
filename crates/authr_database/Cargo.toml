@@ -64,3 +64,6 @@ sqlite = [
     "diesel/sqlite",
     "diesel_async/sqlite",
 ]
+
+[package.metadata.workspaces]
+independent = true

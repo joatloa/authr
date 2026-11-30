@@ -3,10 +3,7 @@ use chrono::{Duration, Utc};
 use authr_common::types::{User, Verification};
 use authr_core::error::AuthrCoreError;
 use authr_operations::{
-    auth::{
-        MetadataConfig,
-        email::{SignUpInput, sign_up},
-    },
+    auth::email::sign_up,
     password::{
         ChangePasswordInput, ResetPasswordInput, SetPasswordInput, ValidatePasswordResetTokenInput,
         VerifyPasswordInput, change_password, reset_password, set_password,
@@ -17,38 +14,28 @@ use authr_operations::{
 mod common;
 use common::create_context;
 
+use crate::common::{
+    REQUEST_ORIGIN, TEST_PASSWORD, log::init_tracing, metadata_config, sign_up_input,
+};
+
 // -------------------- Constasnts --------------------
 
-const REQUEST_ORIGIN: &str = "https://app.example.com";
 const RESET_PREFIX: &str = "reset-password:";
 
 // -------------------- Helpers --------------------
-
-fn sign_up_input(email: &str) -> SignUpInput {
-    SignUpInput {
-        email: email.to_string(),
-        password: "password123".to_string(),
-        name: "Test User".to_string(),
-        image: None,
-        remember_me: false,
-        callback_url: None,
-    }
-}
-
-fn metadata_config() -> MetadataConfig {
-    MetadataConfig {
-        ip_address: None,
-        user_agent: None,
-    }
-}
 
 async fn create_user_with_password<D: authr_core::database::AuthDatabase + 'static>(
     ctx: &authr_core::context::AuthrContext<D>,
     email: &str,
 ) -> String {
-    let result = sign_up(ctx, sign_up_input(email), metadata_config(), REQUEST_ORIGIN)
-        .await
-        .unwrap();
+    let result = sign_up(
+        ctx,
+        sign_up_input(email, TEST_PASSWORD),
+        metadata_config(),
+        REQUEST_ORIGIN,
+    )
+    .await
+    .unwrap();
 
     result.user.id.to_string()
 }
@@ -73,6 +60,8 @@ async fn create_reset_token<D: authr_core::database::AuthDatabase + 'static>(
 
 #[tokio::test]
 async fn verify_password_accepts_valid_password() {
+    init_tracing();
+
     // ----- Setup
     let ctx = create_context().await;
     let user_id = create_user_with_password(&ctx, "test@example.com").await;
@@ -93,6 +82,8 @@ async fn verify_password_accepts_valid_password() {
 
 #[tokio::test]
 async fn verify_password_rejects_incorrect_password() {
+    init_tracing();
+
     // ----- Setup
     let ctx = create_context().await;
     let user_id = create_user_with_password(&ctx, "test@example.com").await;
@@ -113,6 +104,8 @@ async fn verify_password_rejects_incorrect_password() {
 
 #[tokio::test]
 async fn verify_password_rejects_unknown_user() {
+    init_tracing();
+
     // ----- Setup
     let ctx = create_context().await;
 
@@ -134,6 +127,8 @@ async fn verify_password_rejects_unknown_user() {
 
 #[tokio::test]
 async fn change_password_updates_password() {
+    init_tracing();
+
     // ----- Setup
     let ctx = create_context().await;
     let user_id = create_user_with_password(&ctx, "test@example.com").await;
@@ -180,6 +175,8 @@ async fn change_password_updates_password() {
 
 #[tokio::test]
 async fn change_password_rejects_incorrect_current_password() {
+    init_tracing();
+
     // ----- Setup
     let ctx = create_context().await;
     let user_id = create_user_with_password(&ctx, "test@example.com").await;
@@ -203,6 +200,8 @@ async fn change_password_rejects_incorrect_current_password() {
 
 #[tokio::test]
 async fn change_password_rejects_invalid_new_password() {
+    init_tracing();
+
     // ----- Setup
     let ctx = create_context().await;
     let user_id = create_user_with_password(&ctx, "test@example.com").await;
@@ -226,6 +225,8 @@ async fn change_password_rejects_invalid_new_password() {
 
 #[tokio::test]
 async fn change_password_rejects_user_without_credential_account() {
+    init_tracing();
+
     // ----- Setup
     let ctx = create_context().await;
     let user = User::new(
@@ -262,6 +263,8 @@ async fn change_password_rejects_user_without_credential_account() {
 
 #[tokio::test]
 async fn set_password_creates_credential_account() {
+    init_tracing();
+
     // ----- Setup
     let ctx = create_context().await;
     let user = User::new(
@@ -301,6 +304,8 @@ async fn set_password_creates_credential_account() {
 
 #[tokio::test]
 async fn set_password_rejects_when_password_already_exists() {
+    init_tracing();
+
     // ----- Setup
     let ctx = create_context().await;
     let user_id = create_user_with_password(&ctx, "test@example.com").await;
@@ -321,6 +326,8 @@ async fn set_password_rejects_when_password_already_exists() {
 
 #[tokio::test]
 async fn set_password_rejects_invalid_password() {
+    init_tracing();
+
     // ----- Setup
     let ctx = create_context().await;
     let user_id = create_user_with_password(&ctx, "test@example.com").await;
@@ -343,6 +350,8 @@ async fn set_password_rejects_invalid_password() {
 
 #[tokio::test]
 async fn validate_password_reset_token_accepts_valid_token() {
+    init_tracing();
+
     // ----- Setup
     let ctx = create_context().await;
     let user_id = create_user_with_password(&ctx, "test@example.com").await;
@@ -381,6 +390,8 @@ async fn validate_password_reset_token_accepts_valid_token() {
 
 #[tokio::test]
 async fn validate_password_reset_token_rejects_expired_token() {
+    init_tracing();
+
     // ----- Setup
     let ctx = create_context().await;
     let user_id = create_user_with_password(&ctx, "test@example.com").await;
@@ -419,6 +430,8 @@ async fn validate_password_reset_token_rejects_expired_token() {
 
 #[tokio::test]
 async fn validate_password_reset_token_rejects_disallowed_callback() {
+    init_tracing();
+
     // ----- Setup
     let ctx = create_context().await;
 
@@ -440,6 +453,8 @@ async fn validate_password_reset_token_rejects_disallowed_callback() {
 
 #[tokio::test]
 async fn reset_password_updates_password_and_consumes_token() {
+    init_tracing();
+
     // ----- Setup
     let ctx = create_context().await;
     let user_id = create_user_with_password(&ctx, "test@example.com").await;
@@ -488,6 +503,8 @@ async fn reset_password_updates_password_and_consumes_token() {
 
 #[tokio::test]
 async fn reset_password_rejects_invalid_token() {
+    init_tracing();
+
     // ----- Setup
     let ctx = create_context().await;
 
@@ -510,6 +527,8 @@ async fn reset_password_rejects_invalid_token() {
 
 #[tokio::test]
 async fn reset_password_rejects_expired_token() {
+    init_tracing();
+
     // ----- Setup
     let ctx = create_context().await;
     let user_id = create_user_with_password(&ctx, "test@example.com").await;
@@ -541,6 +560,8 @@ async fn reset_password_rejects_expired_token() {
 
 #[tokio::test]
 async fn reset_password_rejects_invalid_new_password() {
+    init_tracing();
+
     // ----- Setup
     let ctx = create_context().await;
     let user_id = create_user_with_password(&ctx, "test@example.com").await;

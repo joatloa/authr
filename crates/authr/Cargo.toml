@@ -56,3 +56,6 @@ required-features = ["redb", "http"]
 name = "middleware"
 harness = false
 required-features = ["redb", "http"]
+
+[package.metadata.workspaces]
+independent = true

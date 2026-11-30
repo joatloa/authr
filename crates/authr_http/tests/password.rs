@@ -1,68 +1,16 @@
 use actix_web::{
-    App,
-    http::{StatusCode, header},
-    test as actix_test, web,
+    http::{Method, StatusCode},
+    test,
 };
-
-use chrono::Duration;
 use serde_json::{Value, json};
 
-use authr_common::types::{Session, User};
-use authr_database::redb::RedbDatabase;
-use authr_http::{middleware::rate_limit::RateLimiter, router};
-
 mod common;
-use common::{create_context, log::init_tracing};
+use common::{
+    AUTH_BASE_PATH, PASSWORD, create_context, create_user_with_session, log::init_tracing,
+    post_auth_request, unauthenticated_post_request, unauthenticated_request,
+};
 
-// -------------------- Helpers --------------------
-
-macro_rules! init_app {
-    ($context:expr) => {{
-        let ctx = web::Data::new($context);
-        let limiter = RateLimiter::new(
-            ctx.config().rate_limit.clone(),
-            ctx.config().base_path.clone(),
-        );
-
-        let app = actix_test::init_service(
-            App::new()
-                .app_data(ctx.clone())
-                .app_data(web::Data::new(limiter))
-                .service(web::scope("/api/auth").configure(router::config::<RedbDatabase>)),
-        )
-        .await;
-
-        (app, ctx)
-    }};
-}
-
-fn auth_request() -> actix_web::test::TestRequest {
-    actix_test::TestRequest::default()
-        .insert_header((header::HOST, "auth.example.com"))
-        .insert_header((header::ORIGIN, "https://auth.example.com"))
-}
-
-async fn create_user_and_session(
-    ctx: &authr_core::context::AuthrContext<RedbDatabase>,
-) -> (User, Session) {
-    let user = User::new(
-        "Test User".to_owned(),
-        "user@example.com".to_owned(),
-        true,
-        None,
-    );
-
-    ctx.store().create_user(user.clone()).await.unwrap();
-
-    let session = Session::new(user.id, None, None);
-    let session = ctx
-        .store()
-        .create_session(session, Duration::days(1))
-        .await
-        .unwrap();
-
-    (user, session)
-}
+use crate::common::create_user_with_password_and_session;
 
 // -------------------- Verify Password --------------------
 
@@ -70,42 +18,24 @@ async fn create_user_and_session(
 async fn verify_password_returns_success_for_authenticated_user() {
     // ----- Setup
     init_tracing();
-    let (app, _) = init_app!(create_context().await);
+    let (app, ctx) = init_app!(create_context().await);
+    let (_, token) =
+        create_user_with_password_and_session(ctx.get_ref(), "user@example.com", PASSWORD).await;
 
-    // Sign up a new user
-    let request = auth_request()
-        .method(actix_web::http::Method::POST)
-        .uri("/api/auth/sign-up")
+    // ----- Send Verify Password Request
+    let request = post_auth_request(&token)
+        .uri(&format!("{AUTH_BASE_PATH}/verify-password"))
         .set_json(json!({
-            "email": "user@example.com",
-            "password": "secure-password-123",
-            "name": "Test User"
+            "password": PASSWORD,
         }))
         .to_request();
 
-    let response = actix_test::call_service(&app, request).await;
+    let response = test::call_service(&app, request).await;
 
+    // ----- Verify Response
     assert_eq!(response.status(), StatusCode::OK);
 
-    let body: Value = actix_test::read_body_json(response).await;
-    let token = body["token"].as_str().unwrap().to_owned();
-
-    // ----- Send verify-password request
-    let request = auth_request()
-        .method(actix_web::http::Method::POST)
-        .uri("/api/auth/verify-password")
-        .insert_header((header::COOKIE, format!("authr_session={token}")))
-        .set_json(json!({
-            "password": "secure-password-123"
-        }))
-        .to_request();
-
-    let response = actix_test::call_service(&app, request).await;
-
-    // ----- Verify response
-    assert_eq!(response.status(), StatusCode::OK);
-
-    let body: Value = actix_test::read_body_json(response).await;
+    let body: Value = test::read_body_json(response).await;
     assert_eq!(body["status"], true);
 }
 
@@ -115,18 +45,17 @@ async fn verify_password_rejects_missing_session() {
     init_tracing();
     let (app, _) = init_app!(create_context().await);
 
-    // ----- Send verify-password request
-    let request = auth_request()
-        .method(actix_web::http::Method::POST)
-        .uri("/api/auth/verify-password")
+    // ----- Send Verify Password Request
+    let request = unauthenticated_post_request()
+        .uri(&format!("{AUTH_BASE_PATH}/verify-password"))
         .set_json(json!({
-            "password": "secure-password-123"
+            "password": PASSWORD,
         }))
         .to_request();
 
-    let response = actix_test::call_service(&app, request).await;
+    let response = test::call_service(&app, request).await;
 
-    // ----- Verify response
+    // ----- Verify Response
     assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
 }
 
@@ -134,40 +63,21 @@ async fn verify_password_rejects_missing_session() {
 async fn verify_password_rejects_unknown_request_fields() {
     // ----- Setup
     init_tracing();
-    let (app, _) = init_app!(create_context().await);
+    let (app, ctx) = init_app!(create_context().await);
+    let (_, token) = create_user_with_session(ctx.get_ref(), "user@example.com").await;
 
-    // Sign up a new user
-    let request = auth_request()
-        .method(actix_web::http::Method::POST)
-        .uri("/api/auth/sign-up")
+    // ----- Send Verify Password Request
+    let request = post_auth_request(&token)
+        .uri(&format!("{AUTH_BASE_PATH}/verify-password"))
         .set_json(json!({
-            "email": "user@example.com",
-            "password": "secure-password-123",
-            "name": "Test User"
+            "password": PASSWORD,
+            "unexpected": true,
         }))
         .to_request();
 
-    let response = actix_test::call_service(&app, request).await;
+    let response = test::call_service(&app, request).await;
 
-    assert_eq!(response.status(), StatusCode::OK);
-
-    let body: Value = actix_test::read_body_json(response).await;
-    let token = body["token"].as_str().unwrap().to_owned();
-
-    // ----- Send verify-password request
-    let request = auth_request()
-        .method(actix_web::http::Method::POST)
-        .uri("/api/auth/verify-password")
-        .insert_header((header::COOKIE, format!("authr_session={token}")))
-        .set_json(json!({
-            "password": "secure-password-123",
-            "unexpected": true
-        }))
-        .to_request();
-
-    let response = actix_test::call_service(&app, request).await;
-
-    // ----- Verify response
+    // ----- Verify Response
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
 }
 
@@ -177,43 +87,25 @@ async fn verify_password_rejects_unknown_request_fields() {
 async fn change_password_returns_updated_user() {
     // ----- Setup
     init_tracing();
-    let (app, _) = init_app!(create_context().await);
+    let (app, ctx) = init_app!(create_context().await);
+    let (_, token) =
+        create_user_with_password_and_session(ctx.get_ref(), "user@example.com", PASSWORD).await;
 
-    // Sign up a new user
-    let request = auth_request()
-        .method(actix_web::http::Method::POST)
-        .uri("/api/auth/sign-up")
+    // ----- Send Change Password Request
+    let request = post_auth_request(&token)
+        .uri(&format!("{AUTH_BASE_PATH}/change-password"))
         .set_json(json!({
-            "email": "user@example.com",
-            "password": "secure-password-123",
-            "name": "Test User"
+            "currentPassword": PASSWORD,
+            "newPassword": "new-secure-password-456",
         }))
         .to_request();
 
-    let response = actix_test::call_service(&app, request).await;
+    let response = test::call_service(&app, request).await;
 
+    // ----- Verify Response
     assert_eq!(response.status(), StatusCode::OK);
 
-    let body: Value = actix_test::read_body_json(response).await;
-    let token = body["token"].as_str().unwrap().to_owned();
-
-    // ----- Send change-password request
-    let request = auth_request()
-        .method(actix_web::http::Method::POST)
-        .uri("/api/auth/change-password")
-        .insert_header((header::COOKIE, format!("authr_session={token}")))
-        .set_json(json!({
-            "currentPassword": "secure-password-123",
-            "newPassword": "new-secure-password-456"
-        }))
-        .to_request();
-
-    let response = actix_test::call_service(&app, request).await;
-
-    // ----- Verify response
-    assert_eq!(response.status(), StatusCode::OK);
-
-    let body: Value = actix_test::read_body_json(response).await;
+    let body: Value = test::read_body_json(response).await;
 
     assert!(body["token"].is_null());
     assert_eq!(body["user"]["email"], "user@example.com");
@@ -225,19 +117,18 @@ async fn change_password_rejects_missing_session() {
     init_tracing();
     let (app, _) = init_app!(create_context().await);
 
-    // ----- Send change-password request
-    let request = auth_request()
-        .method(actix_web::http::Method::POST)
-        .uri("/api/auth/change-password")
+    // ----- Send Change Password Request
+    let request = unauthenticated_post_request()
+        .uri(&format!("{AUTH_BASE_PATH}/change-password"))
         .set_json(json!({
-            "currentPassword": "secure-password-123",
-            "newPassword": "new-secure-password-456"
+            "currentPassword": PASSWORD,
+            "newPassword": "new-secure-password-456",
         }))
         .to_request();
 
-    let response = actix_test::call_service(&app, request).await;
+    let response = test::call_service(&app, request).await;
 
-    // ----- Verify response
+    // ----- Verify Response
     assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
 }
 
@@ -245,41 +136,22 @@ async fn change_password_rejects_missing_session() {
 async fn change_password_rejects_unknown_request_fields() {
     // ----- Setup
     init_tracing();
-    let (app, _) = init_app!(create_context().await);
+    let (app, ctx) = init_app!(create_context().await);
+    let (_, token) = create_user_with_session(ctx.get_ref(), "user@example.com").await;
 
-    // Sign up a new user
-    let request = auth_request()
-        .method(actix_web::http::Method::POST)
-        .uri("/api/auth/sign-up")
+    // ----- Send Change Password Request
+    let request = post_auth_request(&token)
+        .uri(&format!("{AUTH_BASE_PATH}/change-password"))
         .set_json(json!({
-            "email": "user@example.com",
-            "password": "secure-password-123",
-            "name": "Test User"
-        }))
-        .to_request();
-
-    let response = actix_test::call_service(&app, request).await;
-
-    assert_eq!(response.status(), StatusCode::OK);
-
-    let body: Value = actix_test::read_body_json(response).await;
-    let token = body["token"].as_str().unwrap().to_owned();
-
-    // ----- Send change-password request
-    let request = auth_request()
-        .method(actix_web::http::Method::POST)
-        .uri("/api/auth/change-password")
-        .insert_header((header::COOKIE, format!("authr_session={token}")))
-        .set_json(json!({
-            "currentPassword": "secure-password-123",
+            "currentPassword": PASSWORD,
             "newPassword": "new-secure-password-456",
-            "unexpected": true
+            "unexpected": true,
         }))
         .to_request();
 
-    let response = actix_test::call_service(&app, request).await;
+    let response = test::call_service(&app, request).await;
 
-    // ----- Verify response
+    // ----- Verify Response
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
 }
 
@@ -290,24 +162,22 @@ async fn set_password_returns_success_for_authenticated_user() {
     // ----- Setup
     init_tracing();
     let (app, ctx) = init_app!(create_context().await);
-    let (_, session) = create_user_and_session(ctx.get_ref()).await;
+    let (_, token) = create_user_with_session(ctx.get_ref(), "user@example.com").await;
 
-    // ----- Send set-password request
-    let request = auth_request()
-        .method(actix_web::http::Method::POST)
-        .uri("/api/auth/set-password")
-        .insert_header((header::COOKIE, format!("authr_session={}", session.token)))
+    // ----- Send Set Password Request
+    let request = post_auth_request(&token)
+        .uri(&format!("{AUTH_BASE_PATH}/set-password"))
         .set_json(json!({
-            "newPassword": "secure-password-123"
+            "newPassword": PASSWORD,
         }))
         .to_request();
 
-    let response = actix_test::call_service(&app, request).await;
+    let response = test::call_service(&app, request).await;
 
-    // ----- Verify response
+    // ----- Verify Response
     assert_eq!(response.status(), StatusCode::OK);
 
-    let body: Value = actix_test::read_body_json(response).await;
+    let body: Value = test::read_body_json(response).await;
     assert_eq!(body["status"], true);
 }
 
@@ -317,18 +187,17 @@ async fn set_password_rejects_missing_session() {
     init_tracing();
     let (app, _) = init_app!(create_context().await);
 
-    // ----- Send set-password request
-    let request = auth_request()
-        .method(actix_web::http::Method::POST)
-        .uri("/api/auth/set-password")
+    // ----- Send Set Password Request
+    let request = unauthenticated_post_request()
+        .uri(&format!("{AUTH_BASE_PATH}/set-password"))
         .set_json(json!({
-            "newPassword": "secure-password-123"
+            "newPassword": PASSWORD,
         }))
         .to_request();
 
-    let response = actix_test::call_service(&app, request).await;
+    let response = test::call_service(&app, request).await;
 
-    // ----- Verify response
+    // ----- Verify Response
     assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
 }
 
@@ -337,22 +206,20 @@ async fn set_password_rejects_unknown_request_fields() {
     // ----- Setup
     init_tracing();
     let (app, ctx) = init_app!(create_context().await);
-    let (_, session) = create_user_and_session(ctx.get_ref()).await;
+    let (_, token) = create_user_with_session(ctx.get_ref(), "user@example.com").await;
 
-    // ----- Send set-password request
-    let request = auth_request()
-        .method(actix_web::http::Method::POST)
-        .uri("/api/auth/set-password")
-        .insert_header((header::COOKIE, format!("authr_session={}", session.token)))
+    // ----- Send Set Password Request
+    let request = post_auth_request(&token)
+        .uri(&format!("{AUTH_BASE_PATH}/set-password"))
         .set_json(json!({
-            "newPassword": "secure-password-123",
-            "unexpected": true
+            "newPassword": PASSWORD,
+            "unexpected": true,
         }))
         .to_request();
 
-    let response = actix_test::call_service(&app, request).await;
+    let response = test::call_service(&app, request).await;
 
-    // ----- Verify response
+    // ----- Verify Response
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
 }
 
@@ -364,19 +231,18 @@ async fn request_password_reset_rejects_unknown_request_fields() {
     init_tracing();
     let (app, _) = init_app!(create_context().await);
 
-    // ----- Send password-reset request
-    let request = auth_request()
-        .method(actix_web::http::Method::POST)
-        .uri("/api/auth/request-password-reset")
+    // ----- Send Password Reset Request
+    let request = unauthenticated_post_request()
+        .uri(&format!("{AUTH_BASE_PATH}/request-password-reset"))
         .set_json(json!({
             "email": "unknown@example.com",
-            "unexpected": true
+            "unexpected": true,
         }))
         .to_request();
 
-    let response = actix_test::call_service(&app, request).await;
+    let response = test::call_service(&app, request).await;
 
-    // ----- Verify response
+    // ----- Verify Response
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
 }
 
@@ -388,15 +254,15 @@ async fn reset_password_callback_rejects_missing_callback_url() {
     init_tracing();
     let (app, _) = init_app!(create_context().await);
 
-    // ----- Send callback request without callbackURL
-    let request = auth_request()
-        .method(actix_web::http::Method::GET)
-        .uri("/api/auth/reset-password/test-token")
+    // ----- Send Callback Request
+    let request = unauthenticated_request()
+        .method(Method::GET)
+        .uri(&format!("{AUTH_BASE_PATH}/reset-password/test-token"))
         .to_request();
 
-    let response = actix_test::call_service(&app, request).await;
+    let response = test::call_service(&app, request).await;
 
-    // ----- Verify response
+    // ----- Verify Response
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
 }
 
@@ -406,15 +272,17 @@ async fn reset_password_callback_rejects_unknown_query_fields() {
     init_tracing();
     let (app, _) = init_app!(create_context().await);
 
-    // ----- Send callback request with an unknown query field
-    let request = auth_request()
-        .method(actix_web::http::Method::GET)
-        .uri("/api/auth/reset-password/test-token?callbackURL=%2Freset&unexpected=true")
+    // ----- Send Callback Request
+    let request = unauthenticated_request()
+        .method(Method::GET)
+        .uri(&format!(
+            "{AUTH_BASE_PATH}/reset-password/test-token?callbackURL=%2Freset&unexpected=true"
+        ))
         .to_request();
 
-    let response = actix_test::call_service(&app, request).await;
+    let response = test::call_service(&app, request).await;
 
-    // ----- Verify response
+    // ----- Verify Response
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
 }
 
@@ -426,18 +294,17 @@ async fn reset_password_rejects_missing_token() {
     init_tracing();
     let (app, _) = init_app!(create_context().await);
 
-    // ----- Send reset-password request without a token
-    let request = auth_request()
-        .method(actix_web::http::Method::POST)
-        .uri("/api/auth/reset-password")
+    // ----- Send Reset Password Request
+    let request = unauthenticated_post_request()
+        .uri(&format!("{AUTH_BASE_PATH}/reset-password"))
         .set_json(json!({
-            "newPassword": "new-secure-password-456"
+            "newPassword": "new-secure-password-456",
         }))
         .to_request();
 
-    let response = actix_test::call_service(&app, request).await;
+    let response = test::call_service(&app, request).await;
 
-    // ----- Verify response
+    // ----- Verify Response
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
 }
 
@@ -447,18 +314,17 @@ async fn reset_password_rejects_missing_token_in_body_and_query() {
     init_tracing();
     let (app, _) = init_app!(create_context().await);
 
-    // ----- Send reset-password request with an empty query token
-    let request = auth_request()
-        .method(actix_web::http::Method::POST)
-        .uri("/api/auth/reset-password?token=")
+    // ----- Send Reset Password Request
+    let request = unauthenticated_post_request()
+        .uri(&format!("{AUTH_BASE_PATH}/reset-password?token="))
         .set_json(json!({
-            "newPassword": "new-secure-password-456"
+            "newPassword": "new-secure-password-456",
         }))
         .to_request();
 
-    let response = actix_test::call_service(&app, request).await;
+    let response = test::call_service(&app, request).await;
 
-    // ----- Verify response
+    // ----- Verify Response
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
 }
 
@@ -468,20 +334,19 @@ async fn reset_password_rejects_unknown_body_fields() {
     init_tracing();
     let (app, _) = init_app!(create_context().await);
 
-    // ----- Send reset-password request
-    let request = auth_request()
-        .method(actix_web::http::Method::POST)
-        .uri("/api/auth/reset-password")
+    // ----- Send Reset Password Request
+    let request = unauthenticated_post_request()
+        .uri(&format!("{AUTH_BASE_PATH}/reset-password"))
         .set_json(json!({
             "newPassword": "new-secure-password-456",
             "token": "test-token",
-            "unexpected": true
+            "unexpected": true,
         }))
         .to_request();
 
-    let response = actix_test::call_service(&app, request).await;
+    let response = test::call_service(&app, request).await;
 
-    // ----- Verify response
+    // ----- Verify Response
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
 }
 
@@ -491,17 +356,18 @@ async fn reset_password_rejects_unknown_query_fields() {
     init_tracing();
     let (app, _) = init_app!(create_context().await);
 
-    // ----- Send reset-password request
-    let request = auth_request()
-        .method(actix_web::http::Method::POST)
-        .uri("/api/auth/reset-password?token=test-token&unexpected=true")
+    // ----- Send Reset Password Request
+    let request = unauthenticated_post_request()
+        .uri(&format!(
+            "{AUTH_BASE_PATH}/reset-password?token=test-token&unexpected=true"
+        ))
         .set_json(json!({
-            "newPassword": "new-secure-password-456"
+            "newPassword": "new-secure-password-456",
         }))
         .to_request();
 
-    let response = actix_test::call_service(&app, request).await;
+    let response = test::call_service(&app, request).await;
 
-    // ----- Verify response
+    // ----- Verify Response
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
 }
