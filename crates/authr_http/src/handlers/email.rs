@@ -1,6 +1,6 @@
 use std::time::{Duration as StdDuration, Instant};
 
-use actix_web::{HttpRequest, HttpResponse, http::header, web};
+use actix_web::{HttpMessage, HttpRequest, HttpResponse, http::header, web};
 use serde::Deserialize;
 use serde_json::json;
 use url::Url;
@@ -8,16 +8,17 @@ use url::Url;
 use authr_common::types::Session;
 use authr_core::{context::AuthrContext, database::AuthDatabase, error::AuthrCoreError};
 use authr_operations::email::{
-    SendVerificationEmailInput, VerifyEmailInput,
+    ChangeEmailInput, ChangeEmailResult, SendVerificationEmailInput, VerifyEmailInput,
+    change_email as change_email_operation,
     send_verification_email as send_verification_email_operation,
     verify_email as verify_email_operation,
 };
 
 use crate::{
-    cookies::{build_session_cookie, extract_session_token},
+    cookies::{build_session_cookie, extract_session_token, get_authenticated_session},
     error::ServerError,
     middleware::session::resolve_session,
-    utils::request_origin,
+    utils::{request_origin, validate_callback_url},
 };
 
 // -------------------- Send Verification Email --------------------
@@ -137,8 +138,15 @@ pub async fn verify_email<D: AuthDatabase + 'static>(
     let callback_url = validate_callback_url(query.callback_url.as_deref(), &request_origin)?;
 
     // ----- Verify token
-    let result =
-        verify_email_operation(ctx.get_ref(), VerifyEmailInput { token: query.token }).await;
+    let result = verify_email_operation(
+        ctx.get_ref(),
+        VerifyEmailInput {
+            token: query.token,
+            request_origin,
+            callback_url: callback_url.clone(),
+        },
+    )
+    .await;
 
     let result = match result {
         Ok(result) => result,
@@ -169,7 +177,7 @@ pub async fn verify_email<D: AuthDatabase + 'static>(
     let user = result.user;
 
     // ----- Automatic sign-in
-    let mut response = if ctx.config().email_verification.auto_sign_in {
+    let mut response = if ctx.config().email_verification.auto_sign_in && !result.is_email_change {
         let existing_session = if let Some(token) = extract_session_token(&req) {
             resolve_session(ctx.get_ref(), &token).await?
         } else {
@@ -223,27 +231,6 @@ pub async fn verify_email<D: AuthDatabase + 'static>(
 
 // -------------------- Helpers --------------------
 
-fn validate_callback_url(
-    callback_url: Option<&str>,
-    request_origin: &str,
-) -> Result<Option<String>, ServerError> {
-    let Some(callback_url) = callback_url else {
-        return Ok(None);
-    };
-
-    let origin_url = Url::parse(request_origin).map_err(|_| ServerError::InvalidCallbackUrl)?;
-
-    let callback = origin_url
-        .join(callback_url)
-        .map_err(|_| ServerError::InvalidCallbackUrl)?;
-
-    if callback.origin() != origin_url.origin() || !matches!(callback.scheme(), "http" | "https") {
-        return Err(ServerError::InvalidCallbackUrl);
-    }
-
-    Ok(Some(callback.to_string()))
-}
-
 fn redirect_or_error(
     callback_url: Option<&String>,
     error_code: &str,
@@ -260,4 +247,71 @@ fn redirect_or_error(
     Ok(HttpResponse::Found()
         .append_header((header::LOCATION, url.to_string()))
         .finish())
+}
+
+// -------------------- Change Email --------------------
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ChangeEmailRequest {
+    pub new_email: String,
+    pub callback_url: Option<String>,
+}
+
+#[tracing::instrument(name = "auth.change_email", skip_all)]
+pub async fn change_email<D: AuthDatabase + 'static>(
+    req: HttpRequest,
+    ctx: web::Data<AuthrContext<D>>,
+    body: web::Json<ChangeEmailRequest>,
+) -> Result<HttpResponse, ServerError> {
+    let (user_id, session_token) = {
+        let extensions = req.extensions();
+        let authenticated = get_authenticated_session(&extensions)?;
+
+        (
+            authenticated.user.id.to_string(),
+            authenticated.token.to_string(),
+        )
+    };
+
+    // ----- Validate Callback URL
+    let request_origin = request_origin(&ctx, &req)?;
+
+    let callback_url = body.callback_url.as_deref();
+
+    if let Some(callback_url) = callback_url
+        && !(callback_url.starts_with('/') && !callback_url.starts_with("//"))
+        && !ctx.config().base_url.is_allowed(callback_url)
+    {
+        return Err(ServerError::InvalidCallbackUrl);
+    }
+
+    // ----- Change Email
+    let result = change_email_operation(
+        ctx.get_ref(),
+        ChangeEmailInput {
+            user_id,
+            session_token,
+            new_email: body.new_email.clone(),
+            request_origin,
+            callback_url: body.callback_url.clone(),
+        },
+    )
+    .await?;
+
+    // ----- Build Response
+    match result {
+        ChangeEmailResult::EmailUpdated(user) => Ok(HttpResponse::Ok().json(json!({
+            "status": true,
+            "message": "Email updated",
+            "user": user,
+        }))),
+        ChangeEmailResult::VerificationEmailSent => Ok(HttpResponse::Ok().json(json!({
+            "status": true,
+            "message": "Verification email sent",
+        }))),
+        ChangeEmailResult::RequestIgnored => Ok(HttpResponse::Ok().json(json!({
+            "status": true,
+        }))),
+    }
 }

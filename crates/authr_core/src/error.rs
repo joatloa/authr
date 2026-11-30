@@ -9,18 +9,19 @@ pub enum AuthrCoreError {
     #[error("Invalid authentication configuration: {0}")]
     InvalidConfiguration(&'static str),
 
+    #[error("{0} is disabled")]
+    FeatureDisabled(&'static str),
+
     // -------------------- Authentication --------------------
     #[error("Invalid credentials")]
     InvalidCredentials,
 
-    #[error("{0} authentication is disabled")]
-    AuthenticationDisabled(&'static str),
-
     #[error("Email address has not been verified")]
     EmailNotVerified,
 
-    #[error("Callback Url is invalid")]
+    #[error("Callback URL is invalid")]
     InvalidCallbackUrl,
+
     // -------------------- Users --------------------
     #[error("User not found")]
     UserNotFound,
@@ -87,14 +88,13 @@ pub enum AuthrCoreError {
     #[error("Credential account was not found")]
     CredentialAccountNotFound,
 
-    // Passwords
     #[error("Password is already set")]
     PasswordAlreadySet,
 
-    #[error("Password Reset is disabled")]
+    #[error("Password reset is disabled")]
     PasswordResetDisabled,
 
-    #[error("Could not deliver email succsesfully")]
+    #[error("Could not deliver password reset email")]
     PasswordResetDeliveryFailed(Box<dyn std::error::Error + Send + Sync>),
 
     // -------------------- Sessions --------------------
@@ -117,6 +117,12 @@ pub enum AuthrCoreError {
     // -------------------- Email Verification --------------------
     #[error("Email verification is disabled")]
     EmailVerificationDisabled,
+
+    #[error("The new email address is the same as the current email address")]
+    EmailUnchanged,
+
+    #[error("Email change confirmation sender is not configured")]
+    ChangeEmailSenderMissing,
 
     #[error("Verification token is invalid")]
     InvalidVerificationToken,

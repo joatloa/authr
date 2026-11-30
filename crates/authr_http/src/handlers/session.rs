@@ -10,9 +10,8 @@ use authr_operations::session::{
 };
 
 use crate::{
-    cookies::{build_removal_session_cookie, extract_session_token},
+    cookies::{build_removal_session_cookie, extract_session_token, get_authenticated_session},
     error::ServerError,
-    middleware::session::AuthenticatedSession,
 };
 
 // -------------------- Get Session --------------------
@@ -63,12 +62,18 @@ pub async fn list_sessions<D: AuthDatabase + 'static>(
     ctx: web::Data<AuthrContext<D>>,
 ) -> Result<HttpResponse, ServerError> {
     // ----- Retrieve Authenticated Session
-    let authenticated = get_authenticated_session(&req)?;
+    let (user_id, session_token) = {
+        let extensions = req.extensions();
+        let authenticated = get_authenticated_session(&extensions)?;
 
-    let user_id = authenticated.user.id.to_string();
+        (
+            authenticated.user.id.to_string(),
+            authenticated.token.to_string(),
+        )
+    };
 
     // ----- Retrieve Sessions
-    let sessions = list_sessions_operation(&ctx, &user_id, &authenticated.token).await?;
+    let sessions = list_sessions_operation(&ctx, &user_id, &session_token).await?;
 
     Ok(HttpResponse::Ok().json(json!({
         "sessions": sessions.iter().map(|session| json!({
@@ -102,17 +107,23 @@ pub async fn revoke_session<D: AuthDatabase + 'static>(
     body: web::Json<RevokeSessionRequest>,
 ) -> Result<HttpResponse, ServerError> {
     // ----- Retrieve Authenticated Session
-    let authenticated = get_authenticated_session(&req)?;
-    let user_id = authenticated.user.id.to_string();
+    let (user_id, session_token) = {
+        let extensions = req.extensions();
+        let authenticated = get_authenticated_session(&extensions)?;
+
+        (
+            authenticated.user.id.to_string(),
+            authenticated.token.to_string(),
+        )
+    };
 
     // ----- Revoke Target Session
-    let success =
-        revoke_session_operation(&ctx, &user_id, &authenticated.token, &body.token).await?;
+    let success = revoke_session_operation(&ctx, &user_id, &session_token, &body.token).await?;
 
     // ----- Build Response
     let mut response = HttpResponse::Ok();
 
-    if success && body.token == authenticated.token {
+    if success && body.token == session_token {
         return Ok(response.cookie(build_removal_session_cookie()).json(json!({
             "success": true,
         })));
@@ -131,11 +142,18 @@ pub async fn revoke_sessions<D: AuthDatabase + 'static>(
     ctx: web::Data<AuthrContext<D>>,
 ) -> Result<HttpResponse, ServerError> {
     // ----- Retrieve Authenticated Session
-    let authenticated = get_authenticated_session(&req)?;
-    let user_id = authenticated.user.id.to_string();
+    let (user_id, session_token) = {
+        let extensions = req.extensions();
+        let authenticated = get_authenticated_session(&extensions)?;
+
+        (
+            authenticated.user.id.to_string(),
+            authenticated.token.to_string(),
+        )
+    };
 
     // ----- Revoke Sessions
-    revoke_sessions_operation(&ctx, &user_id, &authenticated.token).await?;
+    revoke_sessions_operation(&ctx, &user_id, &session_token).await?;
 
     // ----- Clear Session Cookie
     Ok(HttpResponse::Ok()
@@ -153,23 +171,21 @@ pub async fn revoke_other_sessions<D: AuthDatabase + 'static>(
     ctx: web::Data<AuthrContext<D>>,
 ) -> Result<HttpResponse, ServerError> {
     // ----- Retrieve Authenticated Session
-    let authenticated = get_authenticated_session(&req)?;
-    let user_id = authenticated.user.id.to_string();
+    let (user_id, session_token) = {
+        let extensions = req.extensions();
+        let authenticated = get_authenticated_session(&extensions)?;
+
+        (
+            authenticated.user.id.to_string(),
+            authenticated.token.to_string(),
+        )
+    };
 
     // ----- Revoke Other Sessions
-    revoke_other_sessions_operation(&ctx, &user_id, &authenticated.token).await?;
+    revoke_other_sessions_operation(&ctx, &user_id, &session_token).await?;
 
     // ----- Build Response
     Ok(HttpResponse::Ok().json(json!({
         "success": true,
     })))
-}
-
-// -------------------- Helpers --------------------
-
-fn get_authenticated_session(req: &HttpRequest) -> Result<AuthenticatedSession, ServerError> {
-    req.extensions()
-        .get::<AuthenticatedSession>()
-        .cloned()
-        .ok_or(ServerError::Internal)
 }

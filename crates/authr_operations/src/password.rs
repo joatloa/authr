@@ -35,7 +35,7 @@ pub async fn verify_password<D: AuthDatabase + 'static>(
 
     // ----- Check whether email and password authentication is enabled
     if !config.email_and_password.enabled {
-        return Err(AuthrCoreError::AuthenticationDisabled("email and password"));
+        return Err(AuthrCoreError::FeatureDisabled("Email and password"));
     }
 
     // ----- Retrieve credential account
@@ -85,7 +85,7 @@ pub async fn change_password<D: AuthDatabase + 'static>(
 
     // ----- Check whether email and password authentication is enabled
     if !config.email_and_password.enabled {
-        return Err(AuthrCoreError::AuthenticationDisabled("email and password"));
+        return Err(AuthrCoreError::FeatureDisabled("email and password"));
     }
 
     // ----- Validate new password
@@ -159,7 +159,7 @@ pub async fn set_password<D: AuthDatabase + 'static>(
 
     // ----- Check whether email and password authentication is enabled
     if !config.email_and_password.enabled {
-        return Err(AuthrCoreError::AuthenticationDisabled("email and password"));
+        return Err(AuthrCoreError::FeatureDisabled("email and password"));
     }
 
     // ----- Validate new password
@@ -230,7 +230,7 @@ pub async fn request_password_reset<D: AuthDatabase + 'static>(
     let email_config = &config.email_and_password;
 
     if !email_config.enabled {
-        return Err(AuthrCoreError::AuthenticationDisabled("email and password"));
+        return Err(AuthrCoreError::FeatureDisabled("email and password"));
     }
 
     let sender = email_config
@@ -403,7 +403,7 @@ pub async fn reset_password<D: AuthDatabase + 'static>(
     let email_config = &config.email_and_password;
 
     if !email_config.enabled {
-        return Err(AuthrCoreError::AuthenticationDisabled("email and password"));
+        return Err(AuthrCoreError::FeatureDisabled("email and password"));
     }
 
     // ----- Validate new password

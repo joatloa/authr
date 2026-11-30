@@ -228,10 +228,7 @@ async fn sign_up_rejects_when_authentication_is_disabled() {
     .await;
 
     // ----- Verify response
-    assert!(matches!(
-        result,
-        Err(AuthrCoreError::AuthenticationDisabled(_))
-    ));
+    assert!(matches!(result, Err(AuthrCoreError::FeatureDisabled(_))));
 }
 
 #[tokio::test]
@@ -258,10 +255,7 @@ async fn sign_up_rejects_when_registration_is_disabled() {
     .await;
 
     // ----- Verify response
-    assert!(matches!(
-        result,
-        Err(AuthrCoreError::AuthenticationDisabled(_))
-    ));
+    assert!(matches!(result, Err(AuthrCoreError::FeatureDisabled(_))));
 }
 
 // -------------------- Sign in --------------------
@@ -448,10 +442,7 @@ async fn sign_in_rejects_when_authentication_is_disabled() {
     .await;
 
     // ----- Verify response
-    assert!(matches!(
-        result,
-        Err(AuthrCoreError::AuthenticationDisabled(_))
-    ));
+    assert!(matches!(result, Err(AuthrCoreError::FeatureDisabled(_))));
 }
 
 // -------------------- Sign out --------------------

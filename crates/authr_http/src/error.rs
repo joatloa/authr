@@ -12,6 +12,8 @@ pub enum ServerError {
     // ----- Configuration
     #[error("Invalid authentication configuration: {0}")]
     InvalidConfiguration(&'static str),
+    #[error("{0} is disabled")]
+    FeatureDisabled(&'static str),
 
     // ----- Validation
     #[error("Invalid email")]
@@ -26,8 +28,6 @@ pub enum ServerError {
     InvalidCallbackUrl,
 
     // ----- Authentication
-    #[error("Authentication is disabled")]
-    AuthenticationDisabled,
     #[error("Invalid credentials")]
     InvalidCredentials,
     #[error("Email address has not been verified")]
@@ -38,6 +38,8 @@ pub enum ServerError {
     UserAlreadyExists,
     #[error("User not found")]
     UserNotFound,
+    #[error("The new email address is the same as the current email address")]
+    EmailUnchanged,
 
     // ----- Accounts
     #[error("Account linking is disabled")]
@@ -95,6 +97,24 @@ pub enum ServerError {
     #[error("OAuth operation failed")]
     OAuth(#[source] OAuthError),
 
+    // ----- Email Verification
+    #[error("Email verification is disabled")]
+    EmailVerificationDisabled,
+    #[error("Email change confirmation sender is not configured")]
+    ChangeEmailSenderMissing,
+    #[error("Email verification sender is not configured")]
+    EmailVerificationSenderMissing,
+    #[error("Failed to send verification email")]
+    VerificationEmailDeliveryFailed,
+    #[error("Invalid email verification token")]
+    InvalidVerificationToken,
+    #[error("Email verification token has expired")]
+    VerificationExpired,
+    #[error("Email address does not match the authenticated user")]
+    EmailMismatch,
+    #[error("Email address is already verified")]
+    EmailAlreadyVerified,
+
     // ----- Database
     #[error("Database operation failed")]
     Database(#[source] AuthDatabaseError),
@@ -102,22 +122,6 @@ pub enum ServerError {
     // ----- General
     #[error("Internal server error")]
     Internal,
-
-    // ----- Email Verification
-    #[error("Email verification is disabled")]
-    EmailVerificationDisabled,
-
-    #[error("Invalid email verification token")]
-    InvalidVerificationToken,
-
-    #[error("Email verification token has expired")]
-    VerificationExpired,
-
-    #[error("Email address does not match the authenticated user")]
-    EmailMismatch,
-
-    #[error("Email address is already verified")]
-    EmailAlreadyVerified,
 }
 
 // -------------------- Conversions --------------------
@@ -147,30 +151,19 @@ impl From<AuthrCoreError> for ServerError {
     fn from(error: AuthrCoreError) -> Self {
         match error {
             // Configuration
-            AuthrCoreError::InvalidConfiguration(m) => Self::InvalidConfiguration(m),
-
-            // Email verification
-            AuthrCoreError::EmailVerificationDisabled => Self::EmailVerificationDisabled,
-            AuthrCoreError::InvalidVerificationToken => Self::InvalidVerificationToken,
-            AuthrCoreError::VerificationExpired => Self::VerificationExpired,
-            AuthrCoreError::EmailVerificationSenderMissing => Self::Internal,
-            AuthrCoreError::VerificationEmailDeliveryFailed => Self::Internal,
-
-            // Validation
-            AuthrCoreError::InvalidEmail => Self::InvalidEmail,
-            AuthrCoreError::InvalidName => Self::InvalidName,
-            AuthrCoreError::InvalidPassword => Self::InvalidPassword,
-            AuthrCoreError::PasswordRequired => Self::InvalidPassword,
+            AuthrCoreError::InvalidConfiguration(message) => Self::InvalidConfiguration(message),
 
             // Authentication
             AuthrCoreError::InvalidCredentials => Self::InvalidCredentials,
-            AuthrCoreError::AuthenticationDisabled(_) => Self::AuthenticationDisabled,
+            AuthrCoreError::FeatureDisabled(feature) => Self::FeatureDisabled(feature),
             AuthrCoreError::EmailNotVerified => Self::EmailNotVerified,
             AuthrCoreError::InvalidCallbackUrl => Self::InvalidCallbackUrl,
 
             // Users
             AuthrCoreError::UserNotFound => Self::UserNotFound,
             AuthrCoreError::UserAlreadyExists => Self::UserAlreadyExists,
+            AuthrCoreError::InvalidEmail => Self::InvalidEmail,
+            AuthrCoreError::InvalidName => Self::InvalidName,
             AuthrCoreError::NoFieldsToUpdate => Self::Internal,
 
             // Accounts
@@ -187,6 +180,8 @@ impl From<AuthrCoreError> for ServerError {
             AuthrCoreError::TokenRefreshUnsupported => Self::Internal,
 
             // Passwords
+            AuthrCoreError::InvalidPassword => Self::InvalidPassword,
+            AuthrCoreError::PasswordRequired => Self::InvalidPassword,
             AuthrCoreError::PasswordHashingFailed => Self::PasswordHashingFailed,
             AuthrCoreError::PasswordVerificationFailed => Self::PasswordVerificationFailed,
             AuthrCoreError::CredentialAccountNotFound => Self::InvalidCredentials,
@@ -204,6 +199,15 @@ impl From<AuthrCoreError> for ServerError {
             AuthrCoreError::ProviderInitialization => Self::ProviderInitialization,
             AuthrCoreError::ProviderClientMissing => Self::ProviderClientMissing,
             AuthrCoreError::OAuthOperationFailed(_) => Self::OAuthAuthorizationFailed,
+
+            // Email Verification
+            AuthrCoreError::EmailVerificationDisabled => Self::EmailVerificationDisabled,
+            AuthrCoreError::EmailUnchanged => Self::EmailUnchanged,
+            AuthrCoreError::ChangeEmailSenderMissing => Self::ChangeEmailSenderMissing,
+            AuthrCoreError::InvalidVerificationToken => Self::InvalidVerificationToken,
+            AuthrCoreError::VerificationExpired => Self::VerificationExpired,
+            AuthrCoreError::EmailVerificationSenderMissing => Self::EmailVerificationSenderMissing,
+            AuthrCoreError::VerificationEmailDeliveryFailed => Self::Internal,
 
             // Database
             AuthrCoreError::Database(error) => Self::Database(error),
@@ -231,7 +235,8 @@ impl ResponseError for ServerError {
             | Self::AccountEmailMismatch
             | Self::InvalidVerificationToken
             | Self::EmailMismatch
-            | Self::EmailAlreadyVerified => StatusCode::BAD_REQUEST,
+            | Self::EmailAlreadyVerified
+            | Self::EmailUnchanged => StatusCode::BAD_REQUEST,
 
             // 401 Unauthorized
             Self::InvalidCredentials
@@ -240,7 +245,7 @@ impl ResponseError for ServerError {
             | Self::AccountLinkSessionInvalid => StatusCode::UNAUTHORIZED,
 
             // 403 Forbidden
-            Self::AuthenticationDisabled
+            Self::FeatureDisabled(_)
             | Self::PasswordResetDisabled
             | Self::AccountLinkingDisabled
             | Self::CannotUnlinkLastAccount

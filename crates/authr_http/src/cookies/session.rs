@@ -1,10 +1,15 @@
+use std::cell::Ref;
+
 use actix_web::{
     HttpRequest,
     cookie::{Cookie, SameSite, time::Duration},
+    dev::Extensions,
 };
 use chrono::Utc;
 
 use authr_common::types::Session;
+
+use crate::{error::ServerError, middleware::session::AuthenticatedSession};
 
 // -------------------- Constants --------------------
 
@@ -20,6 +25,19 @@ pub fn extract_session_token(request: &HttpRequest) -> Option<String> {
     request
         .cookie(SESSION_COOKIE_NAME)
         .map(|cookie| cookie.value().to_owned())
+}
+
+/// Extracts the authenticated session from the request extensions.
+///
+/// # Errors
+///
+/// Returns [`ServerError::Internal`] if no authenticated session is present.
+pub fn get_authenticated_session<'a>(
+    extensions: &'a Ref<'_, Extensions>,
+) -> Result<&'a AuthenticatedSession, ServerError> {
+    extensions
+        .get::<AuthenticatedSession>()
+        .ok_or(ServerError::Internal)
 }
 
 // -------------------- Construction --------------------

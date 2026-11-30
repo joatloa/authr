@@ -56,7 +56,7 @@ pub async fn sign_up<D: AuthDatabase + 'static>(
 
     // ----- Check Configuration
     if !email_config.enabled || email_config.disable_sign_up {
-        return Err(AuthrCoreError::AuthenticationDisabled("Sign Up"));
+        return Err(AuthrCoreError::FeatureDisabled("Sign up"));
     }
 
     // ----- Normalize and Validate Input
@@ -242,7 +242,7 @@ pub async fn sign_in_email<D: AuthDatabase + 'static>(
 
     // ----- Check Configuration
     if !email_config.enabled {
-        return Err(AuthrCoreError::AuthenticationDisabled("Sign In"));
+        return Err(AuthrCoreError::FeatureDisabled("Sign in"));
     }
 
     // ----- Normalize and Validate Input

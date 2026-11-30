@@ -9,16 +9,21 @@ use std::sync::Arc;
 
 use actix_web::http::{Method, header};
 use chrono::{Duration, Utc};
+use url::Url;
 use uuid::Uuid;
 
 use authr_common::types::{Account, Session, User, Verification};
 use authr_core::{
-    config::{AuthrConfig, DeleteAccountVerificationSender, EmailVerificationSender},
+    config::{
+        AuthrConfig, ChangeEmailSender, DeleteAccountVerificationSender, EmailVerificationSender,
+    },
     context::AuthrContext,
 };
 use authr_database::redb::RedbDatabase;
 use authr_http::cookies::SESSION_COOKIE_NAME;
 use authr_operations::email::VERIFICATION_PREFIX_EMAIL;
+
+use crate::common::integrations::{MockChangeEmailSender, MockEmailVerificationSender};
 
 // -------------------- Context --------------------
 
@@ -87,6 +92,31 @@ pub async fn create_context_with_verification(
     config.email_verification.send_on_sign_in = false;
     config.email_verification.auto_sign_in = auto_sign_in;
     config.email_verification.sender = sender;
+
+    create_context_with(create_database().await, config).await
+}
+
+pub async fn create_context_with_email_change(
+    email_sender: Arc<MockEmailVerificationSender>,
+    change_sender: Arc<MockChangeEmailSender>,
+    auto_sign_in: bool,
+    update_without_verification: bool,
+) -> AuthrContext<RedbDatabase> {
+    let mut config = AuthrConfig::new(
+        "Authr Tests",
+        "https://auth.example.com",
+        "a-secure-test-secret-with-at-least-32-bytes",
+    );
+
+    config.email_verification.enabled = true;
+    config.email_verification.send_on_sign_up = false;
+    config.email_verification.send_on_sign_in = false;
+    config.email_verification.auto_sign_in = auto_sign_in;
+    config.email_verification.sender = Some(email_sender as Arc<dyn EmailVerificationSender>);
+
+    config.user.change_email_enabled = true;
+    config.user.update_email_without_verification = update_without_verification;
+    config.user.change_email_sender = Some(change_sender as Arc<dyn ChangeEmailSender>);
 
     create_context_with(create_database().await, config).await
 }

@@ -6,7 +6,9 @@ use std::{
 use async_trait::async_trait;
 use authr_common::types::{User, Verification};
 use authr_core::{
-    config::{AuthrConfig, DeleteAccountVerificationSender, EmailVerificationSender},
+    config::{
+        AuthrConfig, ChangeEmailSender, DeleteAccountVerificationSender, EmailVerificationSender,
+    },
     error::AuthrCoreError,
 };
 use authr_operations::email::{
@@ -112,6 +114,63 @@ impl DeleteAccountVerificationSender for MockDeleteAccountVerificationSender {
         token: String,
     ) -> Result<(), Box<dyn Error + Send + Sync>> {
         *self.sent.lock().unwrap() = Some(SentDeleteEmail { user, url, token });
+
+        if self.should_fail {
+            return Err(Box::new(std::io::Error::other("delivery failed")));
+        }
+
+        Ok(())
+    }
+}
+
+// -------------------- Change Email Sender --------------------
+
+#[derive(Debug, Clone)]
+pub struct SentChangeEmail {
+    pub user: User,
+    pub new_email: String,
+    pub url: String,
+    pub token: String,
+}
+
+#[derive(Debug, Default)]
+pub struct MockChangeEmailSender {
+    pub sent: Mutex<Option<SentChangeEmail>>,
+    pub should_fail: bool,
+}
+
+impl MockChangeEmailSender {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn failing() -> Self {
+        Self {
+            sent: Mutex::new(None),
+            should_fail: true,
+        }
+    }
+
+    pub fn sent(&self) -> Option<SentChangeEmail> {
+        self.sent.lock().unwrap().clone()
+    }
+}
+
+#[async_trait]
+impl ChangeEmailSender for MockChangeEmailSender {
+    async fn send_change_email_confirmation(
+        &self,
+        user: User,
+        new_email: String,
+        url: String,
+        token: String,
+    ) -> Result<(), Box<dyn Error + Send + Sync>> {
+        *self.sent.lock().unwrap() = Some(SentChangeEmail {
+            user,
+            new_email,
+            url,
+            token,
+        });
 
         if self.should_fail {
             return Err(Box::new(std::io::Error::other("delivery failed")));

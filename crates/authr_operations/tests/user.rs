@@ -267,10 +267,7 @@ async fn delete_user_requires_enabled_feature() {
     let result = delete_user(&ctx, delete_input(&user, token, Some(PASSWORD.to_string()))).await;
 
     // ----- Verify response
-    assert!(matches!(
-        result,
-        Err(AuthrCoreError::AuthenticationDisabled("User deletion"))
-    ));
+    assert!(matches!(result, Err(AuthrCoreError::FeatureDisabled(_))));
 }
 
 #[tokio::test]

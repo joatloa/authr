@@ -104,7 +104,7 @@ pub async fn delete_user<D: AuthDatabase + 'static>(
 
     // ----- Check whether deletion is enabled
     if !config.user.delete_user_enabled {
-        return Err(AuthrCoreError::AuthenticationDisabled("User deletion"));
+        return Err(AuthrCoreError::FeatureDisabled("User deletion"));
     }
 
     // ----- Validate current session authoritatively
@@ -256,7 +256,7 @@ pub async fn delete_user_callback<D: AuthDatabase + 'static>(
 
     // ----- Check whether deletion is enabled
     if !config.user.delete_user_enabled {
-        return Err(AuthrCoreError::AuthenticationDisabled("User deletion"));
+        return Err(AuthrCoreError::FeatureDisabled("User deletion"));
     }
 
     // ----- Consume verification
