@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use chrono::Duration;
+use chrono::{DateTime, Duration, Utc};
 use thiserror::Error;
 
 use authr_common::types::{Account, Session, User, Verification};
@@ -63,6 +63,41 @@ impl<D: AuthDatabase> AuthrStore<D> {
         password_hash: String,
     ) -> StoreResult<User> {
         let account = Account::new_credential(user.id, password_hash);
+
+        let (created_user, _) = self
+            .database
+            .create_user_with_account(user, account)
+            .await?;
+
+        Ok(created_user)
+    }
+
+    /// Creates a user and their social account.
+    pub async fn create_user_with_social_account(
+        &self,
+        user: User,
+        provider_id: String,
+        account_id: String,
+        access_token: Option<String>,
+        refresh_token: Option<String>,
+        access_token_expires_at: Option<DateTime<Utc>>,
+        refresh_token_expires_at: Option<DateTime<Utc>>,
+        scope: Option<String>,
+        id_token: Option<String>,
+    ) -> StoreResult<User> {
+        let mut account = Account::new_social(
+            user.id,
+            provider_id,
+            account_id,
+            access_token,
+            refresh_token,
+            access_token_expires_at,
+            refresh_token_expires_at,
+            scope,
+            id_token,
+        );
+
+        self.encrypt_account_tokens(&mut account)?;
 
         let (created_user, _) = self
             .database

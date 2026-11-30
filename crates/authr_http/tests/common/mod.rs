@@ -57,7 +57,7 @@ pub async fn create_context_with_deletion() -> AuthrContext<RedbDatabase> {
         "a-secure-test-secret-with-at-least-32-bytes",
     );
 
-    config.user.delete_user_enabled = true;
+    config.security.delete_user.enabled = true;
 
     create_context_with(create_database().await, config).await
 }
@@ -71,8 +71,8 @@ pub async fn create_context_with_deletion_sender(
         "a-secure-test-secret-with-at-least-32-bytes",
     );
 
-    config.user.delete_user_enabled = true;
-    config.user.delete_user_sender = Some(sender);
+    config.security.delete_user.enabled = true;
+    config.security.delete_user.sender = Some(sender);
 
     create_context_with(create_database().await, config).await
 }
@@ -87,11 +87,11 @@ pub async fn create_context_with_verification(
         "a-secure-test-secret-with-at-least-32-bytes",
     );
 
-    config.email_verification.enabled = true;
-    config.email_verification.send_on_sign_up = false;
-    config.email_verification.send_on_sign_in = false;
-    config.email_verification.auto_sign_in = auto_sign_in;
-    config.email_verification.sender = sender;
+    config.authentication.email_verification.enabled = true;
+    config.authentication.email_verification.send_on_sign_up = false;
+    config.authentication.email_verification.send_on_sign_in = false;
+    config.authentication.email_verification.auto_sign_in = auto_sign_in;
+    config.authentication.email_verification.sender = sender;
 
     create_context_with(create_database().await, config).await
 }
@@ -108,15 +108,19 @@ pub async fn create_context_with_email_change(
         "a-secure-test-secret-with-at-least-32-bytes",
     );
 
-    config.email_verification.enabled = true;
-    config.email_verification.send_on_sign_up = false;
-    config.email_verification.send_on_sign_in = false;
-    config.email_verification.auto_sign_in = auto_sign_in;
-    config.email_verification.sender = Some(email_sender as Arc<dyn EmailVerificationSender>);
+    config.authentication.email_verification.enabled = true;
+    config.authentication.email_verification.send_on_sign_up = false;
+    config.authentication.email_verification.send_on_sign_in = false;
+    config.authentication.email_verification.auto_sign_in = auto_sign_in;
+    config.authentication.email_verification.sender =
+        Some(email_sender as Arc<dyn EmailVerificationSender>);
 
-    config.user.change_email_enabled = true;
-    config.user.update_email_without_verification = update_without_verification;
-    config.user.change_email_sender = Some(change_sender as Arc<dyn ChangeEmailSender>);
+    config.authentication.email_change.enabled = true;
+    config
+        .authentication
+        .email_change
+        .update_without_verification = update_without_verification;
+    config.authentication.email_change.sender = Some(change_sender as Arc<dyn ChangeEmailSender>);
 
     create_context_with(create_database().await, config).await
 }
@@ -134,7 +138,7 @@ macro_rules! init_app {
     ($context:expr) => {{
         let ctx = actix_web::web::Data::new($context);
         let limiter = authr_http::middleware::rate_limit::RateLimiter::new(
-            ctx.config().rate_limit.clone(),
+            ctx.config().security.rate_limit.clone(),
             ctx.config().base_path.clone(),
         );
 

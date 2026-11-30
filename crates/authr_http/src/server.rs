@@ -18,7 +18,7 @@ pub async fn run_authr<D: AuthDatabase + 'static>(
 
     let context = web::Data::new(context);
     let rate_limiter = web::Data::new(RateLimiter::new(
-        context.config().rate_limit.clone(),
+        context.config().security.rate_limit.clone(),
         base_path.clone(),
     ));
 

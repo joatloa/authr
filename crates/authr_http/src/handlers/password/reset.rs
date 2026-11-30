@@ -34,11 +34,9 @@ pub async fn request_password_reset<D: AuthDatabase + 'static>(
     let body = body.into_inner();
 
     // ----- Resolve request origin
-
     let request_origin = request_origin(&ctx, &req)?;
 
     // ----- Request password reset
-
     request_password_reset_operation(
         ctx.get_ref(),
         RequestPasswordResetInput {

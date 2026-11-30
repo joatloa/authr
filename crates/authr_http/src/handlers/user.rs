@@ -79,6 +79,7 @@ pub struct DeleteUserRequest {
     /// Current password, required when the user has a credential password.
     pub password: Option<String>,
     /// Optional URL to redirect to after successful deletion.
+    #[serde(rename = "callbackURL")]
     pub callback_url: Option<String>,
 }
 
@@ -136,6 +137,8 @@ pub async fn delete_user<D: AuthDatabase + 'static>(
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DeleteUserCallbackRequest {
     pub token: String,
+    #[serde(rename = "callbackURL")]
+    pub callback_url: Option<String>,
 }
 
 #[tracing::instrument(name = "auth.delete_user_callback", skip_all)]
@@ -151,7 +154,7 @@ pub async fn delete_user_callback<D: AuthDatabase + 'static>(
         .to_string();
 
     // ----- Complete Account Deletion
-    let result = delete_user_callback_operation(
+    delete_user_callback_operation(
         &ctx,
         DeleteUserCallbackInput {
             user_id,
@@ -161,12 +164,12 @@ pub async fn delete_user_callback<D: AuthDatabase + 'static>(
     .await?;
 
     // ----- Redirect or Return Success
-    if let Some(callback_url) = result.callback_url {
+    if let Some(callback_url) = &query.callback_url {
         let request_origin = request_origin(&ctx, &req)?;
-        validate_callback_url(Some(&callback_url), &request_origin)?;
+        validate_callback_url(Some(callback_url), &request_origin)?;
 
         return Ok(HttpResponse::Found()
-            .append_header((actix_web::http::header::LOCATION, callback_url))
+            .append_header((actix_web::http::header::LOCATION, callback_url.to_owned()))
             .cookie(build_removal_session_cookie())
             .finish());
     }

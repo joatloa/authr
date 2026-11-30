@@ -185,7 +185,7 @@ async fn sign_up_without_auto_sign_in_does_not_create_session() {
         "https://auth.example.com",
         "a-secure-test-secret-with-at-least-32-bytes",
     );
-    config.email_and_password.auto_sign_in = false;
+    config.authentication.email_and_password.auto_sign_in = false;
 
     let ctx = create_context_with(create_database().await, config).await;
 
@@ -214,7 +214,7 @@ async fn sign_up_rejects_when_authentication_is_disabled() {
         "https://auth.example.com",
         "a-secure-test-secret-with-at-least-32-bytes",
     );
-    config.email_and_password.enabled = false;
+    config.authentication.email_and_password.enabled = false;
 
     let ctx = create_context_with(create_database().await, config).await;
 
@@ -241,7 +241,7 @@ async fn sign_up_rejects_when_registration_is_disabled() {
         "https://auth.example.com",
         "a-secure-test-secret-with-at-least-32-bytes",
     );
-    config.email_and_password.disable_sign_up = true;
+    config.authentication.email_and_password.disable_sign_up = true;
 
     let ctx = create_context_with(create_database().await, config).await;
 
@@ -428,7 +428,7 @@ async fn sign_in_rejects_when_authentication_is_disabled() {
         "https://auth.example.com",
         "a-secure-test-secret-with-at-least-32-bytes",
     );
-    config.email_and_password.enabled = false;
+    config.authentication.email_and_password.enabled = false;
 
     let ctx = create_context_with(create_database().await, config).await;
 
@@ -659,9 +659,12 @@ async fn sign_up_requires_verification_without_creating_session() {
         "https://auth.example.com",
         "a-secure-test-secret-with-at-least-32-bytes",
     );
-    config.email_and_password.require_email_verification = true;
-    config.email_verification.enabled = true;
-    config.email_verification.send_on_sign_up = false;
+    config
+        .authentication
+        .email_and_password
+        .require_email_verification = true;
+    config.authentication.email_verification.enabled = true;
+    config.authentication.email_verification.send_on_sign_up = false;
 
     let ctx = create_context_with(create_database().await, config).await;
 
@@ -690,10 +693,13 @@ async fn sign_in_rejects_unverified_email_when_verification_is_required() {
         "https://auth.example.com",
         "a-secure-test-secret-with-at-least-32-bytes",
     );
-    config.email_and_password.require_email_verification = true;
-    config.email_verification.enabled = true;
-    config.email_verification.send_on_sign_up = false;
-    config.email_verification.send_on_sign_in = false;
+    config
+        .authentication
+        .email_and_password
+        .require_email_verification = true;
+    config.authentication.email_verification.enabled = true;
+    config.authentication.email_verification.send_on_sign_up = false;
+    config.authentication.email_verification.send_on_sign_in = false;
 
     let ctx = create_context_with(create_database().await, config).await;
 

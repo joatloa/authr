@@ -231,7 +231,7 @@ async fn delete_user_sends_verification_email_without_deleting_account() {
         .uri(&format!("{AUTH_BASE_PATH}/delete-user"))
         .set_json(json!({
             "password": PASSWORD,
-            "callbackUrl": "/account-deleted",
+            "callbackURL": "/account-deleted",
         }))
         .to_request();
 
@@ -281,7 +281,7 @@ async fn delete_user_callback_deletes_account_and_redirects() {
         .uri(&format!("{AUTH_BASE_PATH}/delete-user"))
         .set_json(json!({
             "password": PASSWORD,
-            "callbackUrl": "/account-deleted",
+            "callbackURL": "/account-deleted",
         }))
         .to_request();
 

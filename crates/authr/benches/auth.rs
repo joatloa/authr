@@ -23,7 +23,7 @@ const AUTH_ORIGIN: &str = "https://auth.example.com";
 fn auth_benchmarks(c: &mut Criterion) {
     let runtime = Runtime::new().unwrap();
     let mut config = config::config();
-    config.rate_limit.enabled = false;
+    config.security.rate_limit.enabled = false;
     let database = Arc::new(database::database());
     let context = runtime
         .block_on(AuthrContext::new(database, config))
@@ -50,7 +50,7 @@ fn auth_benchmarks(c: &mut Criterion) {
 
     let app = runtime.block_on(async {
         let rate_limiter = web::Data::new(RateLimiter::new(
-            context.config().rate_limit.clone(),
+            context.config().security.rate_limit.clone(),
             context.config().base_path.clone(),
         ));
         let context = web::Data::new(context);

@@ -5,7 +5,7 @@ use chrono::{Duration, Utc};
 
 use authr_common::types::{User, Verification};
 use authr_core::{
-    config::{AuthrConfig, DeleteAccountVerificationSender},
+    config::{AuthrConfig, BaseUrl, DeleteAccountVerificationSender},
     context::AuthrContext,
     error::AuthrCoreError,
 };
@@ -52,11 +52,17 @@ async fn create_user(ctx: &AuthrContext<RedbDatabase>, email: &str) -> (User, St
 async fn create_context_with_deletion(enabled: bool) -> AuthrContext<RedbDatabase> {
     let mut config = AuthrConfig::new(
         "Authr Tests",
-        "https://auth.example.com",
+        BaseUrl::List {
+            allowed_hosts: vec![
+                "https://auth.example.com".to_owned(),
+                "https://app.example.com".to_owned(),
+            ],
+            fallback: "https://auth.example.com".to_owned(),
+        },
         "a-secure-test-secret-with-at-least-32-bytes",
     );
 
-    config.user.delete_user_enabled = enabled;
+    config.security.delete_user.enabled = enabled;
 
     create_context_with(create_database().await, config).await
 }
@@ -76,12 +82,18 @@ async fn create_context_with_deletion_sender(
 ) -> AuthrContext<RedbDatabase> {
     let mut config = AuthrConfig::new(
         "Authr Tests",
-        "https://auth.example.com",
+        BaseUrl::List {
+            allowed_hosts: vec![
+                "https://auth.example.com".to_owned(),
+                "https://app.example.com".to_owned(),
+            ],
+            fallback: "https://auth.example.com".to_owned(),
+        },
         "a-secure-test-secret-with-at-least-32-bytes",
     );
 
-    config.user.delete_user_enabled = true;
-    config.user.delete_user_sender = Some(sender);
+    config.security.delete_user.enabled = true;
+    config.security.delete_user.sender = Some(sender);
 
     create_context_with(create_database().await, config).await
 }
@@ -331,8 +343,8 @@ async fn delete_user_rejects_expired_session() {
         "https://auth.example.com",
         "a-secure-test-secret-with-at-least-32-bytes",
     );
-    config.user.delete_user_enabled = true;
-    config.session.expires_in = Duration::seconds(0);
+    config.security.delete_user.enabled = true;
+    config.security.session.expires_in = Duration::seconds(0);
 
     let ctx = create_context_with(create_database().await, config).await;
     let (user, token) = create_user(&ctx, "user@example.com").await;
@@ -378,7 +390,13 @@ async fn delete_user_rejects_password_over_maximum_length() {
     // ----- Setup
     let ctx = create_context_with_deletion(true).await;
     let (user, token) = create_user(&ctx, "user@example.com").await;
-    let password = "a".repeat(ctx.config().email_and_password.max_password_length + 1);
+    let password = "a".repeat(
+        ctx.config()
+            .authentication
+            .email_and_password
+            .max_password_length
+            + 1,
+    );
 
     // ----- Delete user
     let result = delete_user(&ctx, delete_input(&user, token, Some(password))).await;
@@ -601,7 +619,7 @@ async fn delete_user_callback_deletes_user_and_returns_callback_url() {
     let sent = sender.sent().unwrap();
 
     // ----- Complete deletion
-    let result = delete_user_callback(
+    delete_user_callback(
         &ctx,
         DeleteUserCallbackInput {
             user_id: user.id.to_string(),
@@ -610,9 +628,6 @@ async fn delete_user_callback_deletes_user_and_returns_callback_url() {
     )
     .await
     .unwrap();
-
-    // ----- Verify response
-    assert_eq!(result.callback_url.as_deref(), Some(callback_url));
 
     // ----- Verify verification was consumed
     let identifier = format!("delete-user:{}", sent.token);

@@ -8,18 +8,36 @@ use authr_core::{
     error::AuthrCoreError,
 };
 
+use crate::utils::build_password_reset_url;
+
 // -------------------- Constants --------------------
 
 const VERIFICATION_PREFIX_RESET_PASSWORD: &str = "reset-password:";
 
 // -------------------- Verify Password --------------------
 
-#[derive(Debug, Clone)]
+/// Input for verifying a user's current password.
+#[derive(Clone)]
 pub struct VerifyPasswordInput {
+    /// ID of the user whose password is being verified.
     pub user_id: String,
+    /// Current password to verify.
     pub password: String,
 }
 
+/// Verifies a user's current credential password.
+///
+/// Returns an error if email and password authentication is disabled or the
+/// supplied password is invalid.
+///
+/// # Example
+///
+/// ```ignore
+/// verify_password(&ctx, VerifyPasswordInput {
+///     user_id: user_id.to_string(),
+///     password: current_password.to_owned(),
+/// }).await?;
+/// ```
 #[tracing::instrument(
     target = "operations::password::verify_password",
     skip_all,
@@ -31,11 +49,13 @@ pub async fn verify_password<D: AuthDatabase + 'static>(
     input: VerifyPasswordInput,
 ) -> Result<(), AuthrCoreError> {
     let store = ctx.store();
+
     let config = ctx.config();
+    let email_and_password_cfg = &config.authentication.email_and_password;
 
     // ----- Check whether email and password authentication is enabled
-    if !config.email_and_password.enabled {
-        return Err(AuthrCoreError::FeatureDisabled("Email and password"));
+    if !email_and_password_cfg.enabled {
+        return Err(AuthrCoreError::FeatureDisabled("Verify password"));
     }
 
     // ----- Retrieve credential account
@@ -60,16 +80,37 @@ pub async fn verify_password<D: AuthDatabase + 'static>(
 
 // -------------------- Change Password --------------------
 
-#[derive(Debug, Clone)]
+/// Input for changing a user's existing password.
+#[derive(Clone)]
 pub struct ChangePasswordInput {
+    /// ID of the user whose password is being changed.
     pub user_id: String,
+    /// Current password used for verification.
     pub current_password: String,
+    /// New password to set.
     pub new_password: String,
+    /// Whether to revoke all other sessions after changing the password.
     pub revoke_other_sessions: bool,
+    /// ID of the current session to preserve when revoking other sessions.
     pub current_session_id: String,
 }
 
 /// Changes an existing credential password.
+///
+/// Validates the new password and verifies the current password before
+/// updating the credential account. Other sessions can optionally be revoked.
+///
+/// # Example
+///
+/// ```ignore
+/// change_password(&ctx, ChangePasswordInput {
+///     user_id: user_id.to_string(),
+///     current_password: current_password.to_owned(),
+///     new_password: new_password.to_owned(),
+///     revoke_other_sessions: true,
+///     current_session_id: session.id.to_string(),
+/// }).await?;
+/// ```
 #[tracing::instrument(
     target = "operations::password::change_password",
     skip_all,
@@ -81,11 +122,13 @@ pub async fn change_password<D: AuthDatabase + 'static>(
     input: ChangePasswordInput,
 ) -> Result<(), AuthrCoreError> {
     let store = ctx.store();
+
     let config = ctx.config();
+    let email_and_password_cfg = &config.authentication.email_and_password;
 
     // ----- Check whether email and password authentication is enabled
-    if !config.email_and_password.enabled {
-        return Err(AuthrCoreError::FeatureDisabled("email and password"));
+    if !email_and_password_cfg.enabled {
+        return Err(AuthrCoreError::FeatureDisabled("Change password"));
     }
 
     // ----- Validate new password
@@ -137,13 +180,29 @@ pub async fn change_password<D: AuthDatabase + 'static>(
 
 // -------------------- Set Password --------------------
 
-#[derive(Debug, Clone)]
+/// Input for setting a password on a user without an existing password.
+#[derive(Clone)]
 pub struct SetPasswordInput {
+    /// ID of the user whose password is being set.
     pub user_id: String,
+    /// New password to set.
     pub new_password: String,
 }
 
 /// Sets a password for a user who does not currently have one.
+///
+/// Creates a credential account if one does not exist, or adds a password
+/// to an existing credential account. Returns an error if a password is
+/// already set.
+///
+/// # Example
+///
+/// ```ignore
+/// set_password(&ctx, SetPasswordInput {
+///     user_id: user_id.to_string(),
+///     new_password: new_password.to_owned(),
+/// }).await?;
+/// ```
 #[tracing::instrument(
     target = "operations::password::set_password",
     skip_all,
@@ -155,11 +214,13 @@ pub async fn set_password<D: AuthDatabase + 'static>(
     input: SetPasswordInput,
 ) -> Result<(), AuthrCoreError> {
     let store = ctx.store();
+
     let config = ctx.config();
+    let email_and_password_cfg = &config.authentication.email_and_password;
 
     // ----- Check whether email and password authentication is enabled
-    if !config.email_and_password.enabled {
-        return Err(AuthrCoreError::FeatureDisabled("email and password"));
+    if !email_and_password_cfg.enabled {
+        return Err(AuthrCoreError::FeatureDisabled("Set password"));
     }
 
     // ----- Validate new password
@@ -209,34 +270,52 @@ pub async fn set_password<D: AuthDatabase + 'static>(
 
 // -------------------- Request Password Reset --------------------
 
+/// Input for requesting a password reset email.
 #[derive(Debug, Clone)]
 pub struct RequestPasswordResetInput {
+    /// Email address associated with the account.
     pub email: String,
+    /// Optional URL to redirect to after validating the reset token.
     pub redirect_to: Option<String>,
     /// Absolute origin of the incoming HTTP request, e.g. `https://example.com`.
     pub request_origin: String,
 }
 
 /// Requests a password reset without revealing whether the email exists.
+///
+/// Validates the email and optional redirect URL, then sends a reset link
+/// when the user exists. The link uses a single-use token with a configured
+/// expiration. Failed email delivery removes the pending verification.
+///
+/// # Example
+///
+/// ```ignore
+/// request_password_reset(&ctx, RequestPasswordResetInput {
+///     email: "user@example.com".to_owned(),
+///     redirect_to: Some("https://app.example.com/reset-password".to_owned()),
+///     request_origin: "https://auth.example.com".to_owned(),
+/// }).await?;
+/// ```
 #[tracing::instrument(target = "operations::password::request_password_reset", skip_all, err)]
 pub async fn request_password_reset<D: AuthDatabase + 'static>(
     ctx: &AuthrContext<D>,
     input: RequestPasswordResetInput,
 ) -> Result<(), AuthrCoreError> {
     let store = ctx.store();
+
     let config = ctx.config();
+    let email_and_password_cfg = &config.authentication.email_and_password;
+    let password_reset_cfg = &config.authentication.password_reset;
 
     // ----- Check whether password reset is enabled
-    let email_config = &config.email_and_password;
-
-    if !email_config.enabled {
-        return Err(AuthrCoreError::FeatureDisabled("email and password"));
+    if !email_and_password_cfg.enabled || !password_reset_cfg.enabled {
+        return Err(AuthrCoreError::FeatureDisabled("Reset password"));
     }
 
-    let sender = email_config
-        .reset_password_sender
+    let sender = password_reset_cfg
+        .sender
         .as_ref()
-        .ok_or(AuthrCoreError::PasswordResetDisabled)?;
+        .ok_or(AuthrCoreError::PasswordResetSenderMissing)?;
 
     // ----- Validate email and callback URL
     let email = input.email.trim().to_lowercase();
@@ -253,7 +332,7 @@ pub async fn request_password_reset<D: AuthDatabase + 'static>(
 
     // ----- Retrieve user
     let Some(user) = store.find_user_by_email(&email).await? else {
-        // Avoid user enumeration
+        // TODO: This may not do anything actually
 
         let _ = generate_random_token();
 
@@ -267,53 +346,40 @@ pub async fn request_password_reset<D: AuthDatabase + 'static>(
     };
 
     // ----- Create reset verification
-    let verification_token = generate_random_token();
-    let identifier = format!("{VERIFICATION_PREFIX_RESET_PASSWORD}{verification_token}");
+    let token = generate_random_token();
+    let identifier = format!("{VERIFICATION_PREFIX_RESET_PASSWORD}{token}");
 
+    // ----- Build reset URL
+    let reset_url = build_password_reset_url(
+        &input.request_origin,
+        &config.base_url,
+        &config.base_path,
+        &token,
+        input.redirect_to.as_deref(),
+    )?;
+
+    // ----- Persist  verification
     store
         .create_verification(Verification::new(
-            identifier,
+            identifier.clone(),
             user.id.to_string(),
-            Utc::now() + email_config.reset_password_token_expires_in,
+            Utc::now() + password_reset_cfg.expires_in,
         ))
         .await?;
 
-    // ----- Build reset URL
-    let origin =
-        Url::parse(&input.request_origin).map_err(|_| AuthrCoreError::InvalidCallbackUrl)?;
-
-    let mut reset_url = config
-        .base_url
-        .resolve(origin.host_str(), Some(origin.scheme()))
-        .map_err(|_| AuthrCoreError::InvalidCallbackUrl)?;
-
-    {
-        let mut segments = reset_url
-            .path_segments_mut()
-            .map_err(|_| AuthrCoreError::InvalidCallbackUrl)?;
-
-        segments.pop_if_empty();
-
-        segments.extend(
-            config
-                .base_path
-                .split('/')
-                .filter(|segment| !segment.is_empty()),
-        );
-
-        segments.push("reset-password");
-        segments.push(&verification_token);
-    }
-
-    reset_url
-        .query_pairs_mut()
-        .append_pair("callbackURL", input.redirect_to.as_deref().unwrap_or(""));
-
     // ----- Deliver reset email
-    sender
-        .send_reset_password(user, reset_url.to_string(), verification_token)
+    if let Err(error) = sender
+        .send_reset_password(user, reset_url.to_string(), token)
         .await
-        .map_err(AuthrCoreError::PasswordResetDeliveryFailed)?;
+    {
+        tracing::error!(error = %error, "Failed to send password reset email");
+
+        store
+            .delete_verifications_by_identifier(&identifier)
+            .await?;
+
+        return Err(AuthrCoreError::PasswordResetDeliveryFailed(error));
+    }
 
     tracing::info!("Password reset requested");
 
@@ -322,19 +388,40 @@ pub async fn request_password_reset<D: AuthDatabase + 'static>(
 
 // -------------------- Validate Password Reset Token --------------------
 
-#[derive(Debug, Clone)]
+/// Input for validating a password reset token.
+#[derive(Clone)]
 pub struct ValidatePasswordResetTokenInput {
+    /// Password reset token received by the user.
     pub token: String,
+    /// URL to redirect to after token validation.
     pub callback_url: String,
 }
 
+/// Result of validating a password reset token.
 #[derive(Debug, Clone)]
 pub struct ValidatePasswordResetTokenResult {
+    /// Redirect URL containing the token or an error parameter.
     pub redirect_url: Url,
+    /// Whether the reset token is valid and unexpired.
     pub valid: bool,
 }
 
-/// Validates a reset token and prepares the callback redirect URL.
+/// Validates a password reset token and prepares the callback redirect URL.
+///
+/// Appends the token to the redirect URL when valid, or an `INVALID_TOKEN`
+/// error parameter when the token is missing or expired.
+///
+/// # Example
+///
+/// ```ignore
+/// let result = validate_password_reset_token(
+///     &ctx,
+///     ValidatePasswordResetTokenInput {
+///         token: token.to_owned(),
+///         callback_url: "https://app.example.com/reset-password".to_owned(),
+///     },
+/// ).await?;
+/// ```
 #[tracing::instrument(
     target = "operations::password::validate_password_reset_token",
     skip_all,
@@ -384,26 +471,42 @@ pub async fn validate_password_reset_token<D: AuthDatabase + 'static>(
 
 // -------------------- Reset Password --------------------
 
-#[derive(Debug, Clone)]
+/// Input for resetting a password using a valid reset token.
+#[derive(Clone)]
 pub struct ResetPasswordInput {
+    /// Password reset token received by the user.
     pub token: String,
+    /// New password to set.
     pub new_password: String,
 }
 
 /// Replaces the password associated with a valid reset token.
+///
+/// Validates the new password, consumes the reset token, and updates the
+/// user's credential account. Existing sessions are revoked when configured.
+///
+/// # Example
+///
+/// ```ignore
+/// reset_password(&ctx, ResetPasswordInput {
+///     token: token.to_owned(),
+///     new_password: new_password.to_owned(),
+/// }).await?;
+/// ```
 #[tracing::instrument(target = "operations::password::reset_password", skip_all, err)]
 pub async fn reset_password<D: AuthDatabase + 'static>(
     ctx: &AuthrContext<D>,
     input: ResetPasswordInput,
 ) -> Result<(), AuthrCoreError> {
     let store = ctx.store();
+
     let config = ctx.config();
+    let password_reset_cfg = &config.authentication.password_reset;
+    let email_and_password_cfg = &config.authentication.email_and_password;
 
     // ----- Check whether password reset is enabled
-    let email_config = &config.email_and_password;
-
-    if !email_config.enabled {
-        return Err(AuthrCoreError::FeatureDisabled("email and password"));
+    if !email_and_password_cfg.enabled || !password_reset_cfg.enabled {
+        return Err(AuthrCoreError::FeatureDisabled("Reset password"));
     }
 
     // ----- Validate new password
@@ -435,6 +538,8 @@ pub async fn reset_password<D: AuthDatabase + 'static>(
     // Hash before consuming the token so hashing failures leave it usable.
     let password_hash = ctx.hash_password(input.new_password).await?;
 
+    // TODO: Do the following 2 steps atomically
+
     // ----- Consume reset verification
     // Consume atomically to prevent concurrent reuse.
     let consumed = store.consume_verification(&identifier).await?;
@@ -452,12 +557,12 @@ pub async fn reset_password<D: AuthDatabase + 'static>(
         .ok_or(AuthrCoreError::CredentialAccountNotFound)?;
 
     // ----- Revoke user sessions if configured
-    if email_config.revoke_sessions_on_password_reset {
+    if password_reset_cfg.revoke_sessions {
         store.delete_user_sessions(&user.id.to_string()).await?;
     }
 
     tracing::info!(
-        revoke_sessions = email_config.revoke_sessions_on_password_reset,
+        revoke_sessions = password_reset_cfg.revoke_sessions,
         "Password reset completed"
     );
 

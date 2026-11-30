@@ -17,7 +17,8 @@ use crate::{
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SignOutRequest {
     /// The URL to redirect to after provider logout.
-    callback_url: Option<String>,
+    #[serde(rename = "callbackURL")]
+    pub callback_url: Option<String>,
 
     /// Return the provider logout URL without redirecting.
     #[serde(default)]

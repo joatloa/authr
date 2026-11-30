@@ -9,14 +9,12 @@ use crate::utils::create_provider_logout_url;
 /// Input for signing out the current user.
 ///
 /// This type contains a raw session token and should not be logged.
-#[derive(Debug, Clone, Default)]
+#[derive(Clone, Default)]
 pub struct SignOutInput {
     /// The raw session token extracted from the session cookie.
     pub session_token: Option<String>,
-
     /// Validated post-logout redirect URI.
     pub post_logout_redirect_uri: Option<Url>,
-
     /// State to pass to the provider logout endpoint.
     pub state: Option<String>,
 }
@@ -30,8 +28,25 @@ pub struct SignOutResult {
 
 /// Consumes the current session and optionally generates a provider logout URL.
 ///
-/// Sign-out is best-effort: session-consumption failures are logged, but do
-/// not prevent the operation from returning a result.
+/// Session consumption is best-effort: failures are logged but do not prevent
+/// sign-out from completing. Provider logout is attempted only when an active
+/// session was successfully consumed.
+///
+/// # Example
+///
+/// ```ignore
+/// let result = sign_out(&ctx, SignOutInput {
+///     session_token: Some(session_token),
+///     post_logout_redirect_uri: Some(
+///         Url::parse("https://app.example.com/logout")?
+///     ),
+///     state: Some("logout-state".to_owned()),
+/// }).await?;
+///
+/// if let Some(url) = result.provider_logout_url {
+///     // Redirect the user to the provider's logout endpoint.
+/// }
+/// ```
 #[tracing::instrument(target = "operations::auth::sign_out", skip_all)]
 pub async fn sign_out<D: AuthDatabase + 'static>(
     ctx: &AuthrContext<D>,

@@ -43,7 +43,7 @@ impl<D: AuthDatabase + 'static> AuthrContext<D> {
         let store = AuthrStore::new(
             database,
             secrets.clone(),
-            config.account.encrypt_oauth_tokens,
+            config.security.account.encrypt_oauth_tokens,
         );
         let argon = create_argon();
 
@@ -103,7 +103,7 @@ impl<D: AuthDatabase + 'static> AuthrContext<D> {
         EmailAddress::is_valid(email)
     }
     pub fn is_password_valid(&self, password: &str) -> bool {
-        let policy = &self.config.email_and_password;
+        let policy = &self.config.authentication.email_and_password;
         let length = password.chars().count();
         length >= policy.min_password_length && length <= policy.max_password_length
     }
@@ -115,7 +115,7 @@ impl<D: AuthDatabase + 'static> AuthrContext<D> {
 
     /// Returns the lifetime for a newly created session.
     pub fn session_lifetime(&self, remember_me: bool) -> Duration {
-        let configured = self.config.session.expires_in;
+        let configured = self.config.security.session.expires_in;
 
         if remember_me {
             configured
@@ -131,7 +131,7 @@ impl<D: AuthDatabase + 'static> AuthrContext<D> {
         &self,
         mut session: Session,
     ) -> Result<Option<(Session, bool)>, AuthrCoreError> {
-        let config = &self.config.session;
+        let config = &self.config.security.session;
 
         let now = Utc::now();
 
@@ -162,7 +162,8 @@ impl<D: AuthDatabase + 'static> AuthrContext<D> {
 
     /// Determines whether a session is still considered fresh.
     pub fn is_session_fresh(&self, session: &Session) -> bool {
-        Utc::now().signed_duration_since(session.created_at) < self.config.session.fresh_age
+        Utc::now().signed_duration_since(session.created_at)
+            < self.config.security.session.fresh_age
     }
 
     // -------------------- Password Hashing --------------------

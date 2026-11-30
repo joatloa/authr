@@ -5,7 +5,7 @@ use crate::{database::AuthDatabaseError, store::AuthrStoreError};
 /// Errors returned by the framework-independent authentication core.
 #[derive(Debug, Error)]
 pub enum AuthrCoreError {
-    // -------------------- Configuration --------------------
+    // -------------------- General --------------------
     #[error("Invalid authentication configuration: {0}")]
     InvalidConfiguration(&'static str),
 
@@ -39,9 +39,6 @@ pub enum AuthrCoreError {
     NoFieldsToUpdate,
 
     // -------------------- Accounts --------------------
-    #[error("Account linking is disabled")]
-    AccountLinkingDisabled,
-
     #[error("Account was not found")]
     AccountNotFound,
 
@@ -76,6 +73,9 @@ pub enum AuthrCoreError {
     #[error("Invalid password")]
     InvalidPassword,
 
+    #[error("Password reset sender is not configured")]
+    PasswordResetSenderMissing,
+
     #[error("Failed to hash password")]
     PasswordHashingFailed,
 
@@ -90,9 +90,6 @@ pub enum AuthrCoreError {
 
     #[error("Password is already set")]
     PasswordAlreadySet,
-
-    #[error("Password reset is disabled")]
-    PasswordResetDisabled,
 
     #[error("Could not deliver password reset email")]
     PasswordResetDeliveryFailed(Box<dyn std::error::Error + Send + Sync>),
@@ -115,9 +112,6 @@ pub enum AuthrCoreError {
     OAuthOperationFailed(String),
 
     // -------------------- Email Verification --------------------
-    #[error("Email verification is disabled")]
-    EmailVerificationDisabled,
-
     #[error("The new email address is the same as the current email address")]
     EmailUnchanged,
 

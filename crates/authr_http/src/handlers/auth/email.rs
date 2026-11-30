@@ -39,6 +39,7 @@ pub struct SignUpRequest {
     pub remember_me: bool,
 
     /// Application URL to redirect to after email verification.
+    #[serde(rename = "callbackURL")]
     pub callback_url: Option<String>,
 }
 
@@ -47,7 +48,7 @@ pub struct SignUpRequest {
     skip_all,
     fields(
         remember_me = body.remember_me,
-        auto_sign_in = ctx.config().email_and_password.auto_sign_in
+        auto_sign_in = ctx.config().authentication.email_and_password.auto_sign_in
     ),
     err
 )]
@@ -109,6 +110,7 @@ pub struct SignInEmailRequest {
     pub remember_me: bool,
 
     /// Application URL to redirect to after email verification.
+    #[serde(rename = "callbackURL")]
     pub callback_url: Option<String>,
 }
 

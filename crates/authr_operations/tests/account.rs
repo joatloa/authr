@@ -620,7 +620,7 @@ async fn link_social_account_rejects_when_linking_is_disabled() {
         "a-secure-test-secret-with-at-least-32-bytes",
     );
     config.social_providers = SocialProviders::new([oauth.provider()]);
-    config.account.linking_enabled = false;
+    config.security.account.linking_enabled = false;
 
     let ctx = create_context_with(create_database().await, config).await;
     let (user_id, session_id) = create_user(&ctx, "user@example.com").await;
@@ -640,10 +640,7 @@ async fn link_social_account_rejects_when_linking_is_disabled() {
     .await;
 
     // ----- Verify response
-    assert!(matches!(
-        result,
-        Err(AuthrCoreError::AccountLinkingDisabled)
-    ));
+    assert!(matches!(result, Err(AuthrCoreError::FeatureDisabled(_))));
 }
 
 // -------------------- Account-link callback --------------------
@@ -939,7 +936,7 @@ async fn unlink_account_allows_removing_last_account_when_configured() {
         "https://auth.example.com",
         "a-secure-test-secret-with-at-least-32-bytes",
     );
-    config.account.allow_unlinking_all = true;
+    config.security.account.allow_unlinking_all = true;
 
     let ctx = create_context_with(create_database().await, config).await;
     let (user_id, _) = create_user(&ctx, "user@example.com").await;

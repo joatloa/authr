@@ -5,8 +5,115 @@ use url::Url;
 use uuid::Uuid;
 
 use authr_common::types::{Account, Session};
-use authr_core::{context::AuthrContext, database::AuthDatabase, error::AuthrCoreError};
+use authr_core::{
+    config::BaseUrl, context::AuthrContext, database::AuthDatabase, error::AuthrCoreError,
+};
 use authr_oauth::{CoreIdToken, TokenResponse};
+
+// -------------------- Urls --------------------
+pub fn build_verify_email_url(
+    request_origin: &str,
+    base_url: &BaseUrl,
+    base_path: &str,
+    token: &str,
+    callback_url: Option<&str>,
+) -> Result<String, AuthrCoreError> {
+    let origin = Url::parse(request_origin).map_err(|_| AuthrCoreError::InvalidCallbackUrl)?;
+
+    let mut verification_url = base_url
+        .resolve(origin.host_str(), Some(origin.scheme()))
+        .map_err(|_| AuthrCoreError::InvalidCallbackUrl)?;
+
+    {
+        let mut segments = verification_url
+            .path_segments_mut()
+            .map_err(|_| AuthrCoreError::InvalidCallbackUrl)?;
+
+        segments.pop_if_empty();
+        segments.extend(base_path.split('/').filter(|segment| !segment.is_empty()));
+        segments.push("verify-email");
+    }
+
+    {
+        let mut query = verification_url.query_pairs_mut();
+        query.append_pair("token", token);
+
+        if let Some(callback_url) = callback_url {
+            query.append_pair("callbackURL", callback_url);
+        }
+    }
+
+    Ok(verification_url.into())
+}
+
+pub fn build_password_reset_url(
+    request_origin: &str,
+    base_url: &BaseUrl,
+    base_path: &str,
+    token: &str,
+    callback_url: Option<&str>,
+) -> Result<String, AuthrCoreError> {
+    let origin = Url::parse(request_origin).map_err(|_| AuthrCoreError::InvalidCallbackUrl)?;
+
+    let mut reset_url = base_url
+        .resolve(origin.host_str(), Some(origin.scheme()))
+        .map_err(|_| AuthrCoreError::InvalidCallbackUrl)?;
+
+    {
+        let mut segments = reset_url
+            .path_segments_mut()
+            .map_err(|_| AuthrCoreError::InvalidCallbackUrl)?;
+
+        segments.pop_if_empty();
+        segments.extend(base_path.split('/').filter(|segment| !segment.is_empty()));
+        segments.push("reset-password");
+        segments.push(token);
+    }
+
+    if let Some(callback_url) = callback_url {
+        reset_url
+            .query_pairs_mut()
+            .append_pair("callbackURL", callback_url);
+    }
+
+    Ok(reset_url.into())
+}
+
+pub fn build_delete_user_url(
+    request_origin: &str,
+    base_url: &BaseUrl,
+    base_path: &str,
+    token: &str,
+    callback_url: Option<&str>,
+) -> Result<Url, AuthrCoreError> {
+    let origin = Url::parse(request_origin).map_err(|_| AuthrCoreError::InvalidCallbackUrl)?;
+
+    let mut delete_url = base_url
+        .resolve(origin.host_str(), Some(origin.scheme()))
+        .map_err(|_| AuthrCoreError::InvalidCallbackUrl)?;
+
+    {
+        let mut segments = delete_url
+            .path_segments_mut()
+            .map_err(|_| AuthrCoreError::InvalidCallbackUrl)?;
+
+        segments.pop_if_empty();
+        segments.extend(base_path.split('/').filter(|segment| !segment.is_empty()));
+        segments.push("delete-user");
+        segments.push("callback");
+    }
+
+    {
+        let mut query = delete_url.query_pairs_mut();
+        query.append_pair("token", token);
+
+        if let Some(callback_url) = callback_url {
+            query.append_pair("callbackURL", callback_url);
+        }
+    }
+
+    Ok(delete_url)
+}
 
 // -------------------- Sessions --------------------
 
@@ -15,7 +122,7 @@ pub fn ensure_fresh_session<D: AuthDatabase + 'static>(
     ctx: &AuthrContext<D>,
     session: &Session,
 ) -> Result<(), AuthrCoreError> {
-    let fresh_age = ctx.config().session.fresh_age;
+    let fresh_age = ctx.config().security.session.fresh_age;
 
     if fresh_age == Duration::zero() {
         return Ok(());
@@ -60,7 +167,7 @@ pub async fn validate_link_session<D: AuthDatabase + 'static>(
         return Err(AuthrCoreError::AccountLinkSessionInvalid);
     }
 
-    if session.created_at < now - config.session.fresh_age {
+    if session.created_at < now - config.security.session.fresh_age {
         return Err(AuthrCoreError::SessionNotFresh);
     }
 

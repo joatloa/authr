@@ -35,7 +35,8 @@ pub struct SignInSocialRequest {
     provider: String,
 
     /// Application URL to redirect to after authentication.
-    callback_url: Option<String>,
+    #[serde(rename = "callbackURL")]
+    pub callback_url: Option<String>,
 
     /// Return the authorization URL without redirecting.
     #[serde(default)]

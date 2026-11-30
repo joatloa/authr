@@ -1,5 +1,6 @@
 use std::borrow::Cow;
 
+use oauth2::Scope;
 use openidconnect::{
     AccessTokenHash, AuthorizationCode, ClientId, ClientSecret, CsrfToken, Nonce,
     OAuth2TokenResponse, PkceCodeChallenge, PkceCodeVerifier, RedirectUrl, TokenResponse,
@@ -73,16 +74,27 @@ impl OidcClient {
 
     // ----- Authorization URL
 
-    /// Builds an OIDC authorization URL.
-    ///
-    /// The caller must generate and persist a unique state, nonce, and PKCE
-    /// verifier for every authorization transaction.
+    // ----- Authorization URL
+
+    /// Builds an OIDC authorization URL using the configured scopes.
     pub fn authorization_url(
         &self,
         state: &str,
         nonce: &str,
         code_challenge: PkceCodeChallenge,
         redirect_uri: &Url,
+    ) -> Result<OidcAuthorization, OidcError> {
+        self.authorization_url_with_scopes(state, nonce, code_challenge, redirect_uri, None)
+    }
+
+    /// Builds an OIDC authorization URL with an optional per-request scope override.
+    pub fn authorization_url_with_scopes(
+        &self,
+        state: &str,
+        nonce: &str,
+        code_challenge: PkceCodeChallenge,
+        redirect_uri: &Url,
+        scopes: Option<&[String]>,
     ) -> Result<OidcAuthorization, OidcError> {
         let redirect_uri = RedirectUrl::new(redirect_uri.as_str().to_owned())
             .map_err(|error| OidcError::InvalidConfiguration(error.to_string()))?;
@@ -101,8 +113,14 @@ impl OidcClient {
             .set_redirect_uri(Cow::Owned(redirect_uri))
             .set_pkce_challenge(code_challenge);
 
-        for scope in self.config.scopes() {
-            request = request.add_scope(scope.clone());
+        if let Some(scopes) = scopes {
+            for scope in scopes {
+                request = request.add_scope(Scope::new(scope.clone()));
+            }
+        } else {
+            for scope in self.config.scopes() {
+                request = request.add_scope(scope.clone());
+            }
         }
 
         let (url, _, _) = request.url();

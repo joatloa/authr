@@ -13,6 +13,11 @@ use authr_oauth::{
 
 use crate::utils::{serialize_scopes, update_account_tokens, validate_link_session};
 
+// -------------------- Constants --------------------
+
+/// Prefix used to identify OAuth account-link verification records.
+pub const VERIFICATION_PREFIX_ACCOUNT_LINKING: &str = "oauth:";
+
 // -------------------- Link Social Account --------------------
 
 /// Input for initiating social account linking.
@@ -20,45 +25,49 @@ use crate::utils::{serialize_scopes, update_account_tokens, validate_link_sessio
 pub struct LinkSocialAccountInput {
     /// ID of the user who owns the account.
     pub user_id: Uuid,
-
     /// ID of the user's active session.
     pub session_id: Uuid,
-
     /// ID of the configured OAuth provider.
     pub provider_id: String,
-
     /// Provider callback URL used for the OAuth authorization flow.
     pub redirect_uri: Url,
-
     /// Application URL to redirect to after linking.
     ///
     /// This URL must already have been validated by the HTTP layer.
     pub callback_url: Option<String>,
-
     /// Override the provider's default OAuth scopes.
     pub scopes: Option<Vec<String>>,
 }
 
 /// Result of initiating social account linking.
-///
-/// This type intentionally does not derive `Debug`, as it contains
-/// a raw browser-binding token.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct LinkSocialAccountResult {
     /// URL to which the user should be redirected for authorization.
     pub authorization_url: Url,
-
     /// Raw browser-binding token to be set in a short-lived cookie.
     pub browser_binding_token: String,
-
     /// OAuth state, used to construct the cookie name.
     pub state: String,
 }
 
 /// Initiates an OAuth flow to link a provider account to an existing user.
 ///
-/// The operation validates the user's session, generates the authorization
-/// URL, and persists a short-lived OAuth transaction.
+/// Validates the user's session and account-linking configuration, generates
+/// the authorization URL, and stores a short-lived transaction bound to the
+/// initiating browser.
+///
+/// # Example
+///
+/// ```ignore
+/// let result = link_social_account(&ctx, LinkSocialAccountInput {
+///     user_id,
+///     session_id,
+///     provider_id: "google".to_owned(),
+///     redirect_uri: Url::parse("https://auth.example.com/api/auth/callback/google")?,
+///     callback_url: Some("https://app.example.com/settings/accounts".to_owned()),
+///     scopes: None,
+/// }).await?;
+/// ```
 #[tracing::instrument(
     target = "operations::account::linking::link_social_account",
     skip_all,
@@ -80,8 +89,8 @@ where
     let config = ctx.config();
 
     // ----- Validate account linking
-    if !config.account.linking_enabled {
-        return Err(AuthrCoreError::AccountLinkingDisabled);
+    if !config.security.account.linking_enabled {
+        return Err(AuthrCoreError::FeatureDisabled("Account linking"));
     }
 
     validate_link_session(ctx, input.user_id, input.session_id).await?;
@@ -119,9 +128,15 @@ where
             .oidc_client(&provider_id)
             .ok_or(AuthrCoreError::ProviderClientMissing)?;
 
-        oidc.authorization_url(&state, nonce, code_challenge, &input.redirect_uri)
-            .map_err(|error| AuthrCoreError::OAuthOperationFailed(error.to_string()))?
-            .url
+        oidc.authorization_url_with_scopes(
+            &state,
+            nonce,
+            code_challenge,
+            &input.redirect_uri,
+            input.scopes.as_deref(),
+        )
+        .map_err(|error| AuthrCoreError::OAuthOperationFailed(error.to_string()))?
+        .url
     } else {
         oauth
             .authorization_url_with_scopes(
@@ -151,7 +166,7 @@ where
 
     store
         .create_verification(Verification::new(
-            format!("oauth:{state}"),
+            format!("{VERIFICATION_PREFIX_ACCOUNT_LINKING}{state}"),
             value,
             Utc::now() + Duration::minutes(10),
         ))
@@ -176,7 +191,6 @@ where
 pub struct UnlinkAccountInput {
     /// ID of the user who owns the account.
     pub user_id: Uuid,
-
     /// ID of the linked account.
     pub account_id: String,
 }
@@ -190,8 +204,22 @@ pub struct UnlinkAccountResult {
 
 /// Unlinks a provider account from a user.
 ///
-/// The operation checks account ownership and enforces the configured
-/// policy for unlinking the user's last account.
+/// Verifies account ownership and, unless configured otherwise, prevents
+/// unlinking the user's last authentication account. Returns `success: false`
+/// if the account could not be deleted.
+///
+/// # Example
+///
+/// ```ignore
+/// let result = unlink_account(&ctx, UnlinkAccountInput {
+///     user_id,
+///     account_id: account_id.to_owned(),
+/// }).await?;
+///
+/// if result.success {
+///     // The provider account was unlinked.
+/// }
+/// ```
 #[tracing::instrument(
     target = "operations::account::linking::unlink_account",
     skip_all,
@@ -223,7 +251,8 @@ where
         .find_accounts_by_user_id(&input.user_id.to_string())
         .await?;
 
-    if !config.account.allow_unlinking_all && accounts.len() <= 1 {
+    // TODO: Two concurrent unlink requests could both observe two accounts and then potentially leave the user with none.
+    if !config.security.account.allow_unlinking_all && accounts.len() <= 1 {
         return Err(AuthrCoreError::CannotUnlinkLastAccount);
     }
 
@@ -250,48 +279,41 @@ where
 // -------------------- OAuth Account-Link Callback --------------------
 
 /// Input for processing an OAuth account-link callback.
-///
-/// This type contains sensitive callback data and should not be logged.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct CallbackLinkSocialAccountInput {
     /// ID of the OAuth provider that handled the authorization request.
     pub provider_id: String,
-
     /// Authorization code returned by the provider.
     pub code: Option<String>,
-
     /// Error returned by the provider, if authorization failed.
     pub error: Option<String>,
-
     /// Optional error description returned by the provider.
     pub error_description: Option<String>,
-
     /// State originally generated when account linking was initiated.
     pub state: String,
-
     /// Provider callback URL used during the authorization request.
     pub redirect_uri: Url,
-
     /// Browser-binding token received from the OAuth initiation cookie.
     pub browser_binding_token: Option<String>,
 }
 
 /// Result of processing an OAuth account-link callback.
-///
-/// This type intentionally does not derive `Debug`, as the linked account
-/// may contain OAuth credentials.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub enum CallbackLinkSocialAccountResult {
     /// The provider account was successfully linked or updated.
     Linked {
+        /// Created or updated linked account.
         account: Account,
+        /// Application URL to redirect to after linking.
         callback_url: Option<String>,
     },
-
     /// The provider rejected or cancelled the authorization request.
     ProviderError {
+        /// Application URL to redirect to after the provider error.
         callback_url: Option<String>,
+        /// Error returned by the provider.
         error: String,
+        /// Optional error description returned by the provider.
         description: Option<String>,
     },
 }
@@ -299,9 +321,30 @@ pub enum CallbackLinkSocialAccountResult {
 /// Validates an OAuth callback and links the provider account to the
 /// authenticated local user.
 ///
-/// The OAuth transaction is bound to the browser that initiated the flow.
-/// It is consumed before exchanging the authorization code, preventing
-/// successful reuse of the same transaction.
+/// Validates and consumes the short-lived, browser-bound transaction before
+/// exchanging the authorization code. Verifies the linking session and
+/// provider identity, then creates or updates the linked account.
+///
+/// # Example
+///
+/// ```ignore
+/// let result = callback_link_social_account(
+///     &ctx,
+///     CallbackLinkSocialAccountInput {
+///         provider_id: "google".to_owned(),
+///         code: Some(authorization_code),
+///         error: None,
+///         error_description: None,
+///         state,
+///         redirect_uri,
+///         browser_binding_token: Some(binding_token),
+///     },
+/// ).await?;
+///
+/// if let CallbackLinkSocialAccountResult::Linked { account, callback_url } = result {
+///     // Redirect to callback_url when present.
+/// }
+/// ```
 #[tracing::instrument(
     target = "operations::account::linking::callback_link_social_account",
     skip_all,
@@ -318,9 +361,13 @@ where
     let store = ctx.store();
     let config = ctx.config();
 
-    let identifier = format!("oauth:{}", input.state);
+    if !config.security.account.linking_enabled {
+        return Err(AuthrCoreError::FeatureDisabled("Account linking"));
+    }
 
     // ----- Retrieve OAuth transaction
+    let identifier = format!("{VERIFICATION_PREFIX_ACCOUNT_LINKING}{}", input.state);
+
     let verification = store
         .find_verification_by_identifier(&identifier)
         .await?
@@ -347,10 +394,6 @@ where
     // the transaction while moving its other fields.
     let user_id = link.user_id;
     let session_id = link.session_id;
-
-    if !config.account.linking_enabled {
-        return Err(AuthrCoreError::AccountLinkingDisabled);
-    }
 
     // ----- Validate browser binding
     let Some(browser_binding_token) = input.browser_binding_token.as_deref() else {
@@ -483,7 +526,7 @@ where
     }
 
     if let Some(provider_email) = provider_user.email.as_deref() {
-        if !config.account.allow_different_emails
+        if !config.security.account.allow_different_emails
             && !user
                 .email
                 .trim()
@@ -540,7 +583,7 @@ where
     };
 
     // ----- Update user information
-    if !is_existing && config.account.update_user_info_on_link {
+    if !is_existing && config.security.account.update_user_info_on_link {
         let mut updated_user = user;
 
         if let Some(name) = provider_user.name {

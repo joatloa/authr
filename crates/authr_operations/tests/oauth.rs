@@ -151,7 +151,9 @@ async fn callback_authenticates_user_and_creates_account_and_session() {
             assert_eq!(callback_url, CALLBACK_URL);
             (user, session)
         }
-        result => panic!("Expected authenticated result, got {result:?}"),
+        OAuthCallbackResult::RedirectError { error, description } => {
+            panic!("Expected authenticated result, got error `{error}`: {description:?}")
+        }
     };
 
     assert_eq!(user.email, "user@example.com");

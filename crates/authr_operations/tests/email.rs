@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use authr_common::types::{Session, User, Verification};
 use authr_core::{
-    config::{AuthrConfig, ChangeEmailSender, EmailVerificationSender},
+    config::{AuthrConfig, BaseUrl, ChangeEmailSender, EmailVerificationSender},
     context::AuthrContext,
     error::AuthrCoreError,
 };
@@ -29,14 +29,20 @@ async fn create_context_with_verification(
 ) -> AuthrContext<RedbDatabase> {
     let mut config = AuthrConfig::new(
         "Authr Tests",
-        "https://auth.example.com",
+        BaseUrl::List {
+            allowed_hosts: vec![
+                "https://auth.example.com".to_owned(),
+                "https://app.example.com".to_owned(),
+            ],
+            fallback: "https://auth.example.com".to_owned(),
+        },
         "a-secure-test-secret-with-at-least-32-bytes",
     );
 
-    config.email_verification.enabled = true;
-    config.email_verification.send_on_sign_up = false;
-    config.email_verification.send_on_sign_in = false;
-    config.email_verification.sender = sender;
+    config.authentication.email_verification.enabled = true;
+    config.authentication.email_verification.send_on_sign_up = false;
+    config.authentication.email_verification.send_on_sign_in = false;
+    config.authentication.email_verification.sender = sender;
 
     create_context_with(create_database().await, config).await
 }
@@ -48,18 +54,27 @@ async fn create_context_with_email_change(
 ) -> AuthrContext<RedbDatabase> {
     let mut config = AuthrConfig::new(
         "Authr Tests",
-        "https://auth.example.com",
+        BaseUrl::List {
+            allowed_hosts: vec![
+                "https://auth.example.com".to_owned(),
+                "https://app.example.com".to_owned(),
+            ],
+            fallback: "https://auth.example.com".to_owned(),
+        },
         "a-secure-test-secret-with-at-least-32-bytes",
     );
 
-    config.email_verification.enabled = true;
-    config.email_verification.send_on_sign_up = false;
-    config.email_verification.send_on_sign_in = false;
-    config.email_verification.sender = email_sender;
+    config.authentication.email_verification.enabled = true;
+    config.authentication.email_verification.send_on_sign_up = false;
+    config.authentication.email_verification.send_on_sign_in = false;
+    config.authentication.email_verification.sender = email_sender;
 
-    config.user.change_email_enabled = true;
-    config.user.update_email_without_verification = update_without_verification;
-    config.user.change_email_sender = change_sender;
+    config.authentication.email_change.enabled = true;
+    config
+        .authentication
+        .email_change
+        .update_without_verification = update_without_verification;
+    config.authentication.email_change.sender = change_sender;
 
     create_context_with(create_database().await, config).await
 }
@@ -229,7 +244,7 @@ async fn send_verification_email_sends_normalized_address_and_callback_url() {
     let url = Url::parse(&sent.url).unwrap();
 
     assert_eq!(url.origin().ascii_serialization(), REQUEST_ORIGIN);
-    assert_eq!(url.path(), "/verify-email");
+    assert_eq!(url.path(), "/api/auth/verify-email");
 
     let query: std::collections::HashMap<_, _> = url.query_pairs().into_owned().collect();
 
@@ -247,40 +262,6 @@ async fn send_verification_email_sends_normalized_address_and_callback_url() {
         .expect("verification should be stored");
 
     assert_eq!(verification.value, user.id.to_string());
-}
-
-#[tokio::test]
-async fn send_verification_email_uses_default_callback_url() {
-    init_tracing();
-
-    // ----- Setup
-    let sender = Arc::new(MockEmailVerificationSender::new());
-    let ctx = create_context_with_verification(Some(sender.clone())).await;
-    create_user(&ctx, "user@example.com", false).await;
-
-    // ----- Send verification email
-    let result = send_verification_email(
-        &ctx,
-        SendVerificationEmailInput {
-            email: "user@example.com".to_string(),
-            callback_url: None,
-        },
-        REQUEST_ORIGIN,
-    )
-    .await;
-
-    // ----- Verify response
-    assert!(result.is_ok());
-
-    let sent = sender.sent().expect("verification email should be sent");
-    let url = Url::parse(&sent.url).unwrap();
-
-    let callback_url = url
-        .query_pairs()
-        .find(|(key, _)| key == "callbackURL")
-        .map(|(_, value)| value.into_owned());
-
-    assert_eq!(callback_url.as_deref(), Some("/"));
 }
 
 #[tokio::test]
@@ -324,10 +305,7 @@ async fn verify_email_requires_enabled_verification() {
     let result = verify_email(&ctx, verify_input(Uuid::new_v4().to_string())).await;
 
     // ----- Verify response
-    assert!(matches!(
-        result,
-        Err(AuthrCoreError::EmailVerificationDisabled)
-    ));
+    assert!(matches!(result, Err(AuthrCoreError::FeatureDisabled(_))));
 }
 
 #[tokio::test]

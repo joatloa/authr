@@ -6,11 +6,14 @@ use authr_core::{
     error::AuthrCoreError,
 };
 
-use crate::{auth::MetadataConfig, email::VERIFICATION_PREFIX_EMAIL};
+use crate::{
+    auth::MetadataConfig, email::VERIFICATION_PREFIX_EMAIL, utils::build_verify_email_url,
+};
 
 // -------------------- Sign Up --------------------
 
-#[derive(Debug, Clone)]
+/// Input for registering a user with email and password.
+#[derive(Clone)]
 pub struct SignUpInput {
     /// Email address of the user.
     pub email: String,
@@ -26,19 +29,49 @@ pub struct SignUpInput {
     pub callback_url: Option<String>,
 }
 
-#[derive(Debug, Clone)]
+/// Result of a successful email registration.
+#[derive(Clone)]
 pub struct SignUpResult {
+    /// Raw session token, if the user was automatically signed in.
     pub token: Option<String>,
+    /// The registered user.
     pub user: User,
+    /// Created session, if the user was automatically signed in.
     pub session: Option<Session>,
 }
 
+/// Registers a user with email and password.
+///
+/// Validates the input, creates the user and credential account, and sends
+/// a verification email when required by configuration. Automatically signs
+/// in the user when enabled and email verification is not required.
+///
+/// Existing email addresses may receive a generic response to prevent
+/// account enumeration, depending on the authentication configuration.
+///
+/// # Example
+///
+/// ```ignore
+/// let result = sign_up(
+///     &ctx,
+///     SignUpInput {
+///         email: "user@example.com".to_owned(),
+///         password: "secure-password".to_owned(),
+///         name: "Example User".to_owned(),
+///         image: None,
+///         remember_me: true,
+///         callback_url: Some("https://app.example.com/verify".to_owned()),
+///     },
+///     metadata,
+///     "https://auth.example.com",
+/// ).await?;
+/// ```
 #[tracing::instrument(
     target = "operations::auth::email::sign_up",
     skip_all,
     fields(
         remember_me = input.remember_me,
-        auto_sign_in = ctx.config().email_and_password.auto_sign_in
+        auto_sign_in = ctx.config().authentication.email_and_password.auto_sign_in
     ),
     err
 )]
@@ -51,11 +84,11 @@ pub async fn sign_up<D: AuthDatabase + 'static>(
     let store = ctx.store();
     let config = ctx.config();
 
-    let email_config = &config.email_and_password;
-    let verification_config = &config.email_verification;
+    let email_and_password_cfg = &config.authentication.email_and_password;
+    let email_verification_cfg = &config.authentication.email_verification;
 
     // ----- Check Configuration
-    if !email_config.enabled || email_config.disable_sign_up {
+    if !email_and_password_cfg.enabled || email_and_password_cfg.disable_sign_up {
         return Err(AuthrCoreError::FeatureDisabled("Sign up"));
     }
 
@@ -80,10 +113,10 @@ pub async fn sign_up<D: AuthDatabase + 'static>(
 
     // ----- Determine Duplicate Response Behavior
     let require_email_verification =
-        verification_config.enabled && email_config.require_email_verification;
+        email_verification_cfg.enabled && email_and_password_cfg.require_email_verification;
 
     let should_return_generic_duplicate_response =
-        require_email_verification || !email_config.auto_sign_in;
+        require_email_verification || !email_and_password_cfg.auto_sign_in;
 
     // ----- Check Whether User Already Exists
     if store.find_user_by_email(&input.email).await?.is_some() {
@@ -124,32 +157,41 @@ pub async fn sign_up<D: AuthDatabase + 'static>(
 
     // ----- Send Email Verification
     if require_email_verification {
-        if verification_config.send_on_sign_up {
-            let Some(sender) = verification_config.sender.as_ref() else {
+        if email_verification_cfg.send_on_sign_up {
+            let Some(sender) = email_verification_cfg.sender.as_ref() else {
                 return Err(AuthrCoreError::EmailVerificationSenderMissing);
             };
 
             let token = generate_random_token();
+            let identifier = format!("{VERIFICATION_PREFIX_EMAIL}{token}");
 
             store
                 .create_verification(Verification::new(
-                    format!("{VERIFICATION_PREFIX_EMAIL}{token}"),
+                    identifier.clone(),
                     user.id.to_string(),
-                    Utc::now() + verification_config.expires_in,
+                    Utc::now() + email_verification_cfg.expires_in,
                 ))
                 .await?;
 
-            let callback_url = input.callback_url.as_deref().unwrap_or("/");
+            let verification_url = build_verify_email_url(
+                request_origin,
+                &config.base_url,
+                &config.base_path,
+                &token,
+                input.callback_url.as_deref(),
+            )?;
 
-            let verification_url = format!(
-                "{}{}/verify-email?token={}&callbackURL={}",
-                request_origin, config.base_path, token, callback_url,
-            );
-
-            sender
-                .send_verification(user.clone(), verification_url, token)
+            if sender
+                .send_verification(user.clone(), verification_url, token.clone())
                 .await
-                .map_err(|_| AuthrCoreError::VerificationEmailDeliveryFailed)?;
+                .is_err()
+            {
+                store
+                    .delete_verifications_by_identifier(&identifier)
+                    .await?;
+
+                return Err(AuthrCoreError::VerificationEmailDeliveryFailed);
+            }
         }
 
         tracing::info!(
@@ -165,7 +207,7 @@ pub async fn sign_up<D: AuthDatabase + 'static>(
     }
 
     // ----- Skip Auto Sign-In When Disabled
-    if !email_config.auto_sign_in {
+    if !email_and_password_cfg.auto_sign_in {
         tracing::info!(
             user_id = %user.id,
             "Registration completed without automatic sign-in"
@@ -206,22 +248,54 @@ pub async fn sign_up<D: AuthDatabase + 'static>(
 
 // -------------------- Sign In --------------------
 
-#[derive(Debug, Clone)]
+/// Input for signing in with email and password.
+#[derive(Clone)]
 pub struct SignInEmailInput {
+    /// Email address associated with the account.
     pub email: String,
+    /// Account password.
     pub password: String,
+    /// Whether the session should be remembered.
     pub remember_me: bool,
+    /// Optional URL to redirect to after signing in.
     pub callback_url: Option<String>,
 }
 
-#[derive(Debug, Clone)]
+/// Result of a successful email sign-in.
+#[derive(Clone)]
 pub struct SignInResult {
+    /// Raw session token.
     pub token: String,
+    /// Authenticated user.
     pub user: User,
+    /// Created session.
     pub session: Session,
+    /// Optional callback URL supplied with the sign-in request.
     pub callback_url: Option<String>,
 }
 
+/// Authenticates a user with email and password.
+///
+/// Validates the credentials and checks email verification requirements.
+/// If verification is required and the email is unverified, sends a
+/// verification email when configured and returns an error. Otherwise,
+/// creates a session using the requested session lifetime.
+///
+/// # Example
+///
+/// ```ignore
+/// let result = sign_in_email(
+///     &ctx,
+///     SignInEmailInput {
+///         email: "user@example.com".to_owned(),
+///         password: "secure-password".to_owned(),
+///         remember_me: true,
+///         callback_url: Some("https://app.example.com/dashboard".to_owned()),
+///     },
+///     metadata,
+///     "https://auth.example.com",
+/// ).await?;
+/// ```
 #[tracing::instrument(
     target = "operations::auth::email::sign_in_email",
     skip_all,
@@ -237,11 +311,11 @@ pub async fn sign_in_email<D: AuthDatabase + 'static>(
     let store = ctx.store();
     let config = ctx.config();
 
-    let email_config = &config.email_and_password;
-    let verification_config = &config.email_verification;
+    let email_and_password_cfg = &config.authentication.email_and_password;
+    let email_verification_cfg = &config.authentication.email_verification;
 
     // ----- Check Configuration
-    if !email_config.enabled {
+    if !email_and_password_cfg.enabled {
         return Err(AuthrCoreError::FeatureDisabled("Sign in"));
     }
 
@@ -306,22 +380,23 @@ pub async fn sign_in_email<D: AuthDatabase + 'static>(
     }
 
     // ----- Check Email Verification
-    if verification_config.enabled
-        && email_config.require_email_verification
+    if email_verification_cfg.enabled
+        && email_and_password_cfg.require_email_verification
         && !user.email_verified
     {
-        if verification_config.send_on_sign_in {
-            let Some(sender) = verification_config.sender.as_ref() else {
+        if email_verification_cfg.send_on_sign_in {
+            let Some(sender) = email_verification_cfg.sender.as_ref() else {
                 return Err(AuthrCoreError::EmailVerificationSenderMissing);
             };
 
             let token = generate_random_token();
+            let identifier = format!("{VERIFICATION_PREFIX_EMAIL}{token}");
 
             store
                 .create_verification(Verification::new(
-                    format!("{VERIFICATION_PREFIX_EMAIL}{token}"),
+                    identifier.clone(),
                     user.id.to_string(),
-                    Utc::now() + verification_config.expires_in,
+                    Utc::now() + email_verification_cfg.expires_in,
                 ))
                 .await?;
 
@@ -332,10 +407,17 @@ pub async fn sign_in_email<D: AuthDatabase + 'static>(
                 request_origin, config.base_path, token, callback_url
             );
 
-            sender
-                .send_verification(user.clone(), verification_url, token)
+            if sender
+                .send_verification(user.clone(), verification_url, token.clone())
                 .await
-                .map_err(|_| AuthrCoreError::VerificationEmailDeliveryFailed)?;
+                .is_err()
+            {
+                store
+                    .delete_verifications_by_identifier(&identifier)
+                    .await?;
+
+                return Err(AuthrCoreError::VerificationEmailDeliveryFailed);
+            }
         }
 
         tracing::debug!(
@@ -347,12 +429,12 @@ pub async fn sign_in_email<D: AuthDatabase + 'static>(
     }
 
     // ----- Create Session
-    let lifetime = ctx.session_lifetime(input.remember_me);
+    let session_lifetime = ctx.session_lifetime(input.remember_me);
 
     let session = store
         .create_session(
             Session::new(user.id, metadata.ip_address, metadata.user_agent),
-            lifetime,
+            session_lifetime,
         )
         .await?;
 

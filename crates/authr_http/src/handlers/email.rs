@@ -27,6 +27,7 @@ use crate::{
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SendVerificationEmailRequest {
     pub email: String,
+    #[serde(rename = "callbackURL")]
     pub callback_url: Option<String>,
 }
 
@@ -36,10 +37,6 @@ pub async fn send_verification_email<D: AuthDatabase + 'static>(
     ctx: web::Data<AuthrContext<D>>,
     body: web::Json<SendVerificationEmailRequest>,
 ) -> Result<HttpResponse, ServerError> {
-    if !ctx.config().email_verification.enabled {
-        return Err(ServerError::EmailVerificationDisabled);
-    }
-
     let body = body.into_inner();
     let email = body.email.trim().to_lowercase();
 
@@ -112,149 +109,13 @@ pub async fn send_verification_email<D: AuthDatabase + 'static>(
     })))
 }
 
-// -------------------- Verify Email --------------------
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct VerifyEmailQuery {
-    pub token: String,
-    pub callback_url: Option<String>,
-}
-
-#[tracing::instrument(name = "auth.verify_email", skip_all)]
-pub async fn verify_email<D: AuthDatabase + 'static>(
-    req: HttpRequest,
-    ctx: web::Data<AuthrContext<D>>,
-    query: web::Query<VerifyEmailQuery>,
-) -> Result<HttpResponse, ServerError> {
-    if !ctx.config().email_verification.enabled {
-        return Err(ServerError::EmailVerificationDisabled);
-    }
-
-    let query = query.into_inner();
-
-    // ----- Validate callback URL
-    let request_origin = request_origin(&ctx, &req)?;
-    let callback_url = validate_callback_url(query.callback_url.as_deref(), &request_origin)?;
-
-    // ----- Verify token
-    let result = verify_email_operation(
-        ctx.get_ref(),
-        VerifyEmailInput {
-            token: query.token,
-            request_origin,
-            callback_url: callback_url.clone(),
-        },
-    )
-    .await;
-
-    let result = match result {
-        Ok(result) => result,
-        Err(AuthrCoreError::InvalidVerificationToken) => {
-            return redirect_or_error(
-                callback_url.as_ref(),
-                "INVALID_TOKEN",
-                ServerError::InvalidVerificationToken,
-            );
-        }
-        Err(AuthrCoreError::VerificationExpired) => {
-            return redirect_or_error(
-                callback_url.as_ref(),
-                "TOKEN_EXPIRED",
-                ServerError::VerificationExpired,
-            );
-        }
-        Err(AuthrCoreError::UserNotFound) => {
-            return redirect_or_error(
-                callback_url.as_ref(),
-                "USER_NOT_FOUND",
-                ServerError::UserNotFound,
-            );
-        }
-        Err(error) => return Err(error.into()),
-    };
-
-    let user = result.user;
-
-    // ----- Automatic sign-in
-    let mut response = if ctx.config().email_verification.auto_sign_in && !result.is_email_change {
-        let existing_session = if let Some(token) = extract_session_token(&req) {
-            resolve_session(ctx.get_ref(), &token).await?
-        } else {
-            None
-        };
-
-        // Reuse a session belonging to this user. Otherwise create a new one.
-        let session = match existing_session {
-            Some(mut authenticated) if authenticated.user.id == user.id => {
-                authenticated.session.token = authenticated.token;
-                authenticated.session
-            }
-            _ => {
-                let session = Session::new(
-                    user.id,
-                    req.peer_addr().map(|address| address.ip().to_string()),
-                    req.headers()
-                        .get(header::USER_AGENT)
-                        .and_then(|value| value.to_str().ok())
-                        .map(str::to_owned),
-                );
-
-                ctx.store()
-                    .create_session(session, ctx.session_lifetime(true))
-                    .await?
-            }
-        };
-
-        HttpResponse::Ok()
-            .cookie(build_session_cookie(&session))
-            .json(json!({
-                "status": true,
-                "user": user
-            }))
-    } else {
-        HttpResponse::Ok().json(json!({
-            "status": true,
-            "user": user
-        }))
-    };
-
-    // ----- Redirect after successful verification
-    if let Some(callback_url) = callback_url {
-        response = HttpResponse::Found()
-            .append_header((header::LOCATION, callback_url.as_str()))
-            .finish();
-    }
-
-    Ok(response)
-}
-
-// -------------------- Helpers --------------------
-
-fn redirect_or_error(
-    callback_url: Option<&String>,
-    error_code: &str,
-    fallback: ServerError,
-) -> Result<HttpResponse, ServerError> {
-    let Some(callback_url) = callback_url else {
-        return Err(fallback);
-    };
-
-    let mut url = Url::parse(callback_url).map_err(|_| ServerError::InvalidCallbackUrl)?;
-
-    url.query_pairs_mut().append_pair("error", error_code);
-
-    Ok(HttpResponse::Found()
-        .append_header((header::LOCATION, url.to_string()))
-        .finish())
-}
-
 // -------------------- Change Email --------------------
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ChangeEmailRequest {
     pub new_email: String,
+    #[serde(rename = "callbackURL")]
     pub callback_url: Option<String>,
 }
 
@@ -314,4 +175,139 @@ pub async fn change_email<D: AuthDatabase + 'static>(
             "status": true,
         }))),
     }
+}
+
+// -------------------- Verify Email --------------------
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct VerifyEmailQuery {
+    pub token: String,
+    #[serde(rename = "callbackURL")]
+    pub callback_url: Option<String>,
+}
+
+#[tracing::instrument(name = "auth.verify_email", skip_all)]
+pub async fn verify_email<D: AuthDatabase + 'static>(
+    req: HttpRequest,
+    ctx: web::Data<AuthrContext<D>>,
+    query: web::Query<VerifyEmailQuery>,
+) -> Result<HttpResponse, ServerError> {
+    let query = query.into_inner();
+
+    // ----- Validate callback URL
+    let request_origin = request_origin(&ctx, &req)?;
+    let callback_url = validate_callback_url(query.callback_url.as_deref(), &request_origin)?;
+
+    // ----- Verify token
+    let result = verify_email_operation(
+        ctx.get_ref(),
+        VerifyEmailInput {
+            token: query.token,
+            request_origin,
+            callback_url: callback_url.clone(),
+        },
+    )
+    .await;
+
+    let result = match result {
+        Ok(result) => result,
+        Err(AuthrCoreError::InvalidVerificationToken) => {
+            return redirect_or_error(
+                callback_url.as_ref(),
+                "INVALID_TOKEN",
+                ServerError::InvalidVerificationToken,
+            );
+        }
+        Err(AuthrCoreError::VerificationExpired) => {
+            return redirect_or_error(
+                callback_url.as_ref(),
+                "TOKEN_EXPIRED",
+                ServerError::VerificationExpired,
+            );
+        }
+        Err(AuthrCoreError::UserNotFound) => {
+            return redirect_or_error(
+                callback_url.as_ref(),
+                "USER_NOT_FOUND",
+                ServerError::UserNotFound,
+            );
+        }
+        Err(error) => return Err(error.into()),
+    };
+
+    let user = result.user;
+
+    // ----- Automatic sign-in
+    let mut response =
+        if ctx.config().authentication.email_verification.auto_sign_in && !result.is_email_change {
+            let existing_session = if let Some(token) = extract_session_token(&req) {
+                resolve_session(ctx.get_ref(), &token).await?
+            } else {
+                None
+            };
+
+            // Reuse a session belonging to this user. Otherwise create a new one.
+            let session = match existing_session {
+                Some(mut authenticated) if authenticated.user.id == user.id => {
+                    authenticated.session.token = authenticated.token;
+                    authenticated.session
+                }
+                _ => {
+                    let session = Session::new(
+                        user.id,
+                        req.peer_addr().map(|address| address.ip().to_string()),
+                        req.headers()
+                            .get(header::USER_AGENT)
+                            .and_then(|value| value.to_str().ok())
+                            .map(str::to_owned),
+                    );
+
+                    ctx.store()
+                        .create_session(session, ctx.session_lifetime(true))
+                        .await?
+                }
+            };
+
+            HttpResponse::Ok()
+                .cookie(build_session_cookie(&session))
+                .json(json!({
+                    "status": true,
+                    "user": user
+                }))
+        } else {
+            HttpResponse::Ok().json(json!({
+                "status": true,
+                "user": user
+            }))
+        };
+
+    // ----- Redirect after successful verification
+    if let Some(callback_url) = callback_url {
+        response = HttpResponse::Found()
+            .append_header((header::LOCATION, callback_url.as_str()))
+            .finish();
+    }
+
+    Ok(response)
+}
+
+// -------------------- Helpers --------------------
+
+fn redirect_or_error(
+    callback_url: Option<&String>,
+    error_code: &str,
+    fallback: ServerError,
+) -> Result<HttpResponse, ServerError> {
+    let Some(callback_url) = callback_url else {
+        return Err(fallback);
+    };
+
+    let mut url = Url::parse(callback_url).map_err(|_| ServerError::InvalidCallbackUrl)?;
+
+    url.query_pairs_mut().append_pair("error", error_code);
+
+    Ok(HttpResponse::Found()
+        .append_header((header::LOCATION, url.to_string()))
+        .finish())
 }

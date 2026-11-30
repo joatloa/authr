@@ -7,13 +7,31 @@ use crate::utils::ensure_fresh_session;
 
 // -------------------- Get Session --------------------
 
+/// A session together with its associated user and freshness status.
 #[derive(Debug, Clone)]
 pub struct SessionWithUser {
+    /// The authenticated session.
     pub session: Session,
+    /// The user associated with the session.
     pub user: User,
+    /// Whether the session is within the configured freshness period.
     pub is_fresh: bool,
 }
 
+/// Retrieves an active session and its associated user.
+///
+/// Expired sessions and sessions belonging to deleted users are removed.
+/// The session is refreshed when required by the configured session policy.
+/// Returns `Ok(None)` when the session is missing, expired, or cannot be refreshed.
+///
+/// # Example
+///
+/// ```ignore
+/// if let Some(session) = get_session(&ctx, session_token).await? {
+///     let user = session.user;
+///     let is_fresh = session.is_fresh;
+/// }
+/// ```
 #[tracing::instrument(target = "operations::session::get_session", skip_all, err)]
 pub async fn get_session<D: AuthDatabase + 'static>(
     ctx: &AuthrContext<D>,
@@ -78,6 +96,22 @@ pub async fn get_session<D: AuthDatabase + 'static>(
 
 // -------------------- List Sessions --------------------
 
+/// Lists a user's active sessions.
+///
+/// Validates that the current session belongs to the user, has not expired,
+/// and satisfies the configured freshness requirement. Expired sessions are
+/// excluded from the result.
+///
+/// # Example
+///
+/// ```ignore
+/// let sessions = list_sessions(
+///     &ctx,
+///     &user_id,
+///     current_session_token,
+/// ).await?;
+/// ```
+
 #[tracing::instrument(
     target = "operations::session::list_sessions",
     skip_all,
@@ -102,7 +136,7 @@ pub async fn list_sessions<D: AuthDatabase + 'static>(
     }
 
     // ----- Check session freshness
-    let fresh_age = config.session.fresh_age;
+    let fresh_age = config.security.session.fresh_age;
 
     if fresh_age > Duration::zero() {
         let fresh_until = current_session.created_at + fresh_age;
@@ -129,6 +163,22 @@ pub async fn list_sessions<D: AuthDatabase + 'static>(
 
 // -------------------- Revoke Session --------------------
 
+/// Revokes a specific session belonging to a user.
+///
+/// The current session must be valid, belong to the user, and satisfy the
+/// configured freshness requirement. Returns `Ok(false)` if the target
+/// session does not exist or belongs to another user.
+///
+/// # Example
+///
+/// ```ignore
+/// let revoked = revoke_session(
+///     &ctx,
+///     &user_id,
+///     current_session_token,
+///     token_to_revoke,
+/// ).await?;
+/// ```
 #[tracing::instrument(
     target = "operations::session::revoke_session",
     skip_all,
@@ -177,6 +227,20 @@ pub async fn revoke_session<D: AuthDatabase + 'static>(
 
 // -------------------- Revoke All Sessions --------------------
 
+/// Revokes all sessions belonging to a user, including the current session.
+///
+/// The current session must be valid, belong to the user, and satisfy the
+/// configured freshness requirement. The user will need to authenticate again.
+///
+/// # Example
+///
+/// ```ignore
+/// revoke_sessions(
+///     &ctx,
+///     &user_id,
+///     current_session_token,
+/// ).await?;
+/// ```
 #[tracing::instrument(
     target = "operations::session::revoke_sessions",
     skip_all,
@@ -212,6 +276,20 @@ pub async fn revoke_sessions<D: AuthDatabase + 'static>(
 
 // -------------------- Revoke Other Sessions --------------------
 
+/// Revokes all sessions belonging to a user except the current session.
+///
+/// The current session must be valid, belong to the user, and satisfy the
+/// configured freshness requirement.
+///
+/// # Example
+///
+/// ```ignore
+/// revoke_other_sessions(
+///     &ctx,
+///     &user_id,
+///     current_session_token,
+/// ).await?;
+/// ```
 #[tracing::instrument(
     target = "operations::session::revoke_other_sessions",
     skip_all,

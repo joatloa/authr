@@ -54,6 +54,7 @@ pub struct LinkSocialAccountRequest {
     pub provider: String,
 
     /// Application URL to redirect to after successfully linking the account.
+    #[serde(rename = "callbackURL")]
     pub callback_url: Option<String>,
 
     /// Return the authorization URL without redirecting.

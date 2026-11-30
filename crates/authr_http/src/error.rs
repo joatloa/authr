@@ -26,6 +26,8 @@ pub enum ServerError {
     InvalidResetToken,
     #[error("Invalid callback URL")]
     InvalidCallbackUrl,
+    #[error("No fields to update")]
+    NoFieldsToUpdate,
 
     // ----- Authentication
     #[error("Invalid credentials")]
@@ -42,8 +44,6 @@ pub enum ServerError {
     EmailUnchanged,
 
     // ----- Accounts
-    #[error("Account linking is disabled")]
-    AccountLinkingDisabled,
     #[error("Account not found")]
     AccountNotFound,
     #[error("Account is already linked to another user")]
@@ -62,20 +62,20 @@ pub enum ServerError {
     InvalidProviderIdentity,
     #[error("Account has no refresh token")]
     RefreshTokenMissing,
+    #[error("The provider does not support token refresh")]
+    TokenRefreshUnsupported,
 
     // ----- Sessions
     #[error("Session is not fresh")]
     SessionNotFresh,
 
-    // ----- Password Reset
-    #[error("Password reset is not enabled")]
-    PasswordResetDisabled,
+    // ----- Passwords
+    #[error("Password reset sender is not configured")]
+    PasswordResetSenderMissing,
     #[error("Failed to deliver password reset email")]
     PasswordResetDeliveryFailed(#[source] Box<dyn Error + Send + Sync>),
     #[error("Password is already set")]
     PasswordAlreadySet,
-
-    // ----- Cryptography
     #[error("Password hashing failed")]
     PasswordHashingFailed,
     #[error("Password verification failed")]
@@ -98,8 +98,6 @@ pub enum ServerError {
     OAuth(#[source] OAuthError),
 
     // ----- Email Verification
-    #[error("Email verification is disabled")]
-    EmailVerificationDisabled,
     #[error("Email change confirmation sender is not configured")]
     ChangeEmailSenderMissing,
     #[error("Email verification sender is not configured")]
@@ -150,12 +148,12 @@ impl From<AuthrStoreError> for ServerError {
 impl From<AuthrCoreError> for ServerError {
     fn from(error: AuthrCoreError) -> Self {
         match error {
-            // Configuration
+            // General
             AuthrCoreError::InvalidConfiguration(message) => Self::InvalidConfiguration(message),
+            AuthrCoreError::FeatureDisabled(feature) => Self::FeatureDisabled(feature),
 
             // Authentication
             AuthrCoreError::InvalidCredentials => Self::InvalidCredentials,
-            AuthrCoreError::FeatureDisabled(feature) => Self::FeatureDisabled(feature),
             AuthrCoreError::EmailNotVerified => Self::EmailNotVerified,
             AuthrCoreError::InvalidCallbackUrl => Self::InvalidCallbackUrl,
 
@@ -164,10 +162,9 @@ impl From<AuthrCoreError> for ServerError {
             AuthrCoreError::UserAlreadyExists => Self::UserAlreadyExists,
             AuthrCoreError::InvalidEmail => Self::InvalidEmail,
             AuthrCoreError::InvalidName => Self::InvalidName,
-            AuthrCoreError::NoFieldsToUpdate => Self::Internal,
+            AuthrCoreError::NoFieldsToUpdate => Self::NoFieldsToUpdate,
 
             // Accounts
-            AuthrCoreError::AccountLinkingDisabled => Self::AccountLinkingDisabled,
             AuthrCoreError::AccountNotFound => Self::AccountNotFound,
             AuthrCoreError::AccountAlreadyLinked => Self::AccountAlreadyLinked,
             AuthrCoreError::CannotUnlinkLastAccount => Self::CannotUnlinkLastAccount,
@@ -176,17 +173,18 @@ impl From<AuthrCoreError> for ServerError {
             AuthrCoreError::AccountLinkTransactionExpired => Self::AccountLinkTransactionExpired,
             AuthrCoreError::AccountLinkSessionInvalid => Self::AccountLinkSessionInvalid,
             AuthrCoreError::InvalidProviderIdentity => Self::InvalidProviderIdentity,
+            AuthrCoreError::TokenRefreshUnsupported => Self::TokenRefreshUnsupported,
             AuthrCoreError::RefreshTokenMissing => Self::RefreshTokenMissing,
-            AuthrCoreError::TokenRefreshUnsupported => Self::Internal,
 
             // Passwords
-            AuthrCoreError::InvalidPassword => Self::InvalidPassword,
-            AuthrCoreError::PasswordRequired => Self::InvalidPassword,
+            AuthrCoreError::InvalidPassword | AuthrCoreError::PasswordRequired => {
+                Self::InvalidPassword
+            }
+            AuthrCoreError::PasswordResetSenderMissing => Self::PasswordResetSenderMissing,
             AuthrCoreError::PasswordHashingFailed => Self::PasswordHashingFailed,
             AuthrCoreError::PasswordVerificationFailed => Self::PasswordVerificationFailed,
             AuthrCoreError::CredentialAccountNotFound => Self::InvalidCredentials,
             AuthrCoreError::PasswordAlreadySet => Self::PasswordAlreadySet,
-            AuthrCoreError::PasswordResetDisabled => Self::PasswordResetDisabled,
             AuthrCoreError::PasswordResetDeliveryFailed(error) => {
                 Self::PasswordResetDeliveryFailed(error)
             }
@@ -201,7 +199,6 @@ impl From<AuthrCoreError> for ServerError {
             AuthrCoreError::OAuthOperationFailed(_) => Self::OAuthAuthorizationFailed,
 
             // Email Verification
-            AuthrCoreError::EmailVerificationDisabled => Self::EmailVerificationDisabled,
             AuthrCoreError::EmailUnchanged => Self::EmailUnchanged,
             AuthrCoreError::ChangeEmailSenderMissing => Self::ChangeEmailSenderMissing,
             AuthrCoreError::InvalidVerificationToken => Self::InvalidVerificationToken,
@@ -230,6 +227,7 @@ impl ResponseError for ServerError {
             | Self::InvalidPassword
             | Self::InvalidResetToken
             | Self::InvalidCallbackUrl
+            | Self::NoFieldsToUpdate
             | Self::PasswordAlreadySet
             | Self::InvalidAccountLinkTransaction
             | Self::AccountEmailMismatch
@@ -245,11 +243,7 @@ impl ResponseError for ServerError {
             | Self::AccountLinkSessionInvalid => StatusCode::UNAUTHORIZED,
 
             // 403 Forbidden
-            Self::FeatureDisabled(_)
-            | Self::PasswordResetDisabled
-            | Self::AccountLinkingDisabled
-            | Self::CannotUnlinkLastAccount
-            | Self::EmailVerificationDisabled => StatusCode::FORBIDDEN,
+            Self::FeatureDisabled(_) | Self::CannotUnlinkLastAccount => StatusCode::FORBIDDEN,
 
             // 404 Not Found
             Self::UserNotFound | Self::AccountNotFound | Self::ProviderNotFound => {
@@ -261,6 +255,9 @@ impl ResponseError for ServerError {
 
             // 410 Gone
             Self::AccountLinkTransactionExpired | Self::VerificationExpired => StatusCode::GONE,
+
+            // 501 Not Implemented
+            Self::TokenRefreshUnsupported => StatusCode::NOT_IMPLEMENTED,
 
             // 500 Internal Server Error
             _ => StatusCode::INTERNAL_SERVER_ERROR,

@@ -22,7 +22,7 @@ fn create_store(database: RedbDatabase) -> AuthrStore<RedbDatabase> {
     AuthrStore::new(
         Arc::new(database),
         Arc::new(AuthrSecrets::new(&config.secret)),
-        config.account.encrypt_oauth_tokens,
+        config.security.account.encrypt_oauth_tokens,
     )
 }
 

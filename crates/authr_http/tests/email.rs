@@ -42,7 +42,7 @@ async fn send_verification_email_returns_success_and_sends_email() {
         .uri(&format!("{AUTH_BASE_PATH}/send-verification-email"))
         .set_json(json!({
             "email": "  USER@EXAMPLE.COM  ",
-            "callbackUrl": "https://auth.example.com/dashboard"
+            "callbackURL": "https://auth.example.com/dashboard"
         }))
         .to_request();
 
@@ -67,7 +67,7 @@ async fn send_verification_email_returns_success_and_sends_email() {
     let url = url::Url::parse(&sent.url).unwrap();
 
     assert_eq!(url.origin().ascii_serialization(), REQUEST_ORIGIN);
-    assert_eq!(url.path(), "/verify-email");
+    assert_eq!(url.path(), "/api/auth/verify-email");
 
     let query: std::collections::HashMap<_, _> = url.query_pairs().into_owned().collect();
 
@@ -322,7 +322,7 @@ async fn verify_email_redirects_to_callback_after_success() {
     // ----- Verify email with callback
     let request = unauthenticated_request()
         .uri(&format!(
-            "{AUTH_BASE_PATH}/verify-email?token={token}&callbackUrl=https%3A%2F%2Fauth.example.com%2Fdashboard"
+            "{AUTH_BASE_PATH}/verify-email?token={token}&callbackURL=https%3A%2F%2Fauth.example.com%2Fdashboard"
         ))
         .to_request();
 
@@ -349,7 +349,7 @@ async fn verify_email_redirects_with_invalid_token_error() {
     // ----- Verify unknown token with callback
     let request = unauthenticated_request()
         .uri(&format!(
-            "{AUTH_BASE_PATH}/verify-email?token={token}&callbackUrl=https%3A%2F%2Fauth.example.com%2Fdashboard"
+            "{AUTH_BASE_PATH}/verify-email?token={token}&callbackURL=https%3A%2F%2Fauth.example.com%2Fdashboard"
         ))
         .to_request();
 
@@ -393,7 +393,7 @@ async fn verify_email_redirects_with_expired_token_error() {
     // ----- Verify expired token with callback
     let request = unauthenticated_request()
         .uri(&format!(
-            "{AUTH_BASE_PATH}/verify-email?token={token}&callbackUrl=https%3A%2F%2Fauth.example.com%2Fdashboard"
+            "{AUTH_BASE_PATH}/verify-email?token={token}&callbackURL=https%3A%2F%2Fauth.example.com%2Fdashboard"
         ))
         .to_request();
 
@@ -429,7 +429,7 @@ async fn verify_email_rejects_invalid_callback_url() {
     // ----- Send verification request with an external callback
     let request = unauthenticated_request()
         .uri(&format!(
-            "{AUTH_BASE_PATH}/verify-email?token={}&callbackUrl=https%3A%2F%2Fevil.example.com%2Fredirect",
+            "{AUTH_BASE_PATH}/verify-email?token={}&callbackURL=https%3A%2F%2Fevil.example.com%2Fredirect",
             Uuid::new_v4()
         ))
         .to_request();

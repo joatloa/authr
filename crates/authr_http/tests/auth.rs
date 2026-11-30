@@ -103,7 +103,7 @@ async fn sign_up_accepts_relative_callback_url() {
             "email": "user@example.com",
             "password": "secure-password-123",
             "name": "Test User",
-            "callbackUrl": "/welcome"
+            "callbackURL": "/welcome"
         }))
         .to_request();
 
@@ -126,7 +126,7 @@ async fn sign_up_rejects_external_callback_url() {
             "email": "user@example.com",
             "password": "secure-password-123",
             "name": "Test User",
-            "callbackUrl": "https://evil.example.org"
+            "callbackURL": "https://evil.example.org"
         }))
         .to_request();
 
@@ -231,7 +231,7 @@ async fn sign_in_rejects_external_callback_url() {
         .set_json(json!({
             "email": "user@example.com",
             "password": "secure-password-123",
-            "callbackUrl": "https://evil.example.org"
+            "callbackURL": "https://evil.example.org"
         }))
         .to_request();
 
@@ -258,7 +258,7 @@ async fn sign_in_social_returns_authorization_url_and_binding_cookie() {
         .uri(&format!("{AUTH_BASE_PATH}/sign-in/social"))
         .set_json(json!({
             "provider": "test",
-            "callbackUrl": "https://auth.example.com/after-login",
+            "callbackURL": "https://auth.example.com/after-login",
             "disableRedirect": true
         }))
         .to_request();
@@ -307,7 +307,7 @@ async fn sign_in_social_redirects_to_provider_by_default() {
         .uri(&format!("{AUTH_BASE_PATH}/sign-in/social"))
         .set_json(json!({
             "provider": "test",
-            "callbackUrl": "https://auth.example.com/after-login"
+            "callbackURL": "https://auth.example.com/after-login"
         }))
         .to_request();
 
@@ -345,7 +345,7 @@ async fn sign_in_social_rejects_external_callback_url() {
         .uri(&format!("{AUTH_BASE_PATH}/sign-in/social"))
         .set_json(json!({
             "provider": "test",
-            "callbackUrl": "https://evil.example.org"
+            "callbackURL": "https://evil.example.org"
         }))
         .to_request();
 
@@ -396,7 +396,7 @@ async fn oauth_callback_completes_sign_in_and_clears_binding_cookie() {
         .uri(&format!("{AUTH_BASE_PATH}/sign-in/social"))
         .set_json(json!({
             "provider": "test",
-            "callbackUrl": "https://auth.example.com/after-login",
+            "callbackURL": "https://auth.example.com/after-login",
             "disableRedirect": true
         }))
         .to_request();
@@ -476,7 +476,7 @@ async fn oauth_callback_returns_provider_error_and_clears_binding_cookie() {
         .uri(&format!("{AUTH_BASE_PATH}/sign-in/social"))
         .set_json(json!({
             "provider": "test",
-            "callbackUrl": "https://auth.example.com/after-login",
+            "callbackURL": "https://auth.example.com/after-login",
             "disableRedirect": true
         }))
         .to_request();
@@ -606,7 +606,7 @@ async fn sign_out_redirects_to_callback_url_when_no_provider_logout_url_exists()
     let request = post_auth_request(&token)
         .uri(&format!("{AUTH_BASE_PATH}/sign-out"))
         .set_json(json!({
-            "callbackUrl": "https://auth.example.com/signed-out"
+            "callbackURL": "https://auth.example.com/signed-out"
         }))
         .to_request();
 
@@ -637,7 +637,7 @@ async fn sign_out_rejects_external_callback_url_without_consuming_session() {
     let request = post_auth_request(&token)
         .uri(&format!("{AUTH_BASE_PATH}/sign-out"))
         .set_json(json!({
-            "callbackUrl": "https://evil.example.org"
+            "callbackURL": "https://evil.example.org"
         }))
         .to_request();
 

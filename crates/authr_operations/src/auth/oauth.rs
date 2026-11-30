@@ -25,36 +25,42 @@ pub const VERIFICATION_PREFIX_OAUTH: &str = "oauth:";
 pub struct SignInSocialInput {
     /// ID of the configured OAuth provider.
     pub provider_id: String,
-
     /// Application URL to redirect to after authentication.
     ///
     /// This URL must already have been validated by the HTTP layer.
     pub callback_url: Option<String>,
-
     /// Provider callback URL used for the OAuth authorization flow.
     pub redirect_uri: Url,
-
     /// Override the provider's default OAuth scopes.
     pub scopes: Option<Vec<String>>,
 }
 
 /// Result of initiating social sign-in.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct SignInSocialResult {
     /// URL to which the user should be redirected for authorization.
     pub authorization_url: Url,
-
     /// Raw browser-binding token to be set in a short-lived cookie.
     pub browser_binding_token: String,
-
     /// OAuth state, used to construct the cookie name.
     pub state: String,
 }
 
 /// Creates an OAuth authorization URL and persists the transaction.
 ///
-/// The callback URL and provider redirect URI must be resolved and validated
-/// by the caller before invoking this operation.
+/// Generates PKCE credentials, state, and a browser-binding token. The
+/// callback URL and provider redirect URI must be validated by the caller.
+///
+/// # Example
+///
+/// ```ignore
+/// let result = sign_in_social(&ctx, SignInSocialInput {
+///     provider_id: "google".to_owned(),
+///     callback_url: Some("https://app.example.com/dashboard".to_owned()),
+///     redirect_uri: Url::parse("https://auth.example.com/api/auth/callback/google")?,
+///     scopes: None,
+/// }).await?;
+/// ```
 #[tracing::instrument(
     target = "operations::auth::oauth::sign_in_social",
     skip_all,
@@ -133,49 +139,41 @@ pub async fn sign_in_social<D: AuthDatabase + 'static>(
 // -------------------- OAuth Callback --------------------
 
 /// Input for processing an OAuth provider callback.
-///
-/// This type contains credentials and other sensitive callback data.
-/// Avoid logging or deriving `Debug` for it.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct OAuthCallbackInput {
     /// ID of the OAuth provider.
     pub provider_id: String,
-
     /// Authorization code returned by the provider.
     pub code: Option<String>,
-
     /// Error returned by the provider.
     pub error: Option<String>,
-
     /// Optional error description returned by the provider.
     pub error_description: Option<String>,
-
     /// State returned by the provider.
     pub state: Option<String>,
-
     /// Provider callback URL used during the authorization request.
     pub redirect_uri: Url,
-
     /// Browser-binding token received from the OAuth initiation cookie.
     pub browser_binding_token: Option<String>,
 }
 
 /// Result of processing an OAuth callback.
-///
-/// This type intentionally does not derive `Debug`, as the authenticated
-/// result contains a session.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub enum OAuthCallbackResult {
     /// OAuth authentication completed successfully.
     Authenticated {
+        /// Application callback URL to redirect to.
         callback_url: String,
+        /// Authenticated application user.
         user: User,
+        /// Newly created authenticated session.
         session: Session,
     },
-
     /// The callback should redirect to the application's error page.
     RedirectError {
+        /// Error code describing why authentication failed.
         error: String,
+        /// Optional error description returned by the provider.
         description: Option<String>,
     },
 }
@@ -183,9 +181,23 @@ pub enum OAuthCallbackResult {
 /// Processes an OAuth callback, resolves the application user, and creates
 /// an authenticated session.
 ///
-/// The caller is responsible for redirecting to either the returned
-/// application callback URL or its configured error URL, and for setting
-/// the session cookie when authentication succeeds.
+/// Validates the state and browser binding, consumes the OAuth transaction,
+/// exchanges the authorization code, and retrieves the provider identity.
+/// The caller handles redirects and sets the session cookie on success.
+///
+/// # Example
+///
+/// ```ignore
+/// let result = callback(&ctx, OAuthCallbackInput {
+///     provider_id: "google".to_owned(),
+///     code: Some(authorization_code),
+///     error: None,
+///     error_description: None,
+///     state: Some(state),
+///     redirect_uri,
+///     browser_binding_token: Some(binding_token),
+/// }, metadata).await?;
+/// ```
 #[tracing::instrument(
     target = "operations::auth::oauth::callback",
     skip_all,
@@ -287,11 +299,7 @@ pub async fn callback<D: AuthDatabase + 'static>(
     }
 
     // ----- Resolve application callback URL
-    let Some(callback_url) = transaction.callback_url else {
-        tracing::warn!("OAuth transaction does not contain an application callback URL");
-
-        return Ok(redirect_error("callback_url_not_found"));
-    };
+    let callback_url = transaction.callback_url.unwrap_or_else(|| "/".to_owned());
 
     // ----- Validate authorization code
     let Some(code) = input.code else {
@@ -381,11 +389,12 @@ pub async fn callback<D: AuthDatabase + 'static>(
 
 /// Resolves an OAuth identity to an application user.
 ///
-/// Existing linked accounts are returned directly. Otherwise, the provider's
-/// verified email is used to find or create a user before linking the account.
+/// Returns an existing linked user, links the provider to an eligible
+/// existing user, or creates a new user and social account. The provider
+/// must supply a verified, valid email address when no linked account exists.
 ///
-/// Returns an error code for expected account-resolution failures. Database
-/// failures are propagated as `AuthrCoreError`.
+/// Expected account-resolution failures are returned as error codes;
+/// database failures are propagated as `AuthrCoreError`.
 async fn resolve_oauth_user<D: AuthDatabase + 'static>(
     ctx: &AuthrContext<D>,
     provider_id: &str,
@@ -393,7 +402,7 @@ async fn resolve_oauth_user<D: AuthDatabase + 'static>(
     tokens: &BasicTokenResponse,
 ) -> Result<Result<User, String>, AuthrCoreError> {
     let store = ctx.store();
-    let config = ctx.config();
+    let account_cfg = &ctx.config().security.account;
 
     // ----- Find existing linked account
     if let Some(mut account) = store
@@ -404,7 +413,7 @@ async fn resolve_oauth_user<D: AuthDatabase + 'static>(
             return Ok(Err("user_not_found".to_owned()));
         };
 
-        if config.account.update_account_on_sign_in {
+        if account_cfg.update_account_on_sign_in {
             let access_token = Some(tokens.access_token().secret().to_owned());
 
             let refresh_token = tokens
@@ -458,52 +467,6 @@ async fn resolve_oauth_user<D: AuthDatabase + 'static>(
         return Ok(Err("invalid_email".to_owned()));
     }
 
-    // ----- Find or create user
-    let user = match store.find_user_by_email(&email).await? {
-        Some(user) => {
-            let can_implicitly_link = !config.account.disable_implicit_linking
-                && config.account.trusted_providers.contains(provider_id)
-                && (!config.account.require_local_email_verified || user.email_verified);
-
-            if !can_implicitly_link {
-                tracing::warn!(
-                    provider = %provider_id,
-                    user_id = %user.id,
-                    "Implicit OAuth account linking is not allowed"
-                );
-
-                return Ok(Err("account_linking_required".to_owned()));
-            }
-
-            tracing::info!(
-                provider = %provider_id,
-                user_id = %user.id,
-                "Implicitly linking OAuth account to existing user"
-            );
-
-            user
-        }
-
-        None => {
-            let user = store
-                .create_user(User::new(
-                    provider_user.name.clone().unwrap_or_default(),
-                    email,
-                    true,
-                    provider_user.image.clone(),
-                ))
-                .await?;
-
-            tracing::info!(
-                provider = %provider_id,
-                user_id = %user.id,
-                "Created user through OAuth sign-in"
-            );
-
-            user
-        }
-    };
-
     // ----- Extract token data
     let access_token = tokens.access_token().secret().to_owned();
 
@@ -524,26 +487,68 @@ async fn resolve_oauth_user<D: AuthDatabase + 'static>(
             .join(",")
     });
 
-    // ----- Link OAuth account
-    store
-        .create_account(Account::new_social(
-            user.id,
-            provider_id.to_owned(),
-            provider_user.id.clone(),
-            Some(access_token),
-            refresh_token,
-            expires_at,
-            None,
-            scopes,
-            None,
-        ))
-        .await?;
+    // ----- Find or create user and link account
+    let user = match store.find_user_by_email(&email).await? {
+        Some(user) => {
+            let can_implicitly_link = !account_cfg.disable_implicit_linking
+                && account_cfg.trusted_providers.contains(provider_id)
+                && (!account_cfg.require_local_email_verified || user.email_verified);
 
-    tracing::info!(
-        provider = %provider_id,
-        user_id = %user.id,
-        "OAuth account linked successfully"
-    );
+            if !can_implicitly_link {
+                tracing::warn!(
+                    provider = %provider_id,
+                    user_id = %user.id,
+                    "Implicit OAuth account linking is not allowed"
+                );
+
+                return Ok(Err("account_linking_required".to_owned()));
+            }
+
+            store
+                .create_account(Account::new_social(
+                    user.id,
+                    provider_id.to_owned(),
+                    provider_user.id.clone(),
+                    Some(access_token),
+                    refresh_token,
+                    expires_at,
+                    None,
+                    scopes,
+                    None,
+                ))
+                .await?;
+
+            tracing::info!(
+                provider = %provider_id,
+                user_id = %user.id,
+                "Implicitly linked OAuth account"
+            );
+
+            user
+        }
+        None => {
+            let user = User::new(
+                provider_user.name.clone().unwrap_or_default(),
+                email,
+                true,
+                provider_user.image.clone(),
+            );
+
+            store
+                .create_user_with_social_account(
+                    user,
+                    provider_id.to_owned(),
+                    provider_user.id.clone(),
+                    Some(access_token),
+                    refresh_token,
+                    expires_at,
+                    None,
+                    scopes,
+                    None,
+                )
+                .await?
+        }
+    };
 
     Ok(Ok(user))
 }
