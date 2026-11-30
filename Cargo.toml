@@ -20,12 +20,12 @@ repository = "https://github.com/joatloa/authr"
 
 [workspace.dependencies]
 # Internal crates
-authr_core = { path = "crates/authr_core", version = "0.1.1" }
-authr_common = { path = "crates/authr_common", version = "0.1.0" }
-authr_database = { path = "crates/authr_database", version = "0.1.0", default-features = false }
-authr_http = { path = "crates/authr_http", version = "0.1.1" }
-authr_operations = { path = "crates/authr_operations", version = "0.1.0" }
-authr_oauth = { path = "crates/authr_oauth", version = "0.1.0" }
+authr_core = { path = "crates/authr_core", version = "0.2.0" }
+authr_common = { path = "crates/authr_common", version = "0.1.1" }
+authr_database = { path = "crates/authr_database", version = "0.1.1", default-features = false }
+authr_http = { path = "crates/authr_http", version = "0.2.0" }
+authr_operations = { path = "crates/authr_operations", version = "0.2.0" }
+authr_oauth = { path = "crates/authr_oauth", version = "0.1.1" }
 
 # HTTP
 actix-web = "4"
