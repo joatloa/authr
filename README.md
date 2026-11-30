@@ -32,7 +32,8 @@ The core, oauth, common and operation crates can be used independently of the Ac
 ### User and account management
 
 - Update user profile information.
-- Delete user accounts, with optional verification-email integration.
+- Change email addresses through a confirmation and verification flow.
+- Delete user accounts immediately or through an optional verification-email flow.
 - Link and unlink social accounts.
 - Configure account-linking policies, including trusted providers and email matching rules.
 - List linked accounts and retrieve or refresh provider access tokens.
@@ -67,7 +68,7 @@ The default features enable the Actix Web integration and the in-memory `redb` b
 
 ```toml
 [dependencies]
-authr = "0.1"
+authr = "0.3"
 ```
 
 ### Choosing a database backend
@@ -76,13 +77,13 @@ Disable default features when selecting a Diesel backend. Enable `http` for the 
 
 ```toml
 # MySQL
-authr = { version = "0.1", default-features = false, features = ["http", "mysql"] }
+authr = { version = "0.3", default-features = false, features = ["http", "mysql"] }
 
 # PostgreSQL
-authr = { version = "0.1", default-features = false, features = ["http", "postgres"] }
+authr = { version = "0.3", default-features = false, features = ["http", "postgres"] }
 
 # SQLite
-authr = { version = "0.1", default-features = false, features = ["http", "sqlite"] }
+authr = { version = "0.3", default-features = false, features = ["http", "sqlite"] }
 ```
 
 The `redb` backend is enabled by default. It is an in-memory backend and is best suited to development, tests, and benchmarks rather than durable application data.
@@ -160,6 +161,7 @@ The default authentication route prefix is `/api/auth`. The configuration expose
 
 - Email and password authentication, including password length limits, sign-up behavior, email-verification requirements, and password-reset token lifetime.
 - Email verification, including token lifetime, automatic sign-in after verification, and whether verification messages are sent on sign-up or sign-in.
+- Email changes, including whether unverified users can update their email without verification.
 - Sessions, including expiration, refresh age, and freshness requirements.
 - Account linking, including implicit linking, trusted providers, unlinking policy, and OAuth token encryption.
 - User account deletion and its verification-token lifetime.
@@ -189,6 +191,7 @@ With the default route prefix (`/api/auth`), the Actix integration exposes the f
 | Email verification | `/verify-email`            | `GET`  |
 | User               | `/update-user`             | `POST` |
 | User               | `/delete-user`             | `POST` |
+| User               | `/delete-user/callback`    | `GET`  |
 | Password           | `/verify-password`         | `POST` |
 | Password           | `/change-password`         | `POST` |
 | Password           | `/set-password`            | `POST` |
@@ -219,7 +222,6 @@ The facade is optional. Applications can depend on individual crates when they n
 
 The following capabilities are not implemented yet and are planned or under consideration:
 
-- **Email address changes** — allow an authenticated user to request an email change, verify ownership of the new address, and apply the change only after confirmation. The sender integration has been sketched, but the complete flow and HTTP endpoints are not implemented.
 - **Custom user fields** — support application-defined user fields without requiring changes to Authr's built-in user model and database schema.
 - **More built-in OAuth/OIDC providers** — expand the set of ready-to-use providers beyond Google. Custom providers can already be supplied through the provider abstraction.
 - **Additional web-framework integrations** — provide integrations beyond the current Actix Web adapter.
