@@ -1,24 +1,9 @@
-use std::{io, net, sync::Arc};
+use std::{io, net};
 
 use actix_web::{App, HttpServer, web};
-use authr_core::{
-    config::AuthrConfig, context::AuthrContext, database::AuthDatabase, error::AuthrCoreError,
-};
-use authr_http::{middleware::rate_limit::RateLimiter, router};
+use authr_core::{context::AuthrContext, database::AuthDatabase};
 
-// -------------------- Context --------------------
-
-/// Creates an initialized authentication context using the supplied database.
-///
-/// This is independent of Actix Web and can be used without starting a server.
-pub async fn create_context<D: AuthDatabase + 'static>(
-    config: AuthrConfig,
-    database: Arc<D>,
-) -> Result<AuthrContext<D>, AuthrCoreError> {
-    AuthrContext::new(database, config).await
-}
-
-// -------------------- Server --------------------
+use crate::{middleware::rate_limit::RateLimiter, router};
 
 /// Attaches an initialized context to an Actix application and runs the server.
 ///

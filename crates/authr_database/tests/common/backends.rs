@@ -8,28 +8,6 @@ use authr_database::redb::RedbDatabase;
 #[cfg(any(feature = "mysql", feature = "postgres", feature = "sqlite"))]
 use authr_database::diesel::DieselDatabase;
 
-// -------------------- Backend Selection --------------------
-
-#[cfg(not(any(
-    feature = "redb",
-    feature = "mysql",
-    feature = "postgres",
-    feature = "sqlite"
-)))]
-compile_error!("Enable exactly one database backend feature.");
-
-#[cfg(any(
-    all(
-        feature = "redb",
-        any(feature = "mysql", feature = "postgres", feature = "sqlite")
-    ),
-    all(feature = "mysql", any(feature = "postgres", feature = "sqlite")),
-    all(feature = "postgres", feature = "sqlite"),
-))]
-compile_error!("Enable exactly one database backend feature.");
-
-// -------------------- Database Factory --------------------
-
 pub async fn create_database() -> AuthDatabaseResult<Box<dyn AuthDatabase>> {
     #[cfg(feature = "redb")]
     {

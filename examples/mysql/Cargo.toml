@@ -5,36 +5,17 @@ edition = "2024"
 
 [dependencies]
 # Authr
-authr = { path = "../../crates/authr", optional = true, default-features = false, features = ["redb"] }
+authr = { path = "../../crates/authr",  default-features = false, features = ["http", "mysql"] }
 
 # HTTP
-actix-web = { workspace = true, optional = true }
+actix-web = { workspace = true }
 
 # Database
-diesel = { workspace = true, optional = true }
+diesel = { workspace = true }
 
 # Configuration
-dotenvy = { version = "0.15", optional = true }
+dotenvy = { workspace = true }
 
 # Logging
-tracing = { workspace = true, optional = true }
-tracing-subscriber = { workspace = true, optional = true }
-
-[features]
-default = []
-mysql = [
-    "dep:authr",
-    "authr/http",
-    "authr/mysql",
-    "dep:actix-web",
-    "dep:diesel",
-    "diesel/mysql",
-    "dep:dotenvy",
-    "dep:tracing",
-    "dep:tracing-subscriber",
-]
-
-[[bin]]
-name = "mysql"
-path = "src/main.rs"
-required-features = ["mysql"]
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }

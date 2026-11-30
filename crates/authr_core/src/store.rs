@@ -41,11 +41,7 @@ pub struct AuthrStore<D: AuthDatabase> {
 
 impl<D: AuthDatabase> AuthrStore<D> {
     /// Wraps a persistence implementation.
-    pub fn new(
-        database: impl Into<Arc<D>>,
-        secrets: Arc<AuthrSecrets>,
-        encrypt_oauth_tokens: bool,
-    ) -> Self {
+    pub fn new(database: Arc<D>, secrets: Arc<AuthrSecrets>, encrypt_oauth_tokens: bool) -> Self {
         Self {
             database: database.into(),
             secrets,

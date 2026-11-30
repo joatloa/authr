@@ -1,6 +1,3 @@
-#[cfg(feature = "http")]
-pub mod server;
-
 pub use authr_common as common;
 
 pub use authr_core as core;
