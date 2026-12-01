@@ -8,11 +8,11 @@ use authr_core::{
     error::AuthrCoreError,
 };
 
-use crate::utils::build_password_reset_url;
+use crate::utils::{build_password_reset_url, resolve_callback_url, resolve_request_origin};
 
 // -------------------- Constants --------------------
 
-const VERIFICATION_PREFIX_RESET_PASSWORD: &str = "reset-password:";
+pub const VERIFICATION_PREFIX_RESET_PASSWORD: &str = "reset-password:";
 
 // -------------------- Verify Password --------------------
 
@@ -275,17 +275,21 @@ pub async fn set_password<D: AuthDatabase + 'static>(
 pub struct RequestPasswordResetInput {
     /// Email address associated with the account.
     pub email: String,
-    /// Optional URL to redirect to after validating the reset token.
+    /// Unvalidated URL to redirect the user to the frontend password reset page.
     pub redirect_to: Option<String>,
-    /// Absolute origin of the incoming HTTP request, e.g. `https://example.com`.
+    /// Unvalidated origin of the incoming HTTP request.
     pub request_origin: String,
 }
 
 /// Requests a password reset without revealing whether the email exists.
 ///
-/// Validates the email and optional redirect URL, then sends a reset link
-/// when the user exists. The link uses a single-use token with a configured
-/// expiration. Failed email delivery removes the pending verification.
+/// Validates the email address and optional redirect URL, then sends a reset
+/// email when the user exists. The email link points to Authr's password reset
+/// callback endpoint, which validates the token before redirecting the user
+/// to the frontend password reset page.
+///
+/// The reset token is single-use and expires after the configured duration.
+/// Failed email delivery removes the pending verification.
 ///
 /// # Example
 ///
@@ -317,18 +321,18 @@ pub async fn request_password_reset<D: AuthDatabase + 'static>(
         .as_ref()
         .ok_or(AuthrCoreError::PasswordResetSenderMissing)?;
 
-    // ----- Validate email and callback URL
+    // ----- Validation
+
+    // Email
     let email = input.email.trim().to_lowercase();
 
     if !ctx.is_email_valid(&email) {
         return Err(AuthrCoreError::InvalidEmail);
     }
 
-    if let Some(callback_url) = input.redirect_to.as_deref()
-        && !config.base_url.is_allowed(callback_url)
-    {
-        return Err(AuthrCoreError::InvalidCallbackUrl);
-    }
+    // Urls
+    let request_origin = resolve_request_origin(&ctx, &input.request_origin)?;
+    let redirect_to = &resolve_callback_url(&ctx, &request_origin, input.redirect_to.as_deref())?;
 
     // ----- Retrieve user
     let Some(user) = store.find_user_by_email(&email).await? else {
@@ -351,11 +355,10 @@ pub async fn request_password_reset<D: AuthDatabase + 'static>(
 
     // ----- Build reset URL
     let reset_url = build_password_reset_url(
-        &input.request_origin,
-        &config.base_url,
+        &request_origin,
         &config.base_path,
         &token,
-        input.redirect_to.as_deref(),
+        redirect_to.as_deref(),
     )?;
 
     // ----- Persist  verification
@@ -393,23 +396,26 @@ pub async fn request_password_reset<D: AuthDatabase + 'static>(
 pub struct ValidatePasswordResetTokenInput {
     /// Password reset token received by the user.
     pub token: String,
-    /// URL to redirect to after token validation.
+    /// Unvalidated frontend URL to redirect the user to after token validation.
     pub callback_url: String,
+    /// Unvalidated origin of the incoming HTTP request.
+    pub request_origin: String,
 }
 
 /// Result of validating a password reset token.
 #[derive(Debug, Clone)]
 pub struct ValidatePasswordResetTokenResult {
-    /// Redirect URL containing the token or an error parameter.
+    /// Frontend redirect URL containing the token or an error parameter.
     pub redirect_url: Url,
     /// Whether the reset token is valid and unexpired.
     pub valid: bool,
 }
 
-/// Validates a password reset token and prepares the callback redirect URL.
+/// Validates a password reset token and prepares the frontend redirect URL.
 ///
-/// Appends the token to the redirect URL when valid, or an `INVALID_TOKEN`
-/// error parameter when the token is missing or expired.
+/// Does not consume the token. Appends the token to the redirect URL when
+/// valid, or an `INVALID_TOKEN` error parameter when the token is missing,
+/// invalid, or expired. The token is consumed later by [`reset_password`].
 ///
 /// # Example
 ///
@@ -419,8 +425,13 @@ pub struct ValidatePasswordResetTokenResult {
 ///     ValidatePasswordResetTokenInput {
 ///         token: token.to_owned(),
 ///         callback_url: "https://app.example.com/reset-password".to_owned(),
+///         request_origin: "https://auth.example.com".to_owned(),
 ///     },
 /// ).await?;
+///
+/// if result.valid {
+///     // Redirect the user to result.redirect_url.
+/// }
 /// ```
 #[tracing::instrument(
     target = "operations::password::validate_password_reset_token",
@@ -432,15 +443,14 @@ pub async fn validate_password_reset_token<D: AuthDatabase + 'static>(
     input: ValidatePasswordResetTokenInput,
 ) -> Result<ValidatePasswordResetTokenResult, AuthrCoreError> {
     let store = ctx.store();
-    let config = ctx.config();
 
-    // ----- Validate callback URL
-    if !config.base_url.is_allowed(&input.callback_url) {
-        return Err(AuthrCoreError::InvalidCallbackUrl);
-    }
+    // ----- Validate urls
+    let request_origin = resolve_request_origin(ctx, &input.request_origin)?;
+    let callback_url = resolve_callback_url(ctx, &request_origin, Some(&input.callback_url))?
+        .ok_or(AuthrCoreError::InvalidCallbackUrl)?;
 
     let mut redirect_url =
-        Url::parse(&input.callback_url).map_err(|_| AuthrCoreError::InvalidCallbackUrl)?;
+        Url::parse(&callback_url).map_err(|_| AuthrCoreError::InvalidCallbackUrl)?;
 
     // ----- Validate reset token
     let identifier = format!("{VERIFICATION_PREFIX_RESET_PASSWORD}{}", input.token);
@@ -482,8 +492,11 @@ pub struct ResetPasswordInput {
 
 /// Replaces the password associated with a valid reset token.
 ///
-/// Validates the new password, consumes the reset token, and updates the
-/// user's credential account. Existing sessions are revoked when configured.
+/// Validates the new password and reset token, then consumes the token and
+/// updates the user's credential account. Existing sessions are revoked
+/// when configured.
+///
+/// The token must be unexpired and must not have been used previously.
 ///
 /// # Example
 ///
@@ -504,12 +517,14 @@ pub async fn reset_password<D: AuthDatabase + 'static>(
     let password_reset_cfg = &config.authentication.password_reset;
     let email_and_password_cfg = &config.authentication.email_and_password;
 
-    // ----- Check whether password reset is enabled
+    // ----- Validation
+
+    // Configuration
     if !email_and_password_cfg.enabled || !password_reset_cfg.enabled {
         return Err(AuthrCoreError::FeatureDisabled("Reset password"));
     }
 
-    // ----- Validate new password
+    // New password
     if !ctx.is_password_valid(&input.new_password) {
         return Err(AuthrCoreError::InvalidPassword);
     }

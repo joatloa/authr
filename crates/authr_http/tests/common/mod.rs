@@ -15,7 +15,8 @@ use uuid::Uuid;
 use authr_common::types::{Account, Session, User, Verification};
 use authr_core::{
     config::{
-        AuthrConfig, ChangeEmailSender, DeleteAccountVerificationSender, EmailVerificationSender,
+        AuthrConfig, BaseUrl, ChangeEmailSender, DeleteAccountVerificationSender,
+        EmailVerificationSender,
     },
     context::AuthrContext,
 };
@@ -25,7 +26,32 @@ use authr_operations::email::VERIFICATION_PREFIX_EMAIL;
 
 use crate::common::integrations::{MockChangeEmailSender, MockEmailVerificationSender};
 
+// -------------------- Constants --------------------
+
+pub const AUTH_ORIGIN: &str = "https://auth.example.com";
+pub const AUTH_HOST: &str = "auth.example.com";
+
+pub const REQUEST_ORIGIN: &str = "https://app.example.com";
+pub const REQUEST_HOST: &str = "app.example.com";
+
+pub const AUTH_BASE_PATH: &str = "/api/auth";
+
+pub const TEST_PASSWORD: &str = "password123";
+pub const TEST_EMAIL: &str = "test@example.com";
+
+pub const SECRET: &str = "a-secure-test-secret-with-at-least-32-bytes";
+
 // -------------------- Context --------------------
+
+fn base_url() -> BaseUrl {
+    BaseUrl::List {
+        allowed_hosts: vec![
+            "https://auth.example.com".to_owned(),
+            "https://app.example.com".to_owned(),
+        ],
+        fallback: "https://auth.example.com".to_owned(),
+    }
+}
 
 pub async fn create_database() -> RedbDatabase {
     RedbDatabase::new().unwrap()
@@ -34,11 +60,7 @@ pub async fn create_database() -> RedbDatabase {
 pub async fn create_context() -> AuthrContext<RedbDatabase> {
     create_context_with(
         create_database().await,
-        AuthrConfig::new(
-            "Authr Tests",
-            "https://auth.example.com",
-            "a-secure-test-secret-with-at-least-32-bytes",
-        ),
+        AuthrConfig::new("Authr Tests", base_url(), SECRET),
     )
     .await
 }
@@ -51,11 +73,7 @@ pub async fn create_context_with(
 }
 
 pub async fn create_context_with_deletion() -> AuthrContext<RedbDatabase> {
-    let mut config = AuthrConfig::new(
-        "Authr Tests",
-        "https://auth.example.com",
-        "a-secure-test-secret-with-at-least-32-bytes",
-    );
+    let mut config = AuthrConfig::new("Authr Tests", base_url(), SECRET);
 
     config.security.delete_user.enabled = true;
 
@@ -65,11 +83,7 @@ pub async fn create_context_with_deletion() -> AuthrContext<RedbDatabase> {
 pub async fn create_context_with_deletion_sender(
     sender: Arc<dyn DeleteAccountVerificationSender>,
 ) -> AuthrContext<RedbDatabase> {
-    let mut config = AuthrConfig::new(
-        "Authr Tests",
-        "https://auth.example.com",
-        "a-secure-test-secret-with-at-least-32-bytes",
-    );
+    let mut config = AuthrConfig::new("Authr Tests", base_url(), SECRET);
 
     config.security.delete_user.enabled = true;
     config.security.delete_user.sender = Some(sender);
@@ -81,11 +95,7 @@ pub async fn create_context_with_verification(
     sender: Option<Arc<dyn EmailVerificationSender>>,
     auto_sign_in: bool,
 ) -> AuthrContext<RedbDatabase> {
-    let mut config = AuthrConfig::new(
-        "Authr Tests",
-        "https://auth.example.com",
-        "a-secure-test-secret-with-at-least-32-bytes",
-    );
+    let mut config = AuthrConfig::new("Authr Tests", base_url(), SECRET);
 
     config.authentication.email_verification.enabled = true;
     config.authentication.email_verification.send_on_sign_up = false;
@@ -102,11 +112,7 @@ pub async fn create_context_with_email_change(
     auto_sign_in: bool,
     update_without_verification: bool,
 ) -> AuthrContext<RedbDatabase> {
-    let mut config = AuthrConfig::new(
-        "Authr Tests",
-        "https://auth.example.com",
-        "a-secure-test-secret-with-at-least-32-bytes",
-    );
+    let mut config = AuthrConfig::new("Authr Tests", base_url(), SECRET);
 
     config.authentication.email_verification.enabled = true;
     config.authentication.email_verification.send_on_sign_up = false;
@@ -124,12 +130,6 @@ pub async fn create_context_with_email_change(
 
     create_context_with(create_database().await, config).await
 }
-
-// -------------------- Shared Test Inputs --------------------
-
-pub const AUTH_BASE_PATH: &str = "/api/auth";
-pub const REQUEST_ORIGIN: &str = "https://auth.example.com";
-pub const PASSWORD: &str = "password123";
 
 // -------------------- Actix --------------------
 
@@ -160,14 +160,14 @@ macro_rules! init_app {
 
 pub fn auth_request(token: &str) -> actix_web::test::TestRequest {
     actix_web::test::TestRequest::default()
-        .insert_header((header::HOST, "auth.example.com"))
+        .insert_header((header::HOST, AUTH_HOST))
         .insert_header((header::ORIGIN, REQUEST_ORIGIN))
         .insert_header((header::COOKIE, format!("{SESSION_COOKIE_NAME}={token}")))
 }
 
 pub fn unauthenticated_request() -> actix_web::test::TestRequest {
     actix_web::test::TestRequest::default()
-        .insert_header((header::HOST, "auth.example.com"))
+        .insert_header((header::HOST, AUTH_HOST))
         .insert_header((header::ORIGIN, REQUEST_ORIGIN))
 }
 

@@ -1,8 +1,8 @@
 use url::Url;
 
-use authr_core::{context::AuthrContext, database::AuthDatabase};
+use authr_core::{context::AuthrContext, database::AuthDatabase, error::AuthrCoreError};
 
-use crate::utils::create_provider_logout_url;
+use crate::utils::{create_provider_logout_url, resolve_callback_url, resolve_request_origin};
 
 // -------------------- Sign Out --------------------
 
@@ -13,8 +13,10 @@ use crate::utils::create_provider_logout_url;
 pub struct SignOutInput {
     /// The raw session token extracted from the session cookie.
     pub session_token: Option<String>,
-    /// Validated post-logout redirect URI.
-    pub post_logout_redirect_uri: Option<Url>,
+    /// Unvalidated URL to redirect to after provider logout
+    pub callback_url: Option<String>,
+    /// Origin of the request.
+    pub request_origin: String,
     /// State to pass to the provider logout endpoint.
     pub state: Option<String>,
 }
@@ -37,9 +39,7 @@ pub struct SignOutResult {
 /// ```ignore
 /// let result = sign_out(&ctx, SignOutInput {
 ///     session_token: Some(session_token),
-///     post_logout_redirect_uri: Some(
-///         Url::parse("https://app.example.com/logout")?
-///     ),
+///     callback_url: Some("https://app.example.com/logout".to_string()),
 ///     state: Some("logout-state".to_owned()),
 /// }).await?;
 ///
@@ -51,8 +51,17 @@ pub struct SignOutResult {
 pub async fn sign_out<D: AuthDatabase + 'static>(
     ctx: &AuthrContext<D>,
     input: SignOutInput,
-) -> SignOutResult {
+) -> Result<SignOutResult, AuthrCoreError> {
     let store = ctx.store();
+
+    // ----- Validate redirect URL
+
+    let request_origin = resolve_request_origin(ctx, &input.request_origin)?;
+
+    let callback_url = resolve_callback_url(ctx, &request_origin, input.callback_url.as_deref())?
+        .map(|url| Url::parse(&url))
+        .transpose()
+        .map_err(|_| AuthrCoreError::InvalidCallbackUrl)?;
 
     // ----- Consume current session
     let current_session = if let Some(token) = input.session_token.as_deref() {
@@ -94,7 +103,7 @@ pub async fn sign_out<D: AuthDatabase + 'static>(
         create_provider_logout_url(
             ctx,
             session.user_id,
-            input.post_logout_redirect_uri.as_ref(),
+            callback_url.as_ref(),
             input.state.as_deref(),
         )
         .await
@@ -103,7 +112,7 @@ pub async fn sign_out<D: AuthDatabase + 'static>(
         None
     };
 
-    SignOutResult {
+    Ok(SignOutResult {
         provider_logout_url,
-    }
+    })
 }

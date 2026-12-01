@@ -9,7 +9,7 @@ use authr_oauth::{
     AuthUrl, OAuthError, OAuthProvider, OidcConfig, ProviderUser, Scope, SocialProviders, TokenUrl,
 };
 
-use crate::common::{create_context_with, create_database};
+use crate::common::{base_url, create_context_with, create_database};
 
 pub const CLIENT_ID: &str = "test-client-id";
 pub const CLIENT_SECRET: &str = "test-client-secret";
@@ -152,7 +152,7 @@ impl MockOidc {
     pub async fn create_context(&self) -> AuthrContext<RedbDatabase> {
         let mut config = AuthrConfig::new(
             "Authr Tests",
-            "https://auth.example.com",
+            base_url(),
             "a-secure-test-secret-with-at-least-32-bytes",
         );
 

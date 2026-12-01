@@ -10,8 +10,9 @@ use authr_operations::session::{
 };
 
 use crate::{
-    cookies::{build_removal_session_cookie, extract_session_token, get_authenticated_session},
+    cookies::{build_removal_session_cookie, extract_session_token},
     error::ServerError,
+    middleware::session::get_authenticated_session,
 };
 
 // -------------------- Get Session --------------------

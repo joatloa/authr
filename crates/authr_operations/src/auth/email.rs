@@ -7,7 +7,9 @@ use authr_core::{
 };
 
 use crate::{
-    auth::MetadataConfig, email::VERIFICATION_PREFIX_EMAIL, utils::build_verify_email_url,
+    auth::MetadataConfig,
+    email::VERIFICATION_PREFIX_EMAIL,
+    utils::{build_verify_email_url, resolve_callback_url, resolve_request_origin},
 };
 
 // -------------------- Sign Up --------------------
@@ -25,6 +27,8 @@ pub struct SignUpInput {
     pub image: Option<String>,
     /// Whether the session should be remembered.
     pub remember_me: bool,
+    /// Origin of the request.
+    pub request_origin: String,
     /// URL to use for the email verification callback.
     pub callback_url: Option<String>,
 }
@@ -60,10 +64,10 @@ pub struct SignUpResult {
 ///         name: "Example User".to_owned(),
 ///         image: None,
 ///         remember_me: true,
+///         request_origin: "https://auth.example.com".to_owned(),
 ///         callback_url: Some("https://app.example.com/verify".to_owned()),
 ///     },
-///     metadata,
-///     "https://auth.example.com",
+///     metadata
 /// ).await?;
 /// ```
 #[tracing::instrument(
@@ -79,7 +83,6 @@ pub async fn sign_up<D: AuthDatabase + 'static>(
     ctx: &AuthrContext<D>,
     mut input: SignUpInput,
     metadata: MetadataConfig,
-    request_origin: &str,
 ) -> Result<SignUpResult, AuthrCoreError> {
     let store = ctx.store();
     let config = ctx.config();
@@ -87,12 +90,18 @@ pub async fn sign_up<D: AuthDatabase + 'static>(
     let email_and_password_cfg = &config.authentication.email_and_password;
     let email_verification_cfg = &config.authentication.email_verification;
 
-    // ----- Check Configuration
+    // ----- Validation
+
+    // Configuration
     if !email_and_password_cfg.enabled || email_and_password_cfg.disable_sign_up {
         return Err(AuthrCoreError::FeatureDisabled("Sign up"));
     }
 
-    // ----- Normalize and Validate Input
+    // Urls
+    let request_origin = resolve_request_origin(ctx, &input.request_origin)?;
+    let callback_url = resolve_callback_url(ctx, &request_origin, input.callback_url.as_deref())?;
+
+    // Input
     input.email = input.email.trim().to_lowercase();
     input.name = input.name.trim().to_owned();
 
@@ -165,6 +174,13 @@ pub async fn sign_up<D: AuthDatabase + 'static>(
             let token = generate_random_token();
             let identifier = format!("{VERIFICATION_PREFIX_EMAIL}{token}");
 
+            let verification_url = build_verify_email_url(
+                &request_origin,
+                &config.base_path,
+                &token,
+                callback_url.as_deref(),
+            )?;
+
             store
                 .create_verification(Verification::new(
                     identifier.clone(),
@@ -172,14 +188,6 @@ pub async fn sign_up<D: AuthDatabase + 'static>(
                     Utc::now() + email_verification_cfg.expires_in,
                 ))
                 .await?;
-
-            let verification_url = build_verify_email_url(
-                request_origin,
-                &config.base_url,
-                &config.base_path,
-                &token,
-                input.callback_url.as_deref(),
-            )?;
 
             if sender
                 .send_verification(user.clone(), verification_url, token.clone())
@@ -257,6 +265,8 @@ pub struct SignInEmailInput {
     pub password: String,
     /// Whether the session should be remembered.
     pub remember_me: bool,
+    /// Origin of the request.
+    pub request_origin: String,
     /// Optional URL to redirect to after signing in.
     pub callback_url: Option<String>,
 }
@@ -290,10 +300,10 @@ pub struct SignInResult {
 ///         email: "user@example.com".to_owned(),
 ///         password: "secure-password".to_owned(),
 ///         remember_me: true,
+///         request_origin: "https://auth.example.com".to_owned(),
 ///         callback_url: Some("https://app.example.com/dashboard".to_owned()),
 ///     },
-///     metadata,
-///     "https://auth.example.com",
+///     metadata
 /// ).await?;
 /// ```
 #[tracing::instrument(
@@ -306,7 +316,6 @@ pub async fn sign_in_email<D: AuthDatabase + 'static>(
     ctx: &AuthrContext<D>,
     mut input: SignInEmailInput,
     metadata: MetadataConfig,
-    request_origin: &str,
 ) -> Result<SignInResult, AuthrCoreError> {
     let store = ctx.store();
     let config = ctx.config();
@@ -314,12 +323,18 @@ pub async fn sign_in_email<D: AuthDatabase + 'static>(
     let email_and_password_cfg = &config.authentication.email_and_password;
     let email_verification_cfg = &config.authentication.email_verification;
 
-    // ----- Check Configuration
+    // ----- Validation
+
+    // Configuration
     if !email_and_password_cfg.enabled {
         return Err(AuthrCoreError::FeatureDisabled("Sign in"));
     }
 
-    // ----- Normalize and Validate Input
+    // Urls
+    let request_origin = resolve_request_origin(ctx, &input.request_origin)?;
+    let callback_url = resolve_callback_url(ctx, &request_origin, input.callback_url.as_deref())?;
+
+    // Input
     input.email = input.email.trim().to_lowercase();
 
     if !ctx.is_email_valid(&input.email) {
@@ -392,6 +407,13 @@ pub async fn sign_in_email<D: AuthDatabase + 'static>(
             let token = generate_random_token();
             let identifier = format!("{VERIFICATION_PREFIX_EMAIL}{token}");
 
+            let verification_url = build_verify_email_url(
+                &request_origin,
+                &config.base_path,
+                &token,
+                callback_url.as_deref(),
+            )?;
+
             store
                 .create_verification(Verification::new(
                     identifier.clone(),
@@ -399,13 +421,6 @@ pub async fn sign_in_email<D: AuthDatabase + 'static>(
                     Utc::now() + email_verification_cfg.expires_in,
                 ))
                 .await?;
-
-            let callback_url = input.callback_url.as_deref().unwrap_or("/");
-
-            let verification_url = format!(
-                "{}{}/verify-email?token={}&callbackURL={}",
-                request_origin, config.base_path, token, callback_url
-            );
 
             if sender
                 .send_verification(user.clone(), verification_url, token.clone())
@@ -449,6 +464,6 @@ pub async fn sign_in_email<D: AuthDatabase + 'static>(
         token: session.token.clone(),
         user,
         session,
-        callback_url: input.callback_url,
+        callback_url,
     })
 }

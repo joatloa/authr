@@ -33,16 +33,13 @@ pub async fn request_password_reset<D: AuthDatabase + 'static>(
 ) -> Result<HttpResponse, ServerError> {
     let body = body.into_inner();
 
-    // ----- Resolve request origin
-    let request_origin = request_origin(&ctx, &req)?;
-
     // ----- Request password reset
     request_password_reset_operation(
         ctx.get_ref(),
         RequestPasswordResetInput {
             email: body.email,
             redirect_to: body.redirect_to,
-            request_origin,
+            request_origin: request_origin(&req)?,
         },
     )
     .await?;
@@ -58,7 +55,7 @@ pub async fn request_password_reset<D: AuthDatabase + 'static>(
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CallbackQuery {
-    /// URL to redirect the user to after validating the reset token.
+    /// Unvalidated frontend URL to redirect to after token validation.
     #[serde(rename = "callbackURL")]
     pub callback_url: String,
 }
@@ -66,6 +63,7 @@ pub struct CallbackQuery {
 #[tracing::instrument(name = "auth.reset_password_callback", skip_all)]
 /// Validates a reset token and redirects to the supplied callback URL.
 pub async fn reset_password_callback<D: AuthDatabase + 'static>(
+    req: HttpRequest,
     ctx: web::Data<AuthrContext<D>>,
     path: web::Path<String>,
     query: web::Query<CallbackQuery>,
@@ -74,18 +72,17 @@ pub async fn reset_password_callback<D: AuthDatabase + 'static>(
     let query = query.into_inner();
 
     // ----- Validate reset token and prepare redirect
-
     let result = validate_password_reset_token_operation(
         ctx.get_ref(),
         ValidatePasswordResetTokenInput {
             token: verification_token,
             callback_url: query.callback_url,
+            request_origin: request_origin(&req)?,
         },
     )
     .await?;
 
     // ----- Redirect to callback
-
     Ok(HttpResponse::Found()
         .append_header((header::LOCATION, result.redirect_url.as_str()))
         .finish())
@@ -121,14 +118,12 @@ pub async fn reset_password<D: AuthDatabase + 'static>(
     let query = query.map(|query| query.into_inner());
 
     // ----- Retrieve reset token
-
     let token = body
         .token
         .or_else(|| query.and_then(|query| query.token))
         .ok_or(ServerError::InvalidResetToken)?;
 
     // ----- Reset password
-
     reset_password_operation(
         ctx.get_ref(),
         ResetPasswordInput {

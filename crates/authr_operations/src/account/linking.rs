@@ -11,7 +11,10 @@ use authr_oauth::{
     OAuthLinkTransaction, OAuthTransaction, ProviderUser, TokenResponse, generate_pkce_pair,
 };
 
-use crate::utils::{serialize_scopes, update_account_tokens, validate_link_session};
+use crate::utils::{
+    get_provider_callback_url, resolve_callback_url, resolve_request_origin, serialize_scopes,
+    update_account_tokens, validate_link_session,
+};
 
 // -------------------- Constants --------------------
 
@@ -29,12 +32,10 @@ pub struct LinkSocialAccountInput {
     pub session_id: Uuid,
     /// ID of the configured OAuth provider.
     pub provider_id: String,
-    /// Provider callback URL used for the OAuth authorization flow.
-    pub redirect_uri: Url,
-    /// Application URL to redirect to after linking.
-    ///
-    /// This URL must already have been validated by the HTTP layer.
+    /// Unvalidated application URL to redirect to after linking.
     pub callback_url: Option<String>,
+    /// Request origin used to resolve and validate the callback URL.
+    pub request_origin: String,
     /// Override the provider's default OAuth scopes.
     pub scopes: Option<Vec<String>>,
 }
@@ -50,12 +51,6 @@ pub struct LinkSocialAccountResult {
     pub state: String,
 }
 
-/// Initiates an OAuth flow to link a provider account to an existing user.
-///
-/// Validates the user's session and account-linking configuration, generates
-/// the authorization URL, and stores a short-lived transaction bound to the
-/// initiating browser.
-///
 /// # Example
 ///
 /// ```ignore
@@ -63,8 +58,8 @@ pub struct LinkSocialAccountResult {
 ///     user_id,
 ///     session_id,
 ///     provider_id: "google".to_owned(),
-///     redirect_uri: Url::parse("https://auth.example.com/api/auth/callback/google")?,
 ///     callback_url: Some("https://app.example.com/settings/accounts".to_owned()),
+///     request_origin: "https://auth.example.com".to_owned(),
 ///     scopes: None,
 /// }).await?;
 /// ```
@@ -88,12 +83,20 @@ where
     let store = ctx.store();
     let config = ctx.config();
 
-    // ----- Validate account linking
+    // ----- Validation
+
+    // Config
     if !config.security.account.linking_enabled {
         return Err(AuthrCoreError::FeatureDisabled("Account linking"));
     }
 
     validate_link_session(ctx, input.user_id, input.session_id).await?;
+
+    // Urls
+    let request_origin = resolve_request_origin(ctx, &input.request_origin)?;
+    let callback_url = resolve_callback_url(ctx, &request_origin, input.callback_url.as_deref())?;
+    let provider_callback_url =
+        get_provider_callback_url(&request_origin, &ctx.config().base_path, &input.provider_id)?;
 
     // ----- Find provider
     let provider = config
@@ -132,7 +135,7 @@ where
             &state,
             nonce,
             code_challenge,
-            &input.redirect_uri,
+            &provider_callback_url,
             input.scopes.as_deref(),
         )
         .map_err(|error| AuthrCoreError::OAuthOperationFailed(error.to_string()))?
@@ -142,7 +145,7 @@ where
             .authorization_url_with_scopes(
                 &state,
                 code_challenge,
-                &input.redirect_uri,
+                &provider_callback_url,
                 input.scopes.as_deref(),
             )
             .map_err(|error| AuthrCoreError::OAuthOperationFailed(error.to_string()))?
@@ -152,7 +155,7 @@ where
     let transaction = OAuthTransaction {
         provider_id: provider_id.clone(),
         code_verifier: code_verifier.secret().to_owned(),
-        callback_url: input.callback_url,
+        callback_url,
         nonce,
         link: Some(OAuthLinkTransaction {
             user_id: input.user_id,
@@ -291,10 +294,10 @@ pub struct CallbackLinkSocialAccountInput {
     pub error_description: Option<String>,
     /// State originally generated when account linking was initiated.
     pub state: String,
-    /// Provider callback URL used during the authorization request.
-    pub redirect_uri: Url,
     /// Browser-binding token received from the OAuth initiation cookie.
     pub browser_binding_token: Option<String>,
+    /// Origin of the callback request.
+    pub request_origin: String,
 }
 
 /// Result of processing an OAuth account-link callback.
@@ -336,8 +339,8 @@ pub enum CallbackLinkSocialAccountResult {
 ///         error: None,
 ///         error_description: None,
 ///         state,
-///         redirect_uri,
 ///         browser_binding_token: Some(binding_token),
+///         request_origin: "https://auth.example.com".to_owned(),
 ///     },
 /// ).await?;
 ///
@@ -364,6 +367,11 @@ where
     if !config.security.account.linking_enabled {
         return Err(AuthrCoreError::FeatureDisabled("Account linking"));
     }
+
+    // ----- Resolve provider callback URL
+    let request_origin = resolve_request_origin(ctx, &input.request_origin)?;
+    let provider_callback_url =
+        get_provider_callback_url(&request_origin, &ctx.config().base_path, &input.provider_id)?;
 
     // ----- Retrieve OAuth transaction
     let identifier = format!("{VERIFICATION_PREFIX_ACCOUNT_LINKING}{}", input.state);
@@ -454,7 +462,7 @@ where
                 .exchange_code(
                     &code,
                     &transaction.code_verifier,
-                    &input.redirect_uri,
+                    &provider_callback_url,
                     nonce,
                 )
                 .await
@@ -489,7 +497,7 @@ where
                 .ok_or(AuthrCoreError::ProviderClientMissing)?;
 
             let token = oauth
-                .exchange_code(&code, &transaction.code_verifier, &input.redirect_uri)
+                .exchange_code(&code, &transaction.code_verifier, &provider_callback_url)
                 .await
                 .map_err(|error| AuthrCoreError::OAuthOperationFailed(error.to_string()))?;
 

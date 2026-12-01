@@ -1,7 +1,9 @@
+use std::cell::Ref;
+
 use actix_web::{
     HttpMessage, HttpResponse,
     body::{EitherBody, MessageBody},
-    dev::{ServiceRequest, ServiceResponse},
+    dev::{Extensions, ServiceRequest, ServiceResponse},
     error::Error,
     http::header::{HeaderValue, SET_COOKIE},
     middleware::Next,
@@ -212,4 +214,18 @@ fn unauthorized_response<B>(req: ServiceRequest) -> ServiceResponse<EitherBody<B
         "message": "Unauthorized"
     })))
     .map_into_right_body()
+}
+
+// -------------------- Utilities  --------------------
+/// Extracts the authenticated session from the request extensions.
+///
+/// # Errors
+///
+/// Returns [`ServerError::Internal`] if no authenticated session is present.
+pub fn get_authenticated_session<'a>(
+    extensions: &'a Ref<'_, Extensions>,
+) -> Result<&'a AuthenticatedSession, ServerError> {
+    extensions
+        .get::<AuthenticatedSession>()
+        .ok_or(ServerError::Internal)
 }

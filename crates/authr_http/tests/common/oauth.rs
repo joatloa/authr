@@ -10,6 +10,8 @@ use authr_oauth::oauth2::{
     AuthUrl, OAuthError, OAuthProvider, ProviderUser, Scope, SocialProviders, TokenUrl,
 };
 
+use crate::common::base_url;
+
 use super::{create_context_with, create_database};
 
 pub const TOKEN_RESPONSE: &str = r#"{
@@ -23,7 +25,7 @@ pub const TOKEN_RESPONSE: &str = r#"{
 pub const USER_INFO_RESPONSE: &str = r#"{
     "id": "provider-user-123",
     "name": "Test User",
-    "email": "user@example.com",
+    "email": "test@example.com",
     "image": "https://example.com/avatar.png",
     "email_verified": true
 }"#;
@@ -186,7 +188,7 @@ impl MockOAuth {
     pub async fn create_context(&self) -> AuthrContext<RedbDatabase> {
         let mut config = AuthrConfig::new(
             "Authr Tests",
-            "https://auth.example.com",
+            base_url(),
             "a-secure-test-secret-with-at-least-32-bytes",
         );
 

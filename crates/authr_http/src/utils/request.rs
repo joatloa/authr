@@ -1,20 +1,14 @@
 use actix_web::{HttpRequest, http::header::USER_AGENT};
 
-use authr_core::{context::AuthrContext, database::AuthDatabase};
+use url::Url;
 
 use crate::error::ServerError;
 
-/// Resolves the origin used when constructing email verification URLs.
-pub fn request_origin(
-    ctx: &AuthrContext<impl AuthDatabase + 'static>,
-    req: &HttpRequest,
-) -> Result<String, ServerError> {
+/// Extracts the origin from the incoming HTTP request.
+pub fn request_origin(req: &HttpRequest) -> Result<String, ServerError> {
     let connection = req.connection_info();
 
-    let url = ctx
-        .config()
-        .base_url
-        .resolve(Some(connection.host()), Some(connection.scheme()))
+    let url = Url::parse(&format!("{}://{}", connection.scheme(), connection.host()))
         .map_err(|_| ServerError::InvalidCallbackUrl)?;
 
     Ok(url.origin().ascii_serialization())

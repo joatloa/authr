@@ -1,142 +1,28 @@
 use chrono::{Duration, Utc};
-use url::Url;
+
 use uuid::Uuid;
 
-use authr_common::types::Account;
-use authr_core::{config::AuthrConfig, context::AuthrContext, error::AuthrCoreError};
-use authr_database::redb::RedbDatabase;
+use authr_common::types::Verification;
+use authr_core::{config::AuthrConfig, error::AuthrCoreError};
 use authr_oauth::SocialProviders;
 use authr_operations::{
     account::{
-        AccountInfoInput, CallbackLinkSocialAccountInput, CallbackLinkSocialAccountResult,
-        GetAccessTokenInput, LinkSocialAccountInput, ListAccountsInput, RefreshTokenInput,
-        UnlinkAccountInput, account_info, callback_link_social_account, get_access_token,
-        link_social_account, list_accounts, refresh_token, unlink_account,
+        AccountInfoInput, CallbackLinkSocialAccountResult, GetAccessTokenInput,
+        LinkSocialAccountInput, ListAccountsInput, RefreshTokenInput, UnlinkAccountInput,
+        account_info, callback_link_social_account, get_access_token, link_social_account,
+        list_accounts, refresh_token, unlink_account,
     },
-    auth::email::sign_up,
+    auth::oauth::VERIFICATION_PREFIX_OAUTH,
 };
 
 mod common;
-use common::{
-    create_context, create_context_with,
+use crate::common::{
+    REQUEST_ORIGIN, TEST_EMAIL, callback_link_input as callback_input, create_context,
+    create_context_with, create_database, create_social_account, create_user_with_credential,
+    create_user_without_credential,
+    log::init_tracing,
     oauth::{ACCESS_TOKEN, MockOAuth},
 };
-
-use crate::common::{
-    REQUEST_ORIGIN, TEST_PASSWORD, create_database, log::init_tracing, metadata_config,
-    sign_up_input,
-};
-
-// -------------------- Constants --------------------
-
-const REDIRECT_URI: &str = "https://auth.example.com/api/auth/callback/test";
-
-// -------------------- Helpers --------------------
-
-async fn remove_credential_account(ctx: &AuthrContext<RedbDatabase>, user_id: Uuid) {
-    let account = ctx
-        .store()
-        .find_account_by_provider("credential", &user_id.to_string())
-        .await
-        .unwrap()
-        .unwrap();
-
-    ctx.store()
-        .delete_account_by_id(&account.id.to_string())
-        .await
-        .unwrap();
-}
-
-async fn create_user(ctx: &AuthrContext<RedbDatabase>, email: &str) -> (Uuid, Uuid) {
-    let result = sign_up(
-        ctx,
-        sign_up_input(email, TEST_PASSWORD),
-        metadata_config(),
-        REQUEST_ORIGIN,
-    )
-    .await
-    .unwrap();
-
-    let user_id = result.user.id;
-    let session_id = result.session.unwrap().id;
-
-    (user_id, session_id)
-}
-
-fn social_account(
-    user_id: Uuid,
-    account_id: &str,
-    access_token: Option<&str>,
-    refresh_token: Option<&str>,
-    expires_at: Option<chrono::DateTime<Utc>>,
-) -> Account {
-    Account::new_social(
-        user_id,
-        "test".to_owned(),
-        account_id.to_owned(),
-        access_token.map(str::to_owned),
-        refresh_token.map(str::to_owned),
-        expires_at,
-        None,
-        Some("profile email".to_owned()),
-        None,
-    )
-}
-
-async fn create_social_account(
-    ctx: &AuthrContext<RedbDatabase>,
-    user_id: Uuid,
-    account_id: &str,
-    access_token: Option<&str>,
-    refresh_token: Option<&str>,
-    expires_at: Option<chrono::DateTime<Utc>>,
-) -> Account {
-    ctx.store()
-        .create_account(social_account(
-            user_id,
-            account_id,
-            access_token,
-            refresh_token,
-            expires_at,
-        ))
-        .await
-        .unwrap()
-}
-
-async fn start_link(
-    ctx: &AuthrContext<RedbDatabase>,
-    user_id: Uuid,
-    session_id: Uuid,
-) -> authr_operations::account::LinkSocialAccountResult {
-    link_social_account(
-        ctx,
-        LinkSocialAccountInput {
-            user_id,
-            session_id,
-            provider_id: "test".to_owned(),
-            redirect_uri: Url::parse(REDIRECT_URI).unwrap(),
-            callback_url: Some("https://app.example.com/settings/accounts".to_owned()),
-            scopes: None,
-        },
-    )
-    .await
-    .unwrap()
-}
-
-fn callback_input(
-    state: String,
-    browser_binding_token: Option<String>,
-) -> CallbackLinkSocialAccountInput {
-    CallbackLinkSocialAccountInput {
-        provider_id: "test".to_owned(),
-        code: Some("test-authorization-code".to_owned()),
-        error: None,
-        error_description: None,
-        state,
-        redirect_uri: Url::parse(REDIRECT_URI).unwrap(),
-        browser_binding_token,
-    }
-}
 
 // -------------------- List accounts --------------------
 
@@ -146,11 +32,11 @@ async fn list_accounts_returns_empty_list_when_user_has_no_accounts() {
 
     // ----- Setup
     let ctx = create_context().await;
-    let (user_id, _) = create_user(&ctx, "user@example.com").await;
-    remove_credential_account(&ctx, user_id).await;
+
+    let (user, _) = create_user_without_credential(&ctx, TEST_EMAIL, false).await;
 
     // ----- List accounts
-    let result = list_accounts(&ctx, ListAccountsInput { user_id })
+    let result = list_accounts(&ctx, ListAccountsInput { user_id: user.id })
         .await
         .unwrap();
 
@@ -164,12 +50,12 @@ async fn list_accounts_returns_user_accounts() {
 
     // ----- Setup
     let ctx = create_context().await;
-    let (user_id, _) = create_user(&ctx, "user@example.com").await;
-    remove_credential_account(&ctx, user_id).await;
+
+    let (user, _) = create_user_without_credential(&ctx, TEST_EMAIL, false).await;
 
     create_social_account(
         &ctx,
-        user_id,
+        user.id,
         "provider-account-1",
         Some("access-token-1"),
         Some("refresh-token-1"),
@@ -179,7 +65,7 @@ async fn list_accounts_returns_user_accounts() {
 
     create_social_account(
         &ctx,
-        user_id,
+        user.id,
         "provider-account-2",
         Some("access-token-2"),
         None,
@@ -188,7 +74,7 @@ async fn list_accounts_returns_user_accounts() {
     .await;
 
     // ----- List accounts
-    let result = list_accounts(&ctx, ListAccountsInput { user_id })
+    let result = list_accounts(&ctx, ListAccountsInput { user_id: user.id })
         .await
         .unwrap();
 
@@ -198,7 +84,7 @@ async fn list_accounts_returns_user_accounts() {
         result
             .accounts
             .iter()
-            .all(|account| account.user_id == user_id)
+            .all(|account| account.user_id == user.id)
     );
     assert!(
         result
@@ -220,14 +106,12 @@ async fn list_accounts_does_not_return_other_users_accounts() {
 
     // ----- Setup
     let ctx = create_context().await;
-    let (user_id, _) = create_user(&ctx, "user@example.com").await;
-    let (other_user_id, _) = create_user(&ctx, "other@example.com").await;
-    remove_credential_account(&ctx, user_id).await;
 
-    create_social_account(&ctx, other_user_id, "other-account", None, None, None).await;
+    let (user, _) = create_user_without_credential(&ctx, TEST_EMAIL, false).await;
+    create_user_with_credential(&ctx, "other@example.com", false).await;
 
     // ----- List accounts
-    let result = list_accounts(&ctx, ListAccountsInput { user_id })
+    let result = list_accounts(&ctx, ListAccountsInput { user_id: user.id })
         .await
         .unwrap();
 
@@ -244,11 +128,12 @@ async fn account_info_returns_provider_user_info() {
     // ----- Setup
     let oauth = MockOAuth::new().await;
     let ctx = oauth.create_context().await;
-    let (user_id, _) = create_user(&ctx, "user@example.com").await;
+
+    let (user, _, _) = create_user_with_credential(&ctx, TEST_EMAIL, false).await;
 
     let account = create_social_account(
         &ctx,
-        user_id,
+        user.id,
         "provider-account",
         Some(ACCESS_TOKEN),
         None,
@@ -260,7 +145,7 @@ async fn account_info_returns_provider_user_info() {
     let result = account_info(
         &ctx,
         AccountInfoInput {
-            user_id,
+            user_id: user.id,
             account_id: account.id.to_string(),
         },
     )
@@ -270,7 +155,7 @@ async fn account_info_returns_provider_user_info() {
     // ----- Verify response
     assert_eq!(result.id, "provider-user-123");
     assert_eq!(result.name.as_deref(), Some("Test User"));
-    assert_eq!(result.email.as_deref(), Some("user@example.com"));
+    assert_eq!(result.email.as_deref(), Some(TEST_EMAIL));
     assert!(result.email_verified);
 
     // ----- Verify provider request
@@ -283,25 +168,16 @@ async fn account_info_rejects_account_owned_by_another_user() {
 
     // ----- Setup
     let ctx = create_context().await;
-    let (user_id, _) = create_user(&ctx, "user@example.com").await;
-    let (other_user_id, _) = create_user(&ctx, "other@example.com").await;
 
-    let account = create_social_account(
-        &ctx,
-        other_user_id,
-        "provider-account",
-        Some(ACCESS_TOKEN),
-        None,
-        None,
-    )
-    .await;
+    let (user, _, _) = create_user_with_credential(&ctx, TEST_EMAIL, false).await;
+    let (_, _, other_account) = create_user_with_credential(&ctx, "other@example.com", false).await;
 
     // ----- Get account info
     let result = account_info(
         &ctx,
         AccountInfoInput {
-            user_id,
-            account_id: account.id.to_string(),
+            user_id: user.id,
+            account_id: other_account.id.to_string(),
         },
     )
     .await;
@@ -317,15 +193,16 @@ async fn account_info_rejects_account_without_access_token() {
     // ----- Setup
     let oauth = MockOAuth::new().await;
     let ctx = oauth.create_context().await;
-    let (user_id, _) = create_user(&ctx, "user@example.com").await;
 
-    let account = create_social_account(&ctx, user_id, "provider-account", None, None, None).await;
+    let (user, _, _) = create_user_with_credential(&ctx, TEST_EMAIL, false).await;
+
+    let account = create_social_account(&ctx, user.id, "provider-account", None, None, None).await;
 
     // ----- Get account info
     let result = account_info(
         &ctx,
         AccountInfoInput {
-            user_id,
+            user_id: user.id,
             account_id: account.id.to_string(),
         },
     )
@@ -346,11 +223,12 @@ async fn get_access_token_returns_stored_credentials() {
 
     // ----- Setup
     let ctx = create_context().await;
-    let (user_id, _) = create_user(&ctx, "user@example.com").await;
+
+    let (user, _, _) = create_user_with_credential(&ctx, TEST_EMAIL, false).await;
 
     let account = create_social_account(
         &ctx,
-        user_id,
+        user.id,
         "provider-account",
         Some("stored-access-token"),
         Some("stored-refresh-token"),
@@ -362,7 +240,7 @@ async fn get_access_token_returns_stored_credentials() {
     let result = get_access_token(
         &ctx,
         GetAccessTokenInput {
-            user_id,
+            user_id: user.id,
             account_id: account.id.to_string(),
         },
     )
@@ -384,12 +262,13 @@ async fn get_access_token_rejects_account_owned_by_another_user() {
 
     // ----- Setup
     let ctx = create_context().await;
-    let (user_id, _) = create_user(&ctx, "user@example.com").await;
-    let (other_user_id, _) = create_user(&ctx, "other@example.com").await;
+
+    let (user, _, _) = create_user_with_credential(&ctx, TEST_EMAIL, false).await;
+    let (other_user, _, _) = create_user_with_credential(&ctx, "other@example.com", false).await;
 
     let account = create_social_account(
         &ctx,
-        other_user_id,
+        other_user.id,
         "provider-account",
         Some("stored-access-token"),
         None,
@@ -401,7 +280,7 @@ async fn get_access_token_rejects_account_owned_by_another_user() {
     let result = get_access_token(
         &ctx,
         GetAccessTokenInput {
-            user_id,
+            user_id: user.id,
             account_id: account.id.to_string(),
         },
     )
@@ -418,11 +297,12 @@ async fn get_access_token_refreshes_expired_credentials() {
     // ----- Setup
     let oauth = MockOAuth::new().await;
     let ctx = oauth.create_context().await;
-    let (user_id, _) = create_user(&ctx, "user@example.com").await;
+
+    let (user, _, _) = create_user_with_credential(&ctx, TEST_EMAIL, false).await;
 
     let account = create_social_account(
         &ctx,
-        user_id,
+        user.id,
         "provider-account",
         Some("old-access-token"),
         Some("old-refresh-token"),
@@ -434,7 +314,7 @@ async fn get_access_token_refreshes_expired_credentials() {
     let result = get_access_token(
         &ctx,
         GetAccessTokenInput {
-            user_id,
+            user_id: user.id,
             account_id: account.id.to_string(),
         },
     )
@@ -458,11 +338,12 @@ async fn refresh_token_updates_and_persists_credentials() {
     // ----- Setup
     let oauth = MockOAuth::new().await;
     let ctx = oauth.create_context().await;
-    let (user_id, _) = create_user(&ctx, "user@example.com").await;
+
+    let (user, _, _) = create_user_with_credential(&ctx, TEST_EMAIL, false).await;
 
     let account = create_social_account(
         &ctx,
-        user_id,
+        user.id,
         "provider-account",
         Some("old-access-token"),
         Some("old-refresh-token"),
@@ -474,7 +355,7 @@ async fn refresh_token_updates_and_persists_credentials() {
     let result = refresh_token(
         &ctx,
         RefreshTokenInput {
-            user_id,
+            user_id: user.id,
             account_id: account.id.to_string(),
         },
     )
@@ -512,11 +393,12 @@ async fn refresh_token_rejects_account_without_refresh_token() {
     // ----- Setup
     let oauth = MockOAuth::new().await;
     let ctx = oauth.create_context().await;
-    let (user_id, _) = create_user(&ctx, "user@example.com").await;
+
+    let (user, _, _) = create_user_with_credential(&ctx, TEST_EMAIL, false).await;
 
     let account = create_social_account(
         &ctx,
-        user_id,
+        user.id,
         "provider-account",
         Some("stored-access-token"),
         None,
@@ -528,7 +410,7 @@ async fn refresh_token_rejects_account_without_refresh_token() {
     let result = refresh_token(
         &ctx,
         RefreshTokenInput {
-            user_id,
+            user_id: user.id,
             account_id: account.id.to_string(),
         },
     )
@@ -547,30 +429,44 @@ async fn link_social_account_creates_authorization_url_and_transaction() {
     // ----- Setup
     let oauth = MockOAuth::new().await;
     let ctx = oauth.create_context().await;
-    let (user_id, session_id) = create_user(&ctx, "user@example.com").await;
+
+    let (user, session, _) = create_user_with_credential(&ctx, TEST_EMAIL, false).await;
 
     // ----- Link account
-    let result = start_link(&ctx, user_id, session_id).await;
+    let result = link_social_account(
+        &ctx,
+        LinkSocialAccountInput {
+            user_id: user.id,
+            session_id: session.id,
+            provider_id: "test".to_owned(),
+            callback_url: Some("https://app.example.com/settings/accounts".to_owned()),
+            request_origin: REQUEST_ORIGIN.to_owned(),
+            scopes: None,
+        },
+    )
+    .await
+    .unwrap();
 
     // ----- Verify authorization URL
     assert_eq!(
         result.authorization_url.origin().ascii_serialization(),
         oauth.url()
     );
+    let query: std::collections::HashMap<String, String> = result
+        .authorization_url
+        .query_pairs()
+        .map(|(key, value)| (key.into_owned(), value.into_owned()))
+        .collect();
     assert_eq!(
-        result
-            .authorization_url
-            .query_pairs()
-            .find(|(key, _)| key == "state")
-            .unwrap()
-            .1,
-        result.state
+        query.get("redirect_uri").unwrap(),
+        "https://app.example.com/api/auth/callback/test"
     );
+    assert_eq!(query.get("state").unwrap(), &result.state);
 
     // ----- Verify transaction creation
     let verification = ctx
         .store()
-        .find_verification_by_identifier(&format!("oauth:{}", result.state))
+        .find_verification_by_identifier(&format!("{VERIFICATION_PREFIX_OAUTH}{}", result.state))
         .await
         .unwrap();
 
@@ -584,17 +480,18 @@ async fn link_social_account_rejects_invalid_session() {
     // ----- Setup
     let oauth = MockOAuth::new().await;
     let ctx = oauth.create_context().await;
-    let (user_id, _) = create_user(&ctx, "user@example.com").await;
+
+    let (user, _, _) = create_user_with_credential(&ctx, TEST_EMAIL, false).await;
 
     // ----- Link account
     let result = link_social_account(
         &ctx,
         LinkSocialAccountInput {
-            user_id,
+            user_id: user.id,
             session_id: Uuid::new_v4(),
             provider_id: "test".to_owned(),
-            redirect_uri: Url::parse(REDIRECT_URI).unwrap(),
             callback_url: None,
+            request_origin: "https://auth.example.com".to_owned(),
             scopes: None,
         },
     )
@@ -623,17 +520,18 @@ async fn link_social_account_rejects_when_linking_is_disabled() {
     config.security.account.linking_enabled = false;
 
     let ctx = create_context_with(create_database().await, config).await;
-    let (user_id, session_id) = create_user(&ctx, "user@example.com").await;
+
+    let (user, session, _) = create_user_with_credential(&ctx, TEST_EMAIL, false).await;
 
     // ----- Link account
     let result = link_social_account(
         &ctx,
         LinkSocialAccountInput {
-            user_id,
-            session_id,
+            user_id: user.id,
+            session_id: session.id,
             provider_id: "test".to_owned(),
-            redirect_uri: Url::parse(REDIRECT_URI).unwrap(),
             callback_url: None,
+            request_origin: "https://auth.example.com".to_owned(),
             scopes: None,
         },
     )
@@ -641,6 +539,104 @@ async fn link_social_account_rejects_when_linking_is_disabled() {
 
     // ----- Verify response
     assert!(matches!(result, Err(AuthrCoreError::FeatureDisabled(_))));
+}
+
+#[tokio::test]
+async fn link_social_account_resolves_relative_callback_url() {
+    init_tracing();
+
+    // ----- Setup
+    let oauth = MockOAuth::new().await;
+    let ctx = oauth.create_context().await;
+
+    let (user, session, _) = create_user_with_credential(&ctx, TEST_EMAIL, false).await;
+
+    // ----- Start linking
+    let result = link_social_account(
+        &ctx,
+        LinkSocialAccountInput {
+            user_id: user.id,
+            session_id: session.id,
+            provider_id: "test".to_owned(),
+            callback_url: Some("/settings/accounts?tab=linked#provider".to_owned()),
+            request_origin: "https://app.example.com".to_owned(),
+            scopes: None,
+        },
+    )
+    .await
+    .unwrap();
+
+    // ----- Verify transaction
+    let verification = ctx
+        .store()
+        .find_verification_by_identifier(&format!("{VERIFICATION_PREFIX_OAUTH}{}", result.state))
+        .await
+        .unwrap()
+        .unwrap();
+
+    let transaction: authr_oauth::OAuthTransaction =
+        serde_json::from_str(&verification.value).unwrap();
+
+    assert_eq!(
+        transaction.callback_url.as_deref(),
+        Some("https://app.example.com/settings/accounts?tab=linked#provider")
+    );
+}
+
+#[tokio::test]
+async fn link_social_account_rejects_disallowed_callback_url() {
+    init_tracing();
+
+    // ----- Setup
+    let oauth = MockOAuth::new().await;
+    let ctx = oauth.create_context().await;
+
+    let (user, session, _) = create_user_with_credential(&ctx, TEST_EMAIL, false).await;
+
+    // ----- Start linking
+    let result = link_social_account(
+        &ctx,
+        LinkSocialAccountInput {
+            user_id: user.id,
+            session_id: session.id,
+            provider_id: "test".to_owned(),
+            callback_url: Some("https://untrusted.example.net/settings".to_owned()),
+            request_origin: "https://app.example.com".to_owned(),
+            scopes: None,
+        },
+    )
+    .await;
+
+    // ----- Verify response
+    assert!(matches!(result, Err(AuthrCoreError::InvalidCallbackUrl)));
+}
+
+#[tokio::test]
+async fn link_social_account_rejects_malformed_request_origin() {
+    init_tracing();
+
+    // ----- Setup
+    let oauth = MockOAuth::new().await;
+    let ctx = oauth.create_context().await;
+
+    let (user, session, _) = create_user_with_credential(&ctx, TEST_EMAIL, false).await;
+
+    // ----- Start linking
+    let result = link_social_account(
+        &ctx,
+        LinkSocialAccountInput {
+            user_id: user.id,
+            session_id: session.id,
+            provider_id: "test".to_owned(),
+            callback_url: None,
+            request_origin: "not a URL".to_owned(),
+            scopes: None,
+        },
+    )
+    .await;
+
+    // ----- Verify response
+    assert!(matches!(result, Err(AuthrCoreError::InvalidCallbackUrl)));
 }
 
 // -------------------- Account-link callback --------------------
@@ -652,13 +648,28 @@ async fn callback_link_social_account_creates_account() {
     // ----- Setup
     let oauth = MockOAuth::new().await;
     let ctx = oauth.create_context().await;
-    let (user_id, session_id) = create_user(&ctx, "user@example.com").await;
-    let link = start_link(&ctx, user_id, session_id).await;
+
+    let (user, session, _) = create_user_with_credential(&ctx, TEST_EMAIL, false).await;
+
+    // ----- Link account
+    let link_result = link_social_account(
+        &ctx,
+        LinkSocialAccountInput {
+            user_id: user.id,
+            session_id: session.id,
+            provider_id: "test".to_owned(),
+            callback_url: Some("https://app.example.com/settings/accounts".to_owned()),
+            request_origin: REQUEST_ORIGIN.to_owned(),
+            scopes: None,
+        },
+    )
+    .await
+    .unwrap();
 
     // ----- Handle callback
     let result = callback_link_social_account(
         &ctx,
-        callback_input(link.state, Some(link.browser_binding_token)),
+        callback_input(link_result.state, Some(link_result.browser_binding_token)),
     )
     .await
     .unwrap();
@@ -672,7 +683,7 @@ async fn callback_link_social_account_creates_account() {
         panic!("expected account to be linked");
     };
 
-    assert_eq!(account.user_id, user_id);
+    assert_eq!(account.user_id, user.id);
     assert_eq!(account.provider_id, "test");
     assert_eq!(account.account_id, "provider-user-123");
     assert_eq!(
@@ -701,12 +712,27 @@ async fn callback_link_social_account_rejects_missing_browser_binding() {
     // ----- Setup
     let oauth = MockOAuth::new().await;
     let ctx = oauth.create_context().await;
-    let (user_id, session_id) = create_user(&ctx, "user@example.com").await;
-    let link = start_link(&ctx, user_id, session_id).await;
-    let state = link.state;
+
+    let (user, session, _) = create_user_with_credential(&ctx, TEST_EMAIL, false).await;
+
+    // ----- Link account
+    let link_result = link_social_account(
+        &ctx,
+        LinkSocialAccountInput {
+            user_id: user.id,
+            session_id: session.id,
+            provider_id: "test".to_owned(),
+            callback_url: Some("https://app.example.com/settings/accounts".to_owned()),
+            request_origin: REQUEST_ORIGIN.to_owned(),
+            scopes: None,
+        },
+    )
+    .await
+    .unwrap();
 
     // ----- Handle callback
-    let result = callback_link_social_account(&ctx, callback_input(state.clone(), None)).await;
+    let result =
+        callback_link_social_account(&ctx, callback_input(link_result.state.clone(), None)).await;
 
     // ----- Verify response
     assert!(matches!(
@@ -717,7 +743,10 @@ async fn callback_link_social_account_rejects_missing_browser_binding() {
     // ----- Verify transaction was not consumed
     let verification = ctx
         .store()
-        .find_verification_by_identifier(&format!("oauth:{state}"))
+        .find_verification_by_identifier(&format!(
+            "{VERIFICATION_PREFIX_OAUTH}{}",
+            link_result.state
+        ))
         .await
         .unwrap();
 
@@ -731,14 +760,31 @@ async fn callback_link_social_account_rejects_invalid_browser_binding() {
     // ----- Setup
     let oauth = MockOAuth::new().await;
     let ctx = oauth.create_context().await;
-    let (user_id, session_id) = create_user(&ctx, "user@example.com").await;
-    let link = start_link(&ctx, user_id, session_id).await;
-    let state = link.state;
+
+    let (user, session, _) = create_user_with_credential(&ctx, TEST_EMAIL, false).await;
+
+    // ----- Link account
+    let link_result = link_social_account(
+        &ctx,
+        LinkSocialAccountInput {
+            user_id: user.id,
+            session_id: session.id,
+            provider_id: "test".to_owned(),
+            callback_url: Some("https://app.example.com/settings/accounts".to_owned()),
+            request_origin: REQUEST_ORIGIN.to_owned(),
+            scopes: None,
+        },
+    )
+    .await
+    .unwrap();
 
     // ----- Handle callback
     let result = callback_link_social_account(
         &ctx,
-        callback_input(state.clone(), Some("wrong-browser-token".to_owned())),
+        callback_input(
+            link_result.state.clone(),
+            Some("wrong-browser-token".to_owned()),
+        ),
     )
     .await;
 
@@ -751,7 +797,10 @@ async fn callback_link_social_account_rejects_invalid_browser_binding() {
     // ----- Verify transaction was not consumed
     let verification = ctx
         .store()
-        .find_verification_by_identifier(&format!("oauth:{state}"))
+        .find_verification_by_identifier(&format!(
+            "{VERIFICATION_PREFIX_OAUTH}{}",
+            link_result.state
+        ))
         .await
         .unwrap();
 
@@ -765,10 +814,25 @@ async fn callback_link_social_account_rejects_provider_mismatch() {
     // ----- Setup
     let oauth = MockOAuth::new().await;
     let ctx = oauth.create_context().await;
-    let (user_id, session_id) = create_user(&ctx, "user@example.com").await;
-    let link = start_link(&ctx, user_id, session_id).await;
 
-    let mut input = callback_input(link.state, Some(link.browser_binding_token));
+    let (user, session, _) = create_user_with_credential(&ctx, TEST_EMAIL, false).await;
+
+    // ----- Link account
+    let link_result = link_social_account(
+        &ctx,
+        LinkSocialAccountInput {
+            user_id: user.id,
+            session_id: session.id,
+            provider_id: "test".to_owned(),
+            callback_url: Some("https://app.example.com/settings/accounts".to_owned()),
+            request_origin: REQUEST_ORIGIN.to_owned(),
+            scopes: None,
+        },
+    )
+    .await
+    .unwrap();
+
+    let mut input = callback_input(link_result.state, Some(link_result.browser_binding_token));
     input.provider_id = "another-provider".to_owned();
 
     // ----- Handle callback
@@ -788,13 +852,29 @@ async fn callback_link_social_account_rejects_email_mismatch() {
     // ----- Setup
     let oauth = MockOAuth::new().await;
     let ctx = oauth.create_context().await;
-    let (user_id, session_id) = create_user(&ctx, "different@example.com").await;
-    let link = start_link(&ctx, user_id, session_id).await;
+
+    let (user, session, _) =
+        create_user_with_credential(&ctx, "different@example.com", false).await;
+
+    // ----- Link account
+    let link_result = link_social_account(
+        &ctx,
+        LinkSocialAccountInput {
+            user_id: user.id,
+            session_id: session.id,
+            provider_id: "test".to_owned(),
+            callback_url: Some("https://app.example.com/settings/accounts".to_owned()),
+            request_origin: REQUEST_ORIGIN.to_owned(),
+            scopes: None,
+        },
+    )
+    .await
+    .unwrap();
 
     // ----- Handle callback
     let result = callback_link_social_account(
         &ctx,
-        callback_input(link.state, Some(link.browser_binding_token)),
+        callback_input(link_result.state, Some(link_result.browser_binding_token)),
     )
     .await;
 
@@ -810,17 +890,30 @@ async fn callback_link_social_account_rejects_account_linked_to_another_user() {
     let oauth = MockOAuth::new().await;
     let ctx = oauth.create_context().await;
 
-    let (user_id, session_id) = create_user(&ctx, "user@example.com").await;
-    let (other_user_id, _) = create_user(&ctx, "other@example.com").await;
+    let (user, session, _) = create_user_with_credential(&ctx, TEST_EMAIL, false).await;
+    let (other_user, _, _) = create_user_with_credential(&ctx, "other@example.com", false).await;
 
-    create_social_account(&ctx, other_user_id, "provider-user-123", None, None, None).await;
+    create_social_account(&ctx, other_user.id, "provider-user-123", None, None, None).await;
 
-    let link = start_link(&ctx, user_id, session_id).await;
+    // ----- Link account
+    let link_result = link_social_account(
+        &ctx,
+        LinkSocialAccountInput {
+            user_id: user.id,
+            session_id: session.id,
+            provider_id: "test".to_owned(),
+            callback_url: Some("https://app.example.com/settings/accounts".to_owned()),
+            request_origin: REQUEST_ORIGIN.to_owned(),
+            scopes: None,
+        },
+    )
+    .await
+    .unwrap();
 
     // ----- Handle callback
     let result = callback_link_social_account(
         &ctx,
-        callback_input(link.state, Some(link.browser_binding_token)),
+        callback_input(link_result.state, Some(link_result.browser_binding_token)),
     )
     .await;
 
@@ -835,10 +928,25 @@ async fn callback_link_social_account_returns_provider_error() {
     // ----- Setup
     let oauth = MockOAuth::new().await;
     let ctx = oauth.create_context().await;
-    let (user_id, session_id) = create_user(&ctx, "user@example.com").await;
-    let link = start_link(&ctx, user_id, session_id).await;
 
-    let mut input = callback_input(link.state, Some(link.browser_binding_token));
+    let (user, session, _) = create_user_with_credential(&ctx, TEST_EMAIL, false).await;
+
+    // ----- Link account
+    let link_result = link_social_account(
+        &ctx,
+        LinkSocialAccountInput {
+            user_id: user.id,
+            session_id: session.id,
+            provider_id: "test".to_owned(),
+            callback_url: Some("https://app.example.com/settings/accounts".to_owned()),
+            request_origin: REQUEST_ORIGIN.to_owned(),
+            scopes: None,
+        },
+    )
+    .await
+    .unwrap();
+
+    let mut input = callback_input(link_result.state, Some(link_result.browser_binding_token));
     input.code = None;
     input.error = Some("access_denied".to_owned());
     input.error_description = Some("User cancelled authorization".to_owned());
@@ -858,6 +966,215 @@ async fn callback_link_social_account_returns_provider_error() {
     ));
 }
 
+#[tokio::test]
+async fn callback_link_rejects_malformed_request_origin_without_consuming_transaction() {
+    init_tracing();
+
+    // ----- Setup
+    let oauth = MockOAuth::new().await;
+    let ctx = oauth.create_context().await;
+
+    let (user, session, _) = create_user_with_credential(&ctx, TEST_EMAIL, false).await;
+
+    // ----- Link account
+    let link_result = link_social_account(
+        &ctx,
+        LinkSocialAccountInput {
+            user_id: user.id,
+            session_id: session.id,
+            provider_id: "test".to_owned(),
+            callback_url: Some("https://app.example.com/settings/accounts".to_owned()),
+            request_origin: REQUEST_ORIGIN.to_owned(),
+            scopes: None,
+        },
+    )
+    .await
+    .unwrap();
+
+    let identifier = format!("{VERIFICATION_PREFIX_OAUTH}{}", link_result.state);
+
+    let mut input = callback_input(link_result.state, Some(link_result.browser_binding_token));
+    input.request_origin = "not a URL".to_owned();
+
+    // ----- Process callback
+    let result = callback_link_social_account(&ctx, input).await;
+
+    // ----- Verify response
+    assert!(matches!(result, Err(AuthrCoreError::InvalidCallbackUrl)));
+
+    // ----- Verify transaction remains available
+    assert!(
+        ctx.store()
+            .find_verification_by_identifier(&identifier)
+            .await
+            .unwrap()
+            .is_some()
+    );
+}
+
+#[tokio::test]
+async fn callback_link_rejects_missing_authorization_code_after_consuming_transaction() {
+    init_tracing();
+
+    // ----- Setup
+    let oauth = MockOAuth::new().await;
+    let ctx = oauth.create_context().await;
+
+    let (user, session, _) = create_user_with_credential(&ctx, TEST_EMAIL, false).await;
+
+    // ----- Link account
+    let link_result = link_social_account(
+        &ctx,
+        LinkSocialAccountInput {
+            user_id: user.id,
+            session_id: session.id,
+            provider_id: "test".to_owned(),
+            callback_url: Some("https://app.example.com/settings/accounts".to_owned()),
+            request_origin: REQUEST_ORIGIN.to_owned(),
+            scopes: None,
+        },
+    )
+    .await
+    .unwrap();
+
+    let identifier = format!("{VERIFICATION_PREFIX_OAUTH}{}", link_result.state);
+
+    let mut input = callback_input(link_result.state, Some(link_result.browser_binding_token));
+    input.code = None;
+
+    // ----- Process callback
+    let result = callback_link_social_account(&ctx, input).await;
+
+    // ----- Verify response
+    assert!(matches!(
+        result,
+        Err(AuthrCoreError::InvalidAccountLinkTransaction)
+    ));
+
+    // ----- Verify transaction consumption
+    assert!(
+        ctx.store()
+            .find_verification_by_identifier(&identifier)
+            .await
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[tokio::test]
+async fn callback_link_rejects_expired_transaction_without_consuming_it() {
+    init_tracing();
+
+    // ----- Setup
+    let oauth = MockOAuth::new().await;
+    let ctx = oauth.create_context().await;
+
+    let (user, session, _) = create_user_with_credential(&ctx, TEST_EMAIL, false).await;
+
+    // ----- Link account
+    let link_result = link_social_account(
+        &ctx,
+        LinkSocialAccountInput {
+            user_id: user.id,
+            session_id: session.id,
+            provider_id: "test".to_owned(),
+            callback_url: Some("https://app.example.com/settings/accounts".to_owned()),
+            request_origin: REQUEST_ORIGIN.to_owned(),
+            scopes: None,
+        },
+    )
+    .await
+    .unwrap();
+
+    let identifier = format!("{VERIFICATION_PREFIX_OAUTH}{}", link_result.state);
+
+    let verification = ctx
+        .store()
+        .find_verification_by_identifier(&identifier)
+        .await
+        .unwrap()
+        .unwrap();
+
+    ctx.store()
+        .delete_verifications_by_identifier(&identifier)
+        .await
+        .unwrap();
+
+    ctx.store()
+        .create_verification(Verification::new(
+            identifier.clone(),
+            verification.value,
+            Utc::now() - Duration::seconds(1),
+        ))
+        .await
+        .unwrap();
+
+    // ----- Process callback
+    let result = callback_link_social_account(
+        &ctx,
+        callback_input(link_result.state, Some(link_result.browser_binding_token)),
+    )
+    .await;
+
+    // ----- Verify response
+    assert!(matches!(
+        result,
+        Err(AuthrCoreError::AccountLinkTransactionExpired)
+    ));
+
+    // ----- Verify expired transaction remains available
+    assert!(
+        ctx.store()
+            .find_verification_by_identifier(&identifier)
+            .await
+            .unwrap()
+            .is_some()
+    );
+}
+
+#[tokio::test]
+async fn callback_link_succeeds_without_application_callback_url() {
+    init_tracing();
+
+    // ----- Setup
+    let oauth = MockOAuth::new().await;
+    let ctx = oauth.create_context().await;
+
+    let (user, session, _) = create_user_with_credential(&ctx, TEST_EMAIL, false).await;
+
+    // ----- Start linking
+    let link = link_social_account(
+        &ctx,
+        LinkSocialAccountInput {
+            user_id: user.id,
+            session_id: session.id,
+            provider_id: "test".to_owned(),
+            callback_url: None,
+            request_origin: "https://auth.example.com".to_owned(),
+            scopes: None,
+        },
+    )
+    .await
+    .unwrap();
+
+    // ----- Complete linking
+    let result = callback_link_social_account(
+        &ctx,
+        callback_input(link.state, Some(link.browser_binding_token)),
+    )
+    .await
+    .unwrap();
+
+    // ----- Verify response
+    assert!(matches!(
+        result,
+        CallbackLinkSocialAccountResult::Linked {
+            callback_url: None,
+            ..
+        }
+    ));
+}
+
 // -------------------- Unlink account --------------------
 
 #[tokio::test]
@@ -866,18 +1183,17 @@ async fn unlink_account_removes_account_when_user_has_multiple_accounts() {
 
     // ----- Setup
     let ctx = create_context().await;
-    let (user_id, _) = create_user(&ctx, "user@example.com").await;
-    remove_credential_account(&ctx, user_id).await;
+    let (user, _) = create_user_without_credential(&ctx, TEST_EMAIL, false).await;
 
-    let first = create_social_account(&ctx, user_id, "provider-account-1", None, None, None).await;
+    let first = create_social_account(&ctx, user.id, "provider-account-1", None, None, None).await;
 
-    create_social_account(&ctx, user_id, "provider-account-2", None, None, None).await;
+    create_social_account(&ctx, user.id, "provider-account-2", None, None, None).await;
 
     // ----- Unlink account
     let result = unlink_account(
         &ctx,
         UnlinkAccountInput {
-            user_id,
+            user_id: user.id,
             account_id: first.id.to_string(),
         },
     )
@@ -890,7 +1206,7 @@ async fn unlink_account_removes_account_when_user_has_multiple_accounts() {
     // ----- Verify persistence
     let accounts = ctx
         .store()
-        .find_accounts_by_user_id(&user_id.to_string())
+        .find_accounts_by_user_id(&user.id.to_string())
         .await
         .unwrap();
 
@@ -904,16 +1220,16 @@ async fn unlink_account_rejects_removing_last_account_by_default() {
 
     // ----- Setup
     let ctx = create_context().await;
-    let (user_id, _) = create_user(&ctx, "user@example.com").await;
-    remove_credential_account(&ctx, user_id).await;
 
-    let account = create_social_account(&ctx, user_id, "provider-account", None, None, None).await;
+    let (user, _) = create_user_without_credential(&ctx, TEST_EMAIL, false).await;
+
+    let account = create_social_account(&ctx, user.id, "provider-account", None, None, None).await;
 
     // ----- Unlink account
     let result = unlink_account(
         &ctx,
         UnlinkAccountInput {
-            user_id,
+            user_id: user.id,
             account_id: account.id.to_string(),
         },
     )
@@ -939,16 +1255,16 @@ async fn unlink_account_allows_removing_last_account_when_configured() {
     config.security.account.allow_unlinking_all = true;
 
     let ctx = create_context_with(create_database().await, config).await;
-    let (user_id, _) = create_user(&ctx, "user@example.com").await;
-    remove_credential_account(&ctx, user_id).await;
 
-    let account = create_social_account(&ctx, user_id, "provider-account", None, None, None).await;
+    let (user, _) = create_user_without_credential(&ctx, TEST_EMAIL, false).await;
+
+    let account = create_social_account(&ctx, user.id, "provider-account", None, None, None).await;
 
     // ----- Unlink account
     let result = unlink_account(
         &ctx,
         UnlinkAccountInput {
-            user_id,
+            user_id: user.id,
             account_id: account.id.to_string(),
         },
     )
@@ -961,7 +1277,7 @@ async fn unlink_account_allows_removing_last_account_when_configured() {
     // ----- Verify persistence
     let accounts = ctx
         .store()
-        .find_accounts_by_user_id(&user_id.to_string())
+        .find_accounts_by_user_id(&user.id.to_string())
         .await
         .unwrap();
 
@@ -974,17 +1290,18 @@ async fn unlink_account_rejects_account_owned_by_another_user() {
 
     // ----- Setup
     let ctx = create_context().await;
-    let (user_id, _) = create_user(&ctx, "user@example.com").await;
-    let (other_user_id, _) = create_user(&ctx, "other@example.com").await;
+
+    let (user, _, _) = create_user_with_credential(&ctx, TEST_EMAIL, false).await;
+    let (other_user, _, _) = create_user_with_credential(&ctx, "other@example.com", false).await;
 
     let account =
-        create_social_account(&ctx, other_user_id, "provider-account", None, None, None).await;
+        create_social_account(&ctx, other_user.id, "provider-account", None, None, None).await;
 
     // ----- Unlink account
     let result = unlink_account(
         &ctx,
         UnlinkAccountInput {
-            user_id,
+            user_id: user.id,
             account_id: account.id.to_string(),
         },
     )

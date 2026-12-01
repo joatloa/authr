@@ -11,7 +11,10 @@ use authr_oauth::{
     generate_pkce_pair,
 };
 
-use crate::{auth::MetadataConfig, utils::update_account_tokens};
+use crate::{
+    auth::MetadataConfig,
+    utils::{get_provider_callback_url, resolve_request_origin, update_account_tokens},
+};
 
 // -------------------- Constants --------------------
 
@@ -25,12 +28,10 @@ pub const VERIFICATION_PREFIX_OAUTH: &str = "oauth:";
 pub struct SignInSocialInput {
     /// ID of the configured OAuth provider.
     pub provider_id: String,
+    /// Origin of the request.
+    pub request_origin: String,
     /// Application URL to redirect to after authentication.
-    ///
-    /// This URL must already have been validated by the HTTP layer.
     pub callback_url: Option<String>,
-    /// Provider callback URL used for the OAuth authorization flow.
-    pub redirect_uri: Url,
     /// Override the provider's default OAuth scopes.
     pub scopes: Option<Vec<String>>,
 }
@@ -48,18 +49,22 @@ pub struct SignInSocialResult {
 
 /// Creates an OAuth authorization URL and persists the transaction.
 ///
-/// Generates PKCE credentials, state, and a browser-binding token. The
-/// callback URL and provider redirect URI must be validated by the caller.
+/// Generates PKCE credentials, state, and a browser-binding token.
+/// Resolves the application callback URL and constructs the provider
+/// callback URL internally.
 ///
 /// # Example
 ///
 /// ```ignore
-/// let result = sign_in_social(&ctx, SignInSocialInput {
-///     provider_id: "google".to_owned(),
-///     callback_url: Some("https://app.example.com/dashboard".to_owned()),
-///     redirect_uri: Url::parse("https://auth.example.com/api/auth/callback/google")?,
-///     scopes: None,
-/// }).await?;
+/// let result = sign_in_social(
+///     &ctx,
+///     SignInSocialInput {
+///         provider_id: "google".to_owned(),
+///         request_origin: "https://auth.example.com".to_owned(),
+///         callback_url: Some("https://app.example.com/dashboard".to_owned()),
+///         scopes: None,
+///     },
+/// ).await?;
 /// ```
 #[tracing::instrument(
     target = "operations::auth::oauth::sign_in_social",
@@ -73,6 +78,13 @@ pub async fn sign_in_social<D: AuthDatabase + 'static>(
 ) -> Result<SignInSocialResult, AuthrCoreError> {
     let store = ctx.store();
     let config = ctx.config();
+
+    // ----- Validate URLs
+    let request_origin = resolve_request_origin(ctx, &input.request_origin)?;
+    let callback_url =
+        crate::utils::resolve_callback_url(ctx, &request_origin, input.callback_url.as_deref())?;
+    let provider_callback_url =
+        get_provider_callback_url(&request_origin, &config.base_path, &input.provider_id)?;
 
     // ----- Find provider
     let Some(provider) = config.social_providers.get(&input.provider_id) else {
@@ -98,7 +110,7 @@ pub async fn sign_in_social<D: AuthDatabase + 'static>(
         .authorization_url_with_scopes(
             &state,
             code_challenge,
-            &input.redirect_uri,
+            &provider_callback_url,
             input.scopes.as_deref(),
         )
         .map_err(|error| AuthrCoreError::OAuthOperationFailed(error.to_string()))?;
@@ -107,7 +119,7 @@ pub async fn sign_in_social<D: AuthDatabase + 'static>(
     let transaction = OAuthTransaction {
         provider_id: provider_id.clone(),
         code_verifier: code_verifier.secret().to_owned(),
-        callback_url: input.callback_url,
+        callback_url,
         nonce: None,
         link: None,
         browser_binding_hash,
@@ -151,10 +163,10 @@ pub struct OAuthCallbackInput {
     pub error_description: Option<String>,
     /// State returned by the provider.
     pub state: Option<String>,
-    /// Provider callback URL used during the authorization request.
-    pub redirect_uri: Url,
     /// Browser-binding token received from the OAuth initiation cookie.
     pub browser_binding_token: Option<String>,
+    /// Origin of the callback request.
+    pub request_origin: String,
 }
 
 /// Result of processing an OAuth callback.
@@ -162,8 +174,8 @@ pub struct OAuthCallbackInput {
 pub enum OAuthCallbackResult {
     /// OAuth authentication completed successfully.
     Authenticated {
-        /// Application callback URL to redirect to.
-        callback_url: String,
+        /// Application callback URL to redirect to, if supplied.
+        callback_url: Option<String>,
         /// Authenticated application user.
         user: User,
         /// Newly created authenticated session.
@@ -188,15 +200,19 @@ pub enum OAuthCallbackResult {
 /// # Example
 ///
 /// ```ignore
-/// let result = callback(&ctx, OAuthCallbackInput {
-///     provider_id: "google".to_owned(),
-///     code: Some(authorization_code),
-///     error: None,
-///     error_description: None,
-///     state: Some(state),
-///     redirect_uri,
-///     browser_binding_token: Some(binding_token),
-/// }, metadata).await?;
+/// let result = callback(
+///     &ctx,
+///     OAuthCallbackInput {
+///         provider_id: "google".to_owned(),
+///         code: Some(authorization_code),
+///         error: None,
+///         error_description: None,
+///         state: Some(state),
+///         browser_binding_token: Some(binding_token),
+///         request_origin: "https://auth.example.com".to_owned(),
+///     },
+///     metadata,
+/// ).await?;
 /// ```
 #[tracing::instrument(
     target = "operations::auth::oauth::callback",
@@ -210,6 +226,11 @@ pub async fn callback<D: AuthDatabase + 'static>(
     metadata: MetadataConfig,
 ) -> Result<OAuthCallbackResult, AuthrCoreError> {
     let store = ctx.store();
+
+    // ----- Resolve provider callback URL
+    let request_origin = resolve_request_origin(ctx, &input.request_origin)?;
+    let provider_callback_url =
+        get_provider_callback_url(&request_origin, &ctx.config().base_path, &input.provider_id)?;
 
     // ----- Validate state
     let Some(state) = input.state.as_deref() else {
@@ -298,9 +319,6 @@ pub async fn callback<D: AuthDatabase + 'static>(
         });
     }
 
-    // ----- Resolve application callback URL
-    let callback_url = transaction.callback_url.unwrap_or_else(|| "/".to_owned());
-
     // ----- Validate authorization code
     let Some(code) = input.code else {
         tracing::warn!("OAuth callback received without authorization code");
@@ -320,7 +338,7 @@ pub async fn callback<D: AuthDatabase + 'static>(
 
     // ----- Exchange authorization code
     let tokens = match oauth
-        .exchange_code(&code, code_verifier.secret(), &input.redirect_uri)
+        .exchange_code(&code, code_verifier.secret(), &provider_callback_url)
         .await
     {
         Ok(tokens) => tokens,
@@ -379,7 +397,7 @@ pub async fn callback<D: AuthDatabase + 'static>(
     );
 
     Ok(OAuthCallbackResult::Authenticated {
-        callback_url,
+        callback_url: transaction.callback_url,
         user,
         session,
     })

@@ -2,13 +2,16 @@ use chrono::{Duration, Utc};
 use serde::Deserialize;
 use uuid::Uuid;
 
-use authr_common::types::{User, Verification};
+use authr_common::types::{Session, User, Verification};
 use authr_core::{
     context::AuthrContext, crypto::generate_random_token, database::AuthDatabase,
     error::AuthrCoreError,
 };
 
-use crate::utils::build_verify_email_url;
+use crate::{
+    auth::MetadataConfig,
+    utils::{build_verify_email_url, resolve_callback_url, resolve_request_origin},
+};
 
 // -------------------- Constants --------------------
 
@@ -32,6 +35,8 @@ pub const EMAIL_CHANGE_VERIFICATION: &str = "change-email-verification";
 pub struct SendVerificationEmailInput {
     /// Email address to send the verification message to.
     pub email: String,
+    /// Absolute origin of the incoming HTTP request, e.g. `https://example.com`.
+    pub request_origin: String,
     /// Optional URL to redirect to after successful verification.
     pub callback_url: Option<String>,
 }
@@ -51,12 +56,12 @@ pub struct SendVerificationEmailInput {
 ///
 /// let input = SendVerificationEmailInput {
 ///     email: "user@example.com".to_owned(),
+///     request_origin: "https://auth.example.com".to_owned(),
 ///     callback_url: Some("https://app.example.com/verified".to_owned()),
 /// };
 ///
 /// send_verification_email(&ctx, input, "https://auth.example.com")
 ///     .await?;
-/// # Ok::<(), authr_core::error::AuthrCoreError>(())
 /// ```
 ///
 /// The user receives a link similar to:
@@ -70,14 +75,15 @@ pub struct SendVerificationEmailInput {
 pub async fn send_verification_email<D: AuthDatabase + 'static>(
     ctx: &AuthrContext<D>,
     mut input: SendVerificationEmailInput,
-    request_origin: &str,
 ) -> Result<(), AuthrCoreError> {
     let store = ctx.store();
 
     let config = ctx.config();
     let email_verification_cfg = &config.authentication.email_verification;
 
-    // ----- Check Configuration
+    // ----- Validation
+
+    // Configuration
     if !email_verification_cfg.enabled {
         return Err(AuthrCoreError::FeatureDisabled("Email verification"));
     }
@@ -86,10 +92,19 @@ pub async fn send_verification_email<D: AuthDatabase + 'static>(
         return Err(AuthrCoreError::EmailVerificationSenderMissing);
     };
 
-    // ----- Normalize Email
+    // Urls
+    let request_origin = resolve_request_origin(ctx, &input.request_origin)?;
+    let callback_url = resolve_callback_url(ctx, &request_origin, input.callback_url.as_deref())?;
+
+    // Email
     input.email = input.email.trim().to_lowercase();
 
-    // ----- Find User
+    if !ctx.is_email_valid(&input.email) {
+        tracing::debug!("Send email verification: invalid email");
+        return Err(AuthrCoreError::InvalidEmail);
+    }
+
+    // ----- User
     let Some(user) = store.find_user_by_email(&input.email).await? else {
         // Do not reveal whether an email address belongs to an account.
         tracing::debug!("Verification requested for an unknown email");
@@ -97,7 +112,7 @@ pub async fn send_verification_email<D: AuthDatabase + 'static>(
         return Ok(());
     };
 
-    // ----- Check Verification Status
+    // Check Verification Status
     if user.email_verified {
         tracing::debug!("Verification requested for an already verified email");
 
@@ -111,11 +126,10 @@ pub async fn send_verification_email<D: AuthDatabase + 'static>(
 
     // ----- Build Verification URL
     let verification_url = build_verify_email_url(
-        request_origin,
-        &config.base_url,
+        &request_origin,
         &config.base_path,
         &token,
-        input.callback_url.as_deref(),
+        callback_url.as_deref(),
     )?;
 
     // ----- Persist Verification
@@ -183,7 +197,6 @@ struct EmailChangeVerification {
     user_id: String,
     current_email: String,
     new_email: String,
-    callback_url: Option<String>,
 }
 
 /// Requests a change to the user's email address.
@@ -237,7 +250,6 @@ struct EmailChangeVerification {
 /// };
 ///
 /// let result = change_email(&ctx, input).await?;
-/// # Ok::<(), authr_core::error::AuthrCoreError>(())
 /// ```
 ///
 /// The user first receives a confirmation email at their current address.
@@ -259,12 +271,18 @@ pub async fn change_email<D: AuthDatabase + 'static>(
     let email_change_cfg = &config.authentication.email_change;
     let email_verification_cfg = &config.authentication.email_verification;
 
-    // ----- Check Configuration
+    // ----- Validation
+
+    // Configuration
     if !email_change_cfg.enabled {
         return Err(AuthrCoreError::FeatureDisabled("Changing email"));
     }
 
-    // ----- Validate Current Session
+    // Urls
+    let request_origin = resolve_request_origin(ctx, &input.request_origin)?;
+    let callback_url = resolve_callback_url(ctx, &request_origin, input.callback_url.as_deref())?;
+
+    // Current session
     let session = store
         .find_session_by_token(&input.session_token)
         .await?
@@ -280,14 +298,14 @@ pub async fn change_email<D: AuthDatabase + 'static>(
         return Err(AuthrCoreError::SessionNotFresh);
     }
 
-    // ----- Normalize and Validate New Email
+    // New email
     input.new_email = input.new_email.trim().to_lowercase();
 
     if !ctx.is_email_valid(&input.new_email) {
         return Err(AuthrCoreError::InvalidEmail);
     }
 
-    // ----- Retrieve Current User
+    // ----- Current User
     let user = store
         .find_user_by_id(&input.user_id)
         .await?
@@ -297,7 +315,7 @@ pub async fn change_email<D: AuthDatabase + 'static>(
         return Err(AuthrCoreError::EmailUnchanged);
     }
 
-    // ----- Check Whether an Email Change Flow Is Available
+    // check whether an email change flow Is available
     let can_update_without_verification =
         !user.email_verified && email_change_cfg.update_without_verification;
 
@@ -352,11 +370,10 @@ pub async fn change_email<D: AuthDatabase + 'static>(
             );
 
             let url = build_verify_email_url(
-                &input.request_origin,
-                &config.base_url,
+                &request_origin,
                 &config.base_path,
                 &token,
-                input.callback_url.as_deref(),
+                callback_url.as_deref(),
             )?;
 
             store.create_verification(verification).await?;
@@ -410,7 +427,6 @@ pub async fn change_email<D: AuthDatabase + 'static>(
         "user_id": user.id.to_string(),
         "current_email": user.email,
         "new_email": input.new_email,
-        "callback_url": input.callback_url,
     })
     .to_string();
 
@@ -422,11 +438,10 @@ pub async fn change_email<D: AuthDatabase + 'static>(
 
     // ----- Build Verification URL
     let url = build_verify_email_url(
-        &input.request_origin,
-        &config.base_url,
+        &request_origin,
         &config.base_path,
         &token,
-        input.callback_url.as_deref(),
+        callback_url.as_deref(),
     )?;
 
     // ----- Persist Verification
@@ -488,8 +503,10 @@ pub struct VerifyEmailInput {
     pub token: String,
     /// Origin of the request, used to construct any subsequent verification URL.
     pub request_origin: String,
-    /// Optional URL to redirect to after successful verification.
+    /// Unvalidated URL to redirect to after successful verification.
     pub callback_url: Option<String>,
+    /// Raw session token, if the request already has a session.
+    pub session_token: Option<String>,
 }
 
 /// Result of an email verification operation.
@@ -497,11 +514,32 @@ pub struct VerifyEmailInput {
 pub struct VerifyEmailResult {
     /// The user whose email address was verified or changed.
     pub user: User,
+    /// Session created or reused after successful verification.
+    pub session: Option<Session>,
     /// Whether the email address was already verified before this operation.
     pub already_verified: bool,
     /// Whether this operation was part of an email change flow.
     pub is_email_change: bool,
+    /// Optional URL to redirect to after successful verification.
+    pub callback_url: Option<String>,
 }
+
+/// Error returned when email verification fails.
+#[derive(Debug)]
+pub struct VerifyEmailError {
+    /// The underlying verification error.
+    pub error: AuthrCoreError,
+    /// Validated URL to redirect to, when available.
+    pub callback_url: Option<String>,
+}
+
+impl std::fmt::Display for VerifyEmailError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.error.fmt(f)
+    }
+}
+
+impl std::error::Error for VerifyEmailError {}
 
 /// Consumes a verification token and verifies the associated email address.
 ///
@@ -510,8 +548,10 @@ pub struct VerifyEmailResult {
 /// are processed.
 ///
 /// For ordinary verification, the user's `email_verified` flag is set to true.
-/// For email changes, the new address is updated after the required verification
-/// steps, without automatically changing the user's existing verification status.
+/// If automatic sign-in is enabled, an existing session belonging to the user
+/// is reused, or a new session is created.
+///
+/// Email changes do not automatically sign in the user.
 ///
 /// # Example: Verifying an email address
 ///
@@ -522,12 +562,14 @@ pub struct VerifyEmailResult {
 ///     token: token_from_email_link,
 ///     request_origin: "https://auth.example.com".to_owned(),
 ///     callback_url: None,
+///     session_token: None,
+///     ip_address: None,
+///     user_agent: None,
 /// };
 ///
 /// let result = verify_email(&ctx, input).await?;
 ///
 /// assert!(result.user.email_verified);
-/// # Ok::<(), authr_core::error::AuthrCoreError>(())
 /// ```
 ///
 /// For a verified user's email change, the first confirmation link does not
@@ -536,73 +578,127 @@ pub struct VerifyEmailResult {
 #[tracing::instrument(target = "operations::email::verify_email", skip_all, err)]
 pub async fn verify_email<D: AuthDatabase + 'static>(
     ctx: &AuthrContext<D>,
-    input: VerifyEmailInput,
-) -> Result<VerifyEmailResult, AuthrCoreError> {
+    mut input: VerifyEmailInput,
+    metadata: MetadataConfig,
+) -> Result<VerifyEmailResult, VerifyEmailError> {
     let store = ctx.store();
+
     let config = ctx.config();
     let email_verification_cfg = &config.authentication.email_verification;
 
-    // ----- Check Configuration
+    // ----- Validation
     if !email_verification_cfg.enabled {
-        return Err(AuthrCoreError::FeatureDisabled("Email verification"));
-    }
-
-    // ----- Consume Verification
-    let identifier = format!("{VERIFICATION_PREFIX_EMAIL}{}", input.token);
-
-    let verification = store
-        .consume_verification(&identifier)
-        .await?
-        .ok_or(AuthrCoreError::InvalidVerificationToken)?;
-
-    // ----- Check Expiration
-    if verification.expires_at <= Utc::now() {
-        return Err(AuthrCoreError::VerificationExpired);
-    }
-
-    // ----- Handle Email Change Verification
-    if let Ok(payload) = serde_json::from_str::<EmailChangeVerification>(&verification.value) {
-        return verify_email_change(ctx, payload, &input).await;
-    }
-
-    // ----- Find User for Normal Email Verification
-    let mut user = store
-        .find_user_by_id(&verification.value)
-        .await?
-        .ok_or(AuthrCoreError::UserNotFound)?;
-
-    // ----- Check Verification Status
-    if user.email_verified {
-        tracing::debug!(
-            user_id = %user.id,
-            "User email was already verified"
-        );
-
-        return Ok(VerifyEmailResult {
-            user,
-            already_verified: true,
-            is_email_change: false,
+        return Err(VerifyEmailError {
+            error: AuthrCoreError::FeatureDisabled("Email verification"),
+            callback_url: None,
         });
     }
 
-    // ----- Update User
-    user.email_verified = true;
+    // ----- Resolve URLs
+    input.request_origin =
+        resolve_request_origin(ctx, &input.request_origin).map_err(|error| VerifyEmailError {
+            error,
+            callback_url: None,
+        })?;
 
-    let user = store
-        .update_user(user)
-        .await?
-        .ok_or(AuthrCoreError::UserNotFound)?;
+    input.callback_url =
+        resolve_callback_url(ctx, &input.request_origin, input.callback_url.as_deref()).map_err(
+            |error| VerifyEmailError {
+                error,
+                callback_url: None,
+            },
+        )?;
 
-    tracing::info!(
-        user_id = %user.id,
-        "User email verified successfully"
-    );
+    let callback_url = input.callback_url.clone();
 
-    Ok(VerifyEmailResult {
-        user,
-        already_verified: false,
-        is_email_change: false,
-    })
+    // ----- Verify email
+    let result = async {
+        // ----- Verification
+        let identifier = format!("{VERIFICATION_PREFIX_EMAIL}{}", input.token);
+
+        let verification = store
+            .consume_verification(&identifier)
+            .await?
+            .ok_or(AuthrCoreError::InvalidVerificationToken)?;
+
+        if verification.expires_at <= Utc::now() {
+            return Err(AuthrCoreError::VerificationExpired);
+        }
+
+        // ----- Handle Email Change Verification
+        if let Ok(payload) = serde_json::from_str::<EmailChangeVerification>(&verification.value) {
+            return verify_email_change(ctx, payload, &input).await;
+        }
+
+        // ----- Find User for Normal Email Verification
+        let mut user = store
+            .find_user_by_id(&verification.value)
+            .await?
+            .ok_or(AuthrCoreError::UserNotFound)?;
+
+        // ----- Check Verification Status
+        if user.email_verified {
+            tracing::debug!(
+                user_id = %user.id,
+                "User email was already verified"
+            );
+
+            return Ok(VerifyEmailResult {
+                user,
+                session: None,
+                already_verified: true,
+                is_email_change: false,
+                callback_url: callback_url.clone(),
+            });
+        }
+
+        // ----- Update User
+        user.email_verified = true;
+
+        let user = store
+            .update_user(user)
+            .await?
+            .ok_or(AuthrCoreError::UserNotFound)?;
+
+        tracing::info!(
+            user_id = %user.id,
+            "User email verified successfully"
+        );
+
+        Ok(VerifyEmailResult {
+            user,
+            session: None,
+            already_verified: false,
+            is_email_change: false,
+            callback_url: callback_url.clone(),
+        })
+    }
+    .await;
+
+    let mut result = result.map_err(|error| VerifyEmailError {
+        error,
+        callback_url: callback_url.clone(),
+    })?;
+
+    // ----- Automatic Sign-In
+    if email_verification_cfg.auto_sign_in && !result.is_email_change {
+        result.session = Some(
+            create_verification_session(
+                ctx,
+                result.user.id,
+                input.session_token.as_deref(),
+                metadata.ip_address,
+                metadata.user_agent,
+            )
+            .await
+            .map_err(|error| VerifyEmailError {
+                error,
+                callback_url,
+            })?,
+        );
+    }
+
+    Ok(result)
 }
 
 async fn verify_email_change<D: AuthDatabase + 'static>(
@@ -642,7 +738,6 @@ async fn verify_email_change<D: AuthDatabase + 'static>(
             "user_id": payload.user_id,
             "current_email": payload.current_email,
             "new_email": payload.new_email,
-            "callback_url": payload.callback_url,
         })
         .to_string();
 
@@ -654,17 +749,11 @@ async fn verify_email_change<D: AuthDatabase + 'static>(
             ))
             .await?;
 
-        let callback_url = input
-            .callback_url
-            .as_deref()
-            .or(payload.callback_url.as_deref());
-
         let verification_url = build_verify_email_url(
             &input.request_origin,
-            &config.base_url,
             &config.base_path,
             &token,
-            callback_url,
+            input.callback_url.as_deref(),
         )?;
 
         let mut recipient = user.clone();
@@ -694,8 +783,10 @@ async fn verify_email_change<D: AuthDatabase + 'static>(
 
         return Ok(VerifyEmailResult {
             user,
+            session: None,
             already_verified: false,
             is_email_change: true,
+            callback_url: input.callback_url.clone(),
         });
     }
 
@@ -726,7 +817,40 @@ async fn verify_email_change<D: AuthDatabase + 'static>(
 
     Ok(VerifyEmailResult {
         user,
+        session: None,
         already_verified: false,
         is_email_change: true,
+        callback_url: input.callback_url.clone(),
     })
+}
+
+// -------------------- Helpers --------------------
+
+async fn create_verification_session<D: AuthDatabase + 'static>(
+    ctx: &AuthrContext<D>,
+    user_id: Uuid,
+    session_token: Option<&str>,
+    ip_address: Option<String>,
+    user_agent: Option<String>,
+) -> Result<Session, AuthrCoreError> {
+    let store = ctx.store();
+
+    // ----- Reuse Existing Session
+    if let Some(token) = session_token {
+        if let Some(mut session) = store.find_session_by_token(token).await?
+            && session.user_id == user_id
+            && session.expires_at > Utc::now()
+        {
+            session.token = token.to_owned();
+            return Ok(session);
+        }
+    }
+
+    // ----- Create Session
+    let session = Session::new(user_id, ip_address, user_agent);
+
+    store
+        .create_session(session, ctx.session_lifetime(true))
+        .await
+        .map_err(Into::into)
 }

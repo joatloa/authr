@@ -1,62 +1,21 @@
-use url::Url;
+use chrono::{Duration, Utc};
 
-use authr_core::{context::AuthrContext, error::AuthrCoreError};
-use authr_database::redb::RedbDatabase;
-use authr_operations::auth::{
-    MetadataConfig,
-    oauth::{
-        OAuthCallbackInput, OAuthCallbackResult, SignInSocialInput, SignInSocialResult, callback,
-        sign_in_social,
-    },
+use authr_common::types::Verification;
+use authr_core::error::AuthrCoreError;
+use authr_operations::auth::oauth::{
+    OAuthCallbackInput, OAuthCallbackResult, SignInSocialInput, VERIFICATION_PREFIX_OAUTH,
+    callback, sign_in_social,
 };
 
 mod common;
-use common::oauth::MockOAuth;
-
-use crate::common::log::init_tracing;
+use crate::common::{
+    REQUEST_ORIGIN, TEST_EMAIL, TEST_IP_ADRESS, TEST_NAME, TEST_USER_AGENT, log::init_tracing,
+    metadata_config, oauth::MockOAuth,
+};
 
 // -------------------- Constants --------------------
 
 const CALLBACK_URL: &str = "https://app.example.com/dashboard";
-const REDIRECT_URI: &str = "https://auth.example.com/api/auth/callback/test";
-
-// -------------------- Helpers --------------------
-
-fn redirect_uri() -> Url {
-    Url::parse(REDIRECT_URI).unwrap()
-}
-
-fn sign_in_input() -> SignInSocialInput {
-    SignInSocialInput {
-        provider_id: "test".to_owned(),
-        callback_url: Some(CALLBACK_URL.to_owned()),
-        redirect_uri: redirect_uri(),
-        scopes: None,
-    }
-}
-
-async fn start_sign_in(ctx: &AuthrContext<RedbDatabase>) -> SignInSocialResult {
-    sign_in_social(ctx, sign_in_input()).await.unwrap()
-}
-
-fn callback_input(state: String, browser_binding_token: String) -> OAuthCallbackInput {
-    OAuthCallbackInput {
-        provider_id: "test".to_owned(),
-        code: Some("test-authorization-code".to_owned()),
-        error: None,
-        error_description: None,
-        state: Some(state),
-        redirect_uri: redirect_uri(),
-        browser_binding_token: Some(browser_binding_token),
-    }
-}
-
-fn metadata() -> MetadataConfig {
-    MetadataConfig {
-        ip_address: Some("127.0.0.1".to_owned()),
-        user_agent: Some("Authr Tests".to_owned()),
-    }
-}
 
 // -------------------- Sign-in --------------------
 
@@ -69,7 +28,17 @@ async fn sign_in_social_returns_authorization_url_and_browser_binding() {
     let ctx = oauth.create_context().await;
 
     // ----- Start sign-in
-    let result = sign_in_social(&ctx, sign_in_input()).await.unwrap();
+    let result = sign_in_social(
+        &ctx,
+        SignInSocialInput {
+            provider_id: "test".to_owned(),
+            request_origin: REQUEST_ORIGIN.to_owned(),
+            callback_url: Some(CALLBACK_URL.to_owned()),
+            scopes: None,
+        },
+    )
+    .await
+    .unwrap();
 
     // ----- Verify response
     assert!(!result.state.is_empty());
@@ -89,7 +58,10 @@ async fn sign_in_social_returns_authorization_url_and_browser_binding() {
     assert_eq!(result.authorization_url.path(), "/authorize");
     assert_eq!(query.get("client_id").unwrap(), "test-client-id");
     assert_eq!(query.get("state").unwrap(), &result.state);
-    assert_eq!(query.get("redirect_uri").unwrap(), REDIRECT_URI);
+    assert_eq!(
+        query.get("redirect_uri").unwrap(),
+        "https://app.example.com/api/auth/callback/test"
+    );
     assert_eq!(query.get("code_challenge_method").unwrap(), "S256");
     assert!(query.contains_key("code_challenge"));
     assert!(query.get("scope").unwrap().contains("profile"));
@@ -107,16 +79,106 @@ async fn sign_in_social_rejects_unknown_provider() {
     let ctx = oauth.create_context().await;
 
     // ----- Start sign-in
-    let input = SignInSocialInput {
-        provider_id: "unknown".to_owned(),
-        ..sign_in_input()
-    };
+    let result = sign_in_social(
+        &ctx,
+        SignInSocialInput {
+            provider_id: "unknown".to_owned(),
+            request_origin: REQUEST_ORIGIN.to_owned(),
+            callback_url: None,
+            scopes: None,
+        },
+    )
+    .await;
 
     // ----- Verify error
-    assert!(matches!(
-        sign_in_social(&ctx, input).await,
-        Err(AuthrCoreError::ProviderNotFound(_))
-    ));
+    assert!(matches!(result, Err(AuthrCoreError::ProviderNotFound(_))));
+}
+
+// ----- Callback URL
+
+#[tokio::test]
+async fn sign_in_social_resolves_relative_callback_url() {
+    init_tracing();
+
+    // ----- Setup
+    let oauth = MockOAuth::new().await;
+    let ctx = oauth.create_context().await;
+
+    // ----- Start sign-in
+    let result = sign_in_social(
+        &ctx,
+        SignInSocialInput {
+            provider_id: "test".to_owned(),
+            request_origin: REQUEST_ORIGIN.to_owned(),
+            callback_url: Some("/settings?tab=accounts#linked".to_owned()),
+            scopes: None,
+        },
+    )
+    .await
+    .unwrap();
+
+    // ----- Verify transaction
+    let verification = ctx
+        .store()
+        .find_verification_by_identifier(&format!("oauth:{}", result.state))
+        .await
+        .unwrap()
+        .unwrap();
+    let transaction: authr_oauth::OAuthTransaction =
+        serde_json::from_str(&verification.value).unwrap();
+
+    assert_eq!(
+        transaction.callback_url.as_deref(),
+        Some((REQUEST_ORIGIN.to_owned() + "/settings?tab=accounts#linked").as_str())
+    );
+}
+
+#[tokio::test]
+async fn sign_in_social_rejects_disallowed_callback_url() {
+    init_tracing();
+
+    // ----- Setup
+    let oauth = MockOAuth::new().await;
+    let ctx = oauth.create_context().await;
+
+    // ----- Start sign-in
+    let result = sign_in_social(
+        &ctx,
+        SignInSocialInput {
+            provider_id: "test".to_owned(),
+            request_origin: REQUEST_ORIGIN.to_owned(),
+            callback_url: Some("https://untrusted.example.net/continue".to_owned()),
+            scopes: None,
+        },
+    )
+    .await;
+
+    // ----- Verify response
+    assert!(matches!(result, Err(AuthrCoreError::InvalidCallbackUrl)));
+}
+
+#[tokio::test]
+async fn sign_in_social_rejects_malformed_request_origin() {
+    init_tracing();
+
+    // ----- Setup
+    let oauth = MockOAuth::new().await;
+    let ctx = oauth.create_context().await;
+
+    // ----- Start sign-in
+    let result = sign_in_social(
+        &ctx,
+        SignInSocialInput {
+            provider_id: "test".to_owned(),
+            request_origin: "not a URL".to_owned(),
+            callback_url: None,
+            scopes: None,
+        },
+    )
+    .await;
+
+    // ----- Verify response
+    assert!(matches!(result, Err(AuthrCoreError::InvalidCallbackUrl)));
 }
 
 // -------------------- Callback --------------------
@@ -130,25 +192,44 @@ async fn callback_authenticates_user_and_creates_account_and_session() {
     let ctx = oauth.create_context().await;
 
     // ----- Start sign-in
-    let sign_in = start_sign_in(&ctx).await;
+    let sign_in_result = sign_in_social(
+        &ctx,
+        SignInSocialInput {
+            provider_id: "test".to_owned(),
+            request_origin: REQUEST_ORIGIN.to_owned(),
+            callback_url: Some(CALLBACK_URL.to_owned()),
+            scopes: None,
+        },
+    )
+    .await
+    .unwrap();
 
     // ----- Process callback
-    let result = callback(
+    let callback_result = callback(
         &ctx,
-        callback_input(sign_in.state, sign_in.browser_binding_token),
-        metadata(),
+        OAuthCallbackInput {
+            provider_id: "test".to_owned(),
+            code: Some("test-authorization-code".to_owned()),
+            error: None,
+            error_description: None,
+            state: Some(sign_in_result.state.clone()),
+            browser_binding_token: Some(sign_in_result.browser_binding_token),
+            request_origin: REQUEST_ORIGIN.to_owned(),
+        },
+        metadata_config(),
     )
     .await
     .unwrap();
 
     // ----- Verify response
-    let (user, session) = match result {
+    let (user, session) = match callback_result {
         OAuthCallbackResult::Authenticated {
             callback_url,
             user,
             session,
         } => {
-            assert_eq!(callback_url, CALLBACK_URL);
+            assert_eq!(callback_url.as_deref(), Some(CALLBACK_URL));
+
             (user, session)
         }
         OAuthCallbackResult::RedirectError { error, description } => {
@@ -156,12 +237,12 @@ async fn callback_authenticates_user_and_creates_account_and_session() {
         }
     };
 
-    assert_eq!(user.email, "user@example.com");
-    assert_eq!(user.name, "Test User");
+    assert_eq!(user.email, TEST_EMAIL);
+    assert_eq!(user.name, TEST_NAME);
     assert!(user.email_verified);
     assert_eq!(session.user_id, user.id);
-    assert_eq!(session.ip_address.as_deref(), Some("127.0.0.1"));
-    assert_eq!(session.user_agent.as_deref(), Some("Authr Tests"));
+    assert_eq!(session.ip_address.as_deref(), Some(TEST_IP_ADRESS));
+    assert_eq!(session.user_agent.as_deref(), Some(TEST_USER_AGENT));
 
     // ----- Verify account creation
     let account = ctx
@@ -193,38 +274,63 @@ async fn callback_rejects_invalid_browser_binding_without_consuming_state() {
     let ctx = oauth.create_context().await;
 
     // ----- Start sign-in
-    let sign_in = start_sign_in(&ctx).await;
+    let sign_in_result = sign_in_social(
+        &ctx,
+        SignInSocialInput {
+            provider_id: "test".to_owned(),
+            request_origin: REQUEST_ORIGIN.to_owned(),
+            callback_url: Some(CALLBACK_URL.to_owned()),
+            scopes: None,
+        },
+    )
+    .await
+    .unwrap();
 
     // ----- Try callback with incorrect browser binding
-    let result = callback(
+    let callback_result = callback(
         &ctx,
-        callback_input(
-            sign_in.state.clone(),
-            "incorrect-browser-binding".to_owned(),
-        ),
-        metadata(),
+        OAuthCallbackInput {
+            provider_id: "test".to_owned(),
+            code: Some("test-authorization-code".to_owned()),
+            error: None,
+            error_description: None,
+            state: Some(sign_in_result.state.clone()),
+            browser_binding_token: Some("incorrect-browser-binding".to_owned()),
+            request_origin: REQUEST_ORIGIN.to_owned(),
+        },
+        metadata_config(),
     )
     .await
     .unwrap();
 
     // ----- Verify rejection
     assert!(matches!(
-        result,
-        OAuthCallbackResult::RedirectError { error, .. }
-            if error == "invalid_state"
+        callback_result,
+        OAuthCallbackResult::RedirectError { error, .. } if error == "invalid_state"
     ));
 
     // ----- Retry with the correct browser binding
-    let result = callback(
+    let callback_result = callback(
         &ctx,
-        callback_input(sign_in.state, sign_in.browser_binding_token),
-        metadata(),
+        OAuthCallbackInput {
+            provider_id: "test".to_owned(),
+            code: Some("test-authorization-code".to_owned()),
+            error: None,
+            error_description: None,
+            state: Some(sign_in_result.state.clone()),
+            browser_binding_token: Some(sign_in_result.browser_binding_token),
+            request_origin: REQUEST_ORIGIN.to_owned(),
+        },
+        metadata_config(),
     )
     .await
     .unwrap();
 
     // ----- Verify successful retry
-    assert!(matches!(result, OAuthCallbackResult::Authenticated { .. }));
+    assert!(matches!(
+        callback_result,
+        OAuthCallbackResult::Authenticated { .. }
+    ));
 }
 
 // ----- Token exchange failure
@@ -238,22 +344,39 @@ async fn callback_returns_error_when_token_exchange_fails() {
     let ctx = oauth.create_context().await;
 
     // ----- Start sign-in
-    let sign_in = start_sign_in(&ctx).await;
+    let sign_in_result = sign_in_social(
+        &ctx,
+        SignInSocialInput {
+            provider_id: "test".to_owned(),
+            request_origin: REQUEST_ORIGIN.to_owned(),
+            callback_url: Some(CALLBACK_URL.to_owned()),
+            scopes: None,
+        },
+    )
+    .await
+    .unwrap();
 
     // ----- Process callback
-    let result = callback(
+    let callback_result = callback(
         &ctx,
-        callback_input(sign_in.state, sign_in.browser_binding_token),
-        metadata(),
+        OAuthCallbackInput {
+            provider_id: "test".to_owned(),
+            code: Some("test-authorization-code".to_owned()),
+            error: None,
+            error_description: None,
+            state: Some(sign_in_result.state.clone()),
+            browser_binding_token: Some(sign_in_result.browser_binding_token),
+            request_origin: REQUEST_ORIGIN.to_owned(),
+        },
+        metadata_config(),
     )
     .await
     .unwrap();
 
     // ----- Verify error
     assert!(matches!(
-        result,
-        OAuthCallbackResult::RedirectError { error, .. }
-            if error == "token_exchange_failed"
+        callback_result,
+        OAuthCallbackResult::RedirectError { error, .. } if error == "token_exchange_failed"
     ));
 
     // ----- Verify token request
@@ -289,25 +412,532 @@ async fn callback_rejects_unverified_provider_email() {
     let ctx = oauth.create_context().await;
 
     // ----- Start sign-in
-    let sign_in = start_sign_in(&ctx).await;
+    let sign_in_result = sign_in_social(
+        &ctx,
+        SignInSocialInput {
+            provider_id: "test".to_owned(),
+            request_origin: REQUEST_ORIGIN.to_owned(),
+            callback_url: Some(CALLBACK_URL.to_owned()),
+            scopes: None,
+        },
+    )
+    .await
+    .unwrap();
 
     // ----- Process callback
-    let result = callback(
+    let callback_result = callback(
         &ctx,
-        callback_input(sign_in.state, sign_in.browser_binding_token),
-        metadata(),
+        OAuthCallbackInput {
+            provider_id: "test".to_owned(),
+            code: Some("test-authorization-code".to_owned()),
+            error: None,
+            error_description: None,
+            state: Some(sign_in_result.state.clone()),
+            browser_binding_token: Some(sign_in_result.browser_binding_token),
+            request_origin: REQUEST_ORIGIN.to_owned(),
+        },
+        metadata_config(),
     )
     .await
     .unwrap();
 
     // ----- Verify rejection
     assert!(matches!(
-        result,
-        OAuthCallbackResult::RedirectError { error, .. }
-            if error == "email_not_verified"
+        callback_result,
+        OAuthCallbackResult::RedirectError { error, .. } if error == "email_not_verified"
     ));
 
     // ----- Verify HTTP requests
     oauth.assert_token_requested().await;
     oauth.assert_user_info_requested().await;
+}
+
+// ----- Request Origin
+
+#[tokio::test]
+async fn callback_rejects_malformed_request_origin_without_consuming_state() {
+    init_tracing();
+
+    // ----- Setup
+    let oauth = MockOAuth::new().await;
+    let ctx = oauth.create_context().await;
+
+    // ---- Start sign in
+    let sign_in_result = sign_in_social(
+        &ctx,
+        SignInSocialInput {
+            provider_id: "test".to_owned(),
+            request_origin: REQUEST_ORIGIN.to_owned(),
+            callback_url: Some(CALLBACK_URL.to_owned()),
+            scopes: None,
+        },
+    )
+    .await
+    .unwrap();
+
+    // ---- Process callback
+    let callback_result = callback(
+        &ctx,
+        OAuthCallbackInput {
+            provider_id: "test".to_owned(),
+            code: Some("test-authorization-code".to_owned()),
+            error: None,
+            error_description: None,
+            state: Some(sign_in_result.state.clone()),
+            browser_binding_token: Some(sign_in_result.browser_binding_token),
+            request_origin: "not a URL".to_owned(),
+        },
+        metadata_config(),
+    )
+    .await;
+
+    // ----- Verify response
+    assert!(matches!(
+        callback_result,
+        Err(AuthrCoreError::InvalidCallbackUrl)
+    ));
+
+    // ----- Verify transaction remains available
+    let identifier = format!("{VERIFICATION_PREFIX_OAUTH}{}", sign_in_result.state);
+    assert!(
+        ctx.store()
+            .find_verification_by_identifier(&identifier)
+            .await
+            .unwrap()
+            .is_some()
+    );
+}
+
+// ----- Callback Variations
+
+#[tokio::test]
+async fn callback_rejects_missing_state() {
+    init_tracing();
+
+    // ----- Setup
+    let oauth = MockOAuth::new().await;
+    let ctx = oauth.create_context().await;
+
+    // ----- Process callback
+    let result = callback(
+        &ctx,
+        OAuthCallbackInput {
+            provider_id: "test".to_owned(),
+            code: Some("test-authorization-code".to_owned()),
+            error: None,
+            error_description: None,
+            state: None,
+            browser_binding_token: Some("unused-binding".to_owned()),
+            request_origin: REQUEST_ORIGIN.to_owned(),
+        },
+        metadata_config(),
+    )
+    .await
+    .unwrap();
+
+    // ----- Verify response
+    assert!(matches!(
+        result,
+        OAuthCallbackResult::RedirectError { error, .. } if error == "state_not_found"
+    ));
+}
+
+#[tokio::test]
+async fn callback_rejects_missing_browser_binding_without_consuming_state() {
+    init_tracing();
+
+    // ----- Setup
+    let oauth = MockOAuth::new().await;
+    let ctx = oauth.create_context().await;
+
+    // ---- Start sign in
+    let sign_in_result = sign_in_social(
+        &ctx,
+        SignInSocialInput {
+            provider_id: "test".to_owned(),
+            request_origin: REQUEST_ORIGIN.to_owned(),
+            callback_url: Some(CALLBACK_URL.to_owned()),
+            scopes: None,
+        },
+    )
+    .await
+    .unwrap();
+
+    // ----- Process callback
+    let callback_result = callback(
+        &ctx,
+        OAuthCallbackInput {
+            provider_id: "test".to_owned(),
+            code: Some("test-authorization-code".to_owned()),
+            error: None,
+            error_description: None,
+            state: Some(sign_in_result.state.clone()),
+            browser_binding_token: None,
+            request_origin: REQUEST_ORIGIN.to_owned(),
+        },
+        metadata_config(),
+    )
+    .await
+    .unwrap();
+
+    // ----- Verify response
+    assert!(matches!(
+        callback_result,
+        OAuthCallbackResult::RedirectError { error, .. } if error == "invalid_state"
+    ));
+
+    // ----- Verify transaction remains available
+    let identifier = format!("{VERIFICATION_PREFIX_OAUTH}{}", sign_in_result.state);
+    assert!(
+        ctx.store()
+            .find_verification_by_identifier(&identifier)
+            .await
+            .unwrap()
+            .is_some()
+    );
+}
+
+#[tokio::test]
+async fn callback_rejects_provider_mismatch_without_consuming_state() {
+    init_tracing();
+
+    // ----- Setup
+    let oauth = MockOAuth::new().await;
+    let ctx = oauth.create_context().await;
+
+    // ---- Start sign in
+    let sign_in_result = sign_in_social(
+        &ctx,
+        SignInSocialInput {
+            provider_id: "test".to_owned(),
+            request_origin: REQUEST_ORIGIN.to_owned(),
+            callback_url: Some(CALLBACK_URL.to_owned()),
+            scopes: None,
+        },
+    )
+    .await
+    .unwrap();
+
+    // ----- Process callback
+    let callback_result = callback(
+        &ctx,
+        OAuthCallbackInput {
+            provider_id: "another-provider".to_owned(),
+            code: Some("test-authorization-code".to_owned()),
+            error: None,
+            error_description: None,
+            state: Some(sign_in_result.state.clone()),
+            browser_binding_token: Some(sign_in_result.browser_binding_token),
+            request_origin: REQUEST_ORIGIN.to_owned(),
+        },
+        metadata_config(),
+    )
+    .await
+    .unwrap();
+
+    // ----- Verify response
+    assert!(matches!(
+        callback_result,
+        OAuthCallbackResult::RedirectError { error, .. } if error == "provider_mismatch"
+    ));
+
+    // ----- Verify transaction remains available
+    let identifier = format!("{VERIFICATION_PREFIX_OAUTH}{}", sign_in_result.state);
+    assert!(
+        ctx.store()
+            .find_verification_by_identifier(&identifier)
+            .await
+            .unwrap()
+            .is_some()
+    );
+}
+
+#[tokio::test]
+async fn callback_returns_provider_authorization_error_and_consumes_state() {
+    init_tracing();
+
+    // ----- Setup
+    let oauth = MockOAuth::new().await;
+    let ctx = oauth.create_context().await;
+
+    // ---- Start sign in
+    let sign_in_result = sign_in_social(
+        &ctx,
+        SignInSocialInput {
+            provider_id: "test".to_owned(),
+            request_origin: REQUEST_ORIGIN.to_owned(),
+            callback_url: Some(CALLBACK_URL.to_owned()),
+            scopes: None,
+        },
+    )
+    .await
+    .unwrap();
+
+    // ----- Process callback
+    let callback_result = callback(
+        &ctx,
+        OAuthCallbackInput {
+            provider_id: "test".to_owned(),
+            code: None,
+            error: Some("access_denied".to_owned()),
+            error_description: Some("The user cancelled authorization".to_owned()),
+            state: Some(sign_in_result.state.clone()),
+            browser_binding_token: Some(sign_in_result.browser_binding_token),
+            request_origin: REQUEST_ORIGIN.to_owned(),
+        },
+        metadata_config(),
+    )
+    .await
+    .unwrap();
+
+    // ----- Verify response
+    assert!(matches!(
+        callback_result,
+        OAuthCallbackResult::RedirectError { error, description: Some(description) }
+            if error == "access_denied" && description == "The user cancelled authorization"
+    ));
+
+    // ----- Verify transaction consumption
+    let identifier = format!("{VERIFICATION_PREFIX_OAUTH}{}", sign_in_result.state);
+    assert!(
+        ctx.store()
+            .find_verification_by_identifier(&identifier)
+            .await
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[tokio::test]
+async fn callback_rejects_missing_authorization_code_and_consumes_state() {
+    init_tracing();
+
+    // ----- Setup
+    let oauth = MockOAuth::new().await;
+    let ctx = oauth.create_context().await;
+
+    // ---- Start sign in
+    let sign_in_result = sign_in_social(
+        &ctx,
+        SignInSocialInput {
+            provider_id: "test".to_owned(),
+            request_origin: REQUEST_ORIGIN.to_owned(),
+            callback_url: Some(CALLBACK_URL.to_owned()),
+            scopes: None,
+        },
+    )
+    .await
+    .unwrap();
+
+    // ----- Process callback
+    let callback_result = callback(
+        &ctx,
+        OAuthCallbackInput {
+            provider_id: "test".to_owned(),
+            code: None,
+            error: None,
+            error_description: None,
+            state: Some(sign_in_result.state.clone()),
+            browser_binding_token: Some(sign_in_result.browser_binding_token),
+            request_origin: REQUEST_ORIGIN.to_owned(),
+        },
+        metadata_config(),
+    )
+    .await
+    .unwrap();
+
+    // ----- Verify response
+    assert!(matches!(
+        callback_result,
+        OAuthCallbackResult::RedirectError { error, .. } if error == "code_not_found"
+    ));
+
+    // ----- Verify transaction consumption
+    let identifier = format!("{VERIFICATION_PREFIX_OAUTH}{}", sign_in_result.state);
+    assert!(
+        ctx.store()
+            .find_verification_by_identifier(&identifier)
+            .await
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[tokio::test]
+async fn callback_rejects_expired_state_without_consuming_transaction() {
+    init_tracing();
+
+    // ----- Setup
+    let oauth = MockOAuth::new().await;
+    let ctx = oauth.create_context().await;
+
+    // ---- Start sign in
+    let sign_in_result = sign_in_social(
+        &ctx,
+        SignInSocialInput {
+            provider_id: "test".to_owned(),
+            request_origin: REQUEST_ORIGIN.to_owned(),
+            callback_url: Some(CALLBACK_URL.to_owned()),
+            scopes: None,
+        },
+    )
+    .await
+    .unwrap();
+
+    let identifier = format!("{VERIFICATION_PREFIX_OAUTH}{}", sign_in_result.state);
+
+    // Expire the verification
+    let verification = ctx
+        .store()
+        .find_verification_by_identifier(&identifier)
+        .await
+        .unwrap()
+        .unwrap();
+
+    ctx.store()
+        .delete_verifications_by_identifier(&identifier)
+        .await
+        .unwrap();
+
+    ctx.store()
+        .create_verification(Verification::new(
+            identifier.clone(),
+            verification.value,
+            Utc::now() - Duration::seconds(1),
+        ))
+        .await
+        .unwrap();
+
+    // ----- Process callback
+    let callback_result = callback(
+        &ctx,
+        OAuthCallbackInput {
+            provider_id: "another-provider".to_owned(),
+            code: Some("test-authorization-code".to_owned()),
+            error: None,
+            error_description: None,
+            state: Some(sign_in_result.state),
+            browser_binding_token: Some(sign_in_result.browser_binding_token),
+            request_origin: REQUEST_ORIGIN.to_owned(),
+        },
+        metadata_config(),
+    )
+    .await
+    .unwrap();
+
+    // ----- Verify response
+    assert!(matches!(
+        callback_result,
+        OAuthCallbackResult::RedirectError { error, .. } if error == "state_expired"
+    ));
+
+    // ----- Verify expired transaction remains available for cleanup
+    assert!(
+        ctx.store()
+            .find_verification_by_identifier(&identifier)
+            .await
+            .unwrap()
+            .is_some()
+    );
+}
+
+#[tokio::test]
+async fn callback_rejects_replayed_state() {
+    init_tracing();
+
+    // ----- Setup
+    let oauth = MockOAuth::new().await;
+    let ctx = oauth.create_context().await;
+
+    // ---- Start sign in
+    let sign_in_result = sign_in_social(
+        &ctx,
+        SignInSocialInput {
+            provider_id: "test".to_owned(),
+            request_origin: REQUEST_ORIGIN.to_owned(),
+            callback_url: Some(CALLBACK_URL.to_owned()),
+            scopes: None,
+        },
+    )
+    .await
+    .unwrap();
+
+    // ----- Process callback
+    let callback_input = OAuthCallbackInput {
+        provider_id: "test".to_owned(),
+        code: Some("test-authorization-code".to_owned()),
+        error: None,
+        error_description: None,
+        state: Some(sign_in_result.state.clone()),
+        browser_binding_token: Some(sign_in_result.browser_binding_token),
+        request_origin: REQUEST_ORIGIN.to_owned(),
+    };
+
+    let callback_result = callback(&ctx, callback_input.clone(), metadata_config())
+        .await
+        .unwrap();
+
+    assert!(matches!(
+        callback_result,
+        OAuthCallbackResult::Authenticated { .. }
+    ));
+
+    // ----- Replay callback
+    let callback_replay_result = callback(&ctx, callback_input, metadata_config())
+        .await
+        .unwrap();
+
+    // ----- Verify response
+    assert!(matches!(
+        callback_replay_result,
+        OAuthCallbackResult::RedirectError { error, .. } if error == "invalid_state"
+    ));
+}
+
+#[tokio::test]
+async fn callback_authenticates_user_without_application_callback_url() {
+    init_tracing();
+
+    // ----- Setup
+    let oauth = MockOAuth::new().await;
+    let ctx = oauth.create_context().await;
+
+    // ---- Start sign in
+    let sign_in_result = sign_in_social(
+        &ctx,
+        SignInSocialInput {
+            provider_id: "test".to_owned(),
+            request_origin: REQUEST_ORIGIN.to_owned(),
+            callback_url: None,
+            scopes: None,
+        },
+    )
+    .await
+    .unwrap();
+
+    // ----- Process callback
+    let callback_result = callback(
+        &ctx,
+        OAuthCallbackInput {
+            provider_id: "test".to_owned(),
+            code: Some("test-authorization-code".to_owned()),
+            error: None,
+            error_description: None,
+            state: Some(sign_in_result.state.clone()),
+            browser_binding_token: Some(sign_in_result.browser_binding_token),
+            request_origin: REQUEST_ORIGIN.to_owned(),
+        },
+        metadata_config(),
+    )
+    .await
+    .unwrap();
+
+    // ----- Verify response
+    assert!(matches!(
+        callback_result,
+        OAuthCallbackResult::Authenticated {
+            callback_url: None,
+            ..
+        }
+    ));
 }

@@ -10,7 +10,7 @@ use authr_oauth::oauth2::{
     AuthUrl, OAuthError, OAuthProvider, ProviderUser, Scope, SocialProviders, TokenUrl,
 };
 
-use super::{create_context_with, create_database};
+use super::{base_url, create_context_with, create_database};
 
 pub const TOKEN_RESPONSE: &str = r#"{
     "access_token": "test-access-token",
@@ -186,7 +186,7 @@ impl MockOAuth {
     pub async fn create_context(&self) -> AuthrContext<RedbDatabase> {
         let mut config = AuthrConfig::new(
             "Authr Tests",
-            "https://auth.example.com",
+            base_url(),
             "a-secure-test-secret-with-at-least-32-bytes",
         );
 

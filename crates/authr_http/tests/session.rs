@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 
 mod common;
 use crate::common::{
-    AUTH_BASE_PATH, auth_request, create_context, create_session_for_email,
+    AUTH_BASE_PATH, TEST_EMAIL, auth_request, create_context, create_session_for_email,
     create_user_with_session, log::init_tracing, post_auth_request, unauthenticated_post_request,
     unauthenticated_request,
 };
@@ -40,7 +40,7 @@ async fn get_session_returns_session_and_user() {
 
     // ----- Setup
     let ctx = create_context().await;
-    let (_, token) = create_user_with_session(&ctx, "test@example.com").await;
+    let (_, token) = create_user_with_session(&ctx, TEST_EMAIL).await;
     let (app, _) = init_app!(ctx);
 
     // ----- Get Session
@@ -56,7 +56,7 @@ async fn get_session_returns_session_and_user() {
     let body = test::read_body(response).await;
     let body: Value = serde_json::from_slice(&body).unwrap();
 
-    assert_eq!(body["user"]["email"], "test@example.com");
+    assert_eq!(body["user"]["email"], TEST_EMAIL);
     assert_eq!(body["user"]["name"], "Test User");
     assert!(body["user"]["id"].is_string());
 
@@ -100,8 +100,8 @@ async fn list_sessions_returns_all_active_user_sessions() {
 
     // ----- Setup
     let ctx = create_context().await;
-    let (user_id, current_token) = create_user_with_session(&ctx, "test@example.com").await;
-    let additional_token = create_session_for_email(&ctx, "test@example.com").await;
+    let (user_id, current_token) = create_user_with_session(&ctx, TEST_EMAIL).await;
+    let additional_token = create_session_for_email(&ctx, TEST_EMAIL).await;
 
     let (app, ctx) = init_app!(ctx);
 
@@ -155,7 +155,7 @@ async fn list_sessions_does_not_return_another_users_sessions() {
 
     // ----- Setup
     let ctx = create_context().await;
-    let (_, current_token) = create_user_with_session(&ctx, "test@example.com").await;
+    let (_, current_token) = create_user_with_session(&ctx, TEST_EMAIL).await;
     create_user_with_session(&ctx, "other@example.com").await;
 
     let (app, _) = init_app!(ctx);
@@ -202,8 +202,8 @@ async fn revoke_session_deletes_owned_session() {
 
     // ----- Setup
     let ctx = create_context().await;
-    let (_, current_token) = create_user_with_session(&ctx, "test@example.com").await;
-    let token_to_revoke = create_session_for_email(&ctx, "test@example.com").await;
+    let (_, current_token) = create_user_with_session(&ctx, TEST_EMAIL).await;
+    let token_to_revoke = create_session_for_email(&ctx, TEST_EMAIL).await;
 
     let (app, ctx) = init_app!(ctx);
 
@@ -238,7 +238,7 @@ async fn revoke_session_returns_false_for_unknown_session() {
 
     // ----- Setup
     let ctx = create_context().await;
-    let (_, current_token) = create_user_with_session(&ctx, "test@example.com").await;
+    let (_, current_token) = create_user_with_session(&ctx, TEST_EMAIL).await;
     let (app, _) = init_app!(ctx);
 
     // ----- Revoke Session
@@ -264,7 +264,7 @@ async fn revoke_session_does_not_revoke_another_users_session() {
 
     // ----- Setup
     let ctx = create_context().await;
-    let (_, current_token) = create_user_with_session(&ctx, "test@example.com").await;
+    let (_, current_token) = create_user_with_session(&ctx, TEST_EMAIL).await;
     let (_, other_token) = create_user_with_session(&ctx, "other@example.com").await;
 
     let (app, ctx) = init_app!(ctx);
@@ -300,7 +300,7 @@ async fn revoke_session_clears_cookie_when_revoking_current_session() {
 
     // ----- Setup
     let ctx = create_context().await;
-    let (_, current_token) = create_user_with_session(&ctx, "test@example.com").await;
+    let (_, current_token) = create_user_with_session(&ctx, TEST_EMAIL).await;
     let (app, ctx) = init_app!(ctx);
 
     // ----- Revoke Current Session
@@ -335,7 +335,7 @@ async fn revoke_session_rejects_unknown_request_fields() {
 
     // ----- Setup
     let ctx = create_context().await;
-    let (_, current_token) = create_user_with_session(&ctx, "test@example.com").await;
+    let (_, current_token) = create_user_with_session(&ctx, TEST_EMAIL).await;
     let (app, _) = init_app!(ctx);
 
     // ----- Revoke Session
@@ -380,8 +380,8 @@ async fn revoke_sessions_deletes_all_user_sessions_and_clears_cookie() {
 
     // ----- Setup
     let ctx = create_context().await;
-    let (_, current_token) = create_user_with_session(&ctx, "test@example.com").await;
-    let additional_token = create_session_for_email(&ctx, "test@example.com").await;
+    let (_, current_token) = create_user_with_session(&ctx, TEST_EMAIL).await;
+    let additional_token = create_session_for_email(&ctx, TEST_EMAIL).await;
 
     let (app, ctx) = init_app!(ctx);
 
@@ -443,8 +443,8 @@ async fn revoke_other_sessions_preserves_current_session() {
 
     // ----- Setup
     let ctx = create_context().await;
-    let (_, current_token) = create_user_with_session(&ctx, "test@example.com").await;
-    let additional_token = create_session_for_email(&ctx, "test@example.com").await;
+    let (_, current_token) = create_user_with_session(&ctx, TEST_EMAIL).await;
+    let additional_token = create_session_for_email(&ctx, TEST_EMAIL).await;
 
     let (app, ctx) = init_app!(ctx);
 

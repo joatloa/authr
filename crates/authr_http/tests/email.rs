@@ -1,7 +1,4 @@
-use std::{
-    sync::Arc,
-    time::{Duration as StdDuration, Instant},
-};
+use std::sync::Arc;
 
 use actix_web::{
     http::{StatusCode, header},
@@ -15,7 +12,7 @@ use authr_http::cookies::SESSION_COOKIE_NAME;
 
 mod common;
 use crate::common::{
-    AUTH_BASE_PATH, REQUEST_ORIGIN, create_context, create_context_with_email_change,
+    AUTH_BASE_PATH, AUTH_ORIGIN, TEST_EMAIL, create_context, create_context_with_email_change,
     create_context_with_verification, create_session_for_user_id, create_user, create_verification,
     integrations::{MockChangeEmailSender, MockEmailVerificationSender},
     log::init_tracing,
@@ -31,18 +28,16 @@ async fn send_verification_email_returns_success_and_sends_email() {
     let sender = std::sync::Arc::new(MockEmailVerificationSender::new());
     let ctx = create_context_with_verification(Some(sender.clone()), true).await;
 
-    create_user(&ctx, "user@example.com", false).await;
+    create_user(&ctx, TEST_EMAIL, false).await;
 
     let (app, _) = init_app!(ctx);
 
     // ----- Send verification email
-    let started = Instant::now();
-
     let request = unauthenticated_post_request()
         .uri(&format!("{AUTH_BASE_PATH}/send-verification-email"))
         .set_json(json!({
-            "email": "  USER@EXAMPLE.COM  ",
-            "callbackURL": "https://auth.example.com/dashboard"
+            "email": "  TEST@EXAMPLE.COM  ",
+            "callbackURL": "https://app.example.com/dashboard"
         }))
         .to_request();
 
@@ -54,19 +49,16 @@ async fn send_verification_email_returns_success_and_sends_email() {
     let body: Value = actix_test::read_body_json(response).await;
     assert_eq!(body, json!({ "status": true }));
 
-    // Unauthenticated requests should take at least the minimum response time.
-    assert!(started.elapsed() >= StdDuration::from_millis(500));
-
     // ----- Verify email delivery
     let sent = sender
         .sent()
         .expect("verification email should have been sent");
 
-    assert_eq!(sent.email, "user@example.com");
+    assert_eq!(sent.email, TEST_EMAIL);
 
     let url = url::Url::parse(&sent.url).unwrap();
 
-    assert_eq!(url.origin().ascii_serialization(), REQUEST_ORIGIN);
+    assert_eq!(url.origin().ascii_serialization(), AUTH_ORIGIN);
     assert_eq!(url.path(), "/api/auth/verify-email");
 
     let query: std::collections::HashMap<_, _> = url.query_pairs().into_owned().collect();
@@ -74,7 +66,7 @@ async fn send_verification_email_returns_success_and_sends_email() {
     assert_eq!(query.get("token"), Some(&sent.token));
     assert_eq!(
         query.get("callbackURL"),
-        Some(&"https://auth.example.com/dashboard".to_owned())
+        Some(&"https://app.example.com/dashboard".to_owned())
     );
 }
 
@@ -120,7 +112,7 @@ async fn send_verification_email_rejects_unknown_request_fields() {
     let request = unauthenticated_post_request()
         .uri(&format!("{AUTH_BASE_PATH}/send-verification-email"))
         .set_json(json!({
-            "email": "user@example.com",
+            "email": TEST_EMAIL,
             "unexpected": true
         }))
         .to_request();
@@ -167,7 +159,7 @@ async fn send_verification_email_rejects_disabled_verification() {
     let request = unauthenticated_post_request()
         .uri(&format!("{AUTH_BASE_PATH}/send-verification-email"))
         .set_json(json!({
-            "email": "user@example.com"
+            "email": TEST_EMAIL
         }))
         .to_request();
 
@@ -178,13 +170,13 @@ async fn send_verification_email_rejects_disabled_verification() {
 }
 
 #[tokio::test]
-async fn send_verification_email_rejects_authenticated_email_mismatch() {
+async fn send_verification_email_returns_success_authenticated_email_mismatch() {
     // ----- Setup
     init_tracing();
     let sender = std::sync::Arc::new(MockEmailVerificationSender::new());
     let ctx = create_context_with_verification(Some(sender.clone()), true).await;
 
-    let user = create_user(&ctx, "user@example.com", false).await;
+    let user = create_user(&ctx, TEST_EMAIL, false).await;
     let session = create_session_for_user_id(&ctx, user.id).await;
 
     let (app, _) = init_app!(ctx);
@@ -200,18 +192,18 @@ async fn send_verification_email_rejects_authenticated_email_mismatch() {
     let response = actix_test::call_service(&app, request).await;
 
     // ----- Verify response
-    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(response.status(), StatusCode::OK);
     assert!(sender.sent().is_none());
 }
 
 #[tokio::test]
-async fn send_verification_email_rejects_already_verified_user() {
+async fn send_verification_email_returns_success_for_already_verified_user() {
     // ----- Setup
     init_tracing();
     let sender = std::sync::Arc::new(MockEmailVerificationSender::new());
     let ctx = create_context_with_verification(Some(sender.clone()), true).await;
 
-    let user = create_user(&ctx, "user@example.com", true).await;
+    let user = create_user(&ctx, TEST_EMAIL, true).await;
     let session = create_session_for_user_id(&ctx, user.id).await;
 
     let (app, _) = init_app!(ctx);
@@ -220,14 +212,14 @@ async fn send_verification_email_rejects_already_verified_user() {
     let request = post_auth_request(&session.token)
         .uri(&format!("{AUTH_BASE_PATH}/send-verification-email"))
         .set_json(json!({
-            "email": "user@example.com"
+            "email": TEST_EMAIL
         }))
         .to_request();
 
     let response = actix_test::call_service(&app, request).await;
 
     // ----- Verify response
-    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(response.status(), StatusCode::OK);
     assert!(sender.sent().is_none());
 }
 
@@ -239,7 +231,7 @@ async fn verify_email_marks_user_as_verified_and_creates_session() {
     init_tracing();
     let ctx = create_context_with_verification(None, true).await;
 
-    let user = create_user(&ctx, "user@example.com", false).await;
+    let user = create_user(&ctx, TEST_EMAIL, false).await;
     let token = Uuid::new_v4().to_string();
 
     create_verification(&ctx, user.id, &token, Utc::now() + Duration::minutes(10)).await;
@@ -271,7 +263,7 @@ async fn verify_email_marks_user_as_verified_and_creates_session() {
 
     assert_eq!(body["status"], true);
     assert_eq!(body["user"]["id"], user.id.to_string());
-    assert_eq!(body["user"]["email"], "user@example.com");
+    assert_eq!(body["user"]["email"], TEST_EMAIL);
     assert_eq!(body["user"]["emailVerified"], true);
 }
 
@@ -281,7 +273,7 @@ async fn verify_email_does_not_create_session_when_auto_sign_in_is_disabled() {
     init_tracing();
     let ctx = create_context_with_verification(None, false).await;
 
-    let user = create_user(&ctx, "user@example.com", false).await;
+    let user = create_user(&ctx, TEST_EMAIL, false).await;
     let token = Uuid::new_v4().to_string();
 
     create_verification(&ctx, user.id, &token, Utc::now() + Duration::minutes(10)).await;
@@ -312,7 +304,7 @@ async fn verify_email_redirects_to_callback_after_success() {
     init_tracing();
     let ctx = create_context_with_verification(None, false).await;
 
-    let user = create_user(&ctx, "user@example.com", false).await;
+    let user = create_user(&ctx, TEST_EMAIL, false).await;
     let token = Uuid::new_v4().to_string();
 
     create_verification(&ctx, user.id, &token, Utc::now() + Duration::minutes(10)).await;
@@ -383,7 +375,7 @@ async fn verify_email_redirects_with_expired_token_error() {
     init_tracing();
     let ctx = create_context_with_verification(None, false).await;
 
-    let user = create_user(&ctx, "user@example.com", false).await;
+    let user = create_user(&ctx, TEST_EMAIL, false).await;
     let token = Uuid::new_v4().to_string();
 
     create_verification(&ctx, user.id, &token, Utc::now() - Duration::minutes(1)).await;
@@ -496,7 +488,7 @@ async fn change_email_updates_unverified_user_immediately() {
         create_context_with_email_change(email_sender.clone(), change_sender.clone(), true, true)
             .await;
 
-    let user = create_user(&ctx, "user@example.com", false).await;
+    let user = create_user(&ctx, TEST_EMAIL, false).await;
     let session = create_session_for_user_id(&ctx, user.id).await;
 
     let (app, ctx) = init_app!(ctx);
@@ -554,7 +546,7 @@ async fn change_email_sends_verification_to_new_address_for_unverified_user() {
         create_context_with_email_change(email_sender.clone(), change_sender.clone(), true, false)
             .await;
 
-    let user = create_user(&ctx, "user@example.com", false).await;
+    let user = create_user(&ctx, TEST_EMAIL, false).await;
     let session = create_session_for_user_id(&ctx, user.id).await;
 
     let (app, ctx) = init_app!(ctx);
@@ -627,7 +619,7 @@ async fn change_email_confirms_current_address_then_verifies_new_address() {
         create_context_with_email_change(email_sender.clone(), change_sender.clone(), true, false)
             .await;
 
-    let user = create_user(&ctx, "user@example.com", true).await;
+    let user = create_user(&ctx, TEST_EMAIL, true).await;
     let session = create_session_for_user_id(&ctx, user.id).await;
 
     let (app, ctx) = init_app!(ctx);
@@ -655,7 +647,7 @@ async fn change_email_confirms_current_address_then_verifies_new_address() {
         .sent()
         .expect("confirmation email should be sent to the current address");
 
-    assert_eq!(confirmation.user.email, "user@example.com");
+    assert_eq!(confirmation.user.email, TEST_EMAIL);
     assert_eq!(confirmation.new_email, "new@example.com");
 
     assert!(email_sender.sent().is_none());
@@ -674,7 +666,7 @@ async fn change_email_confirms_current_address_then_verifies_new_address() {
     let body: Value = actix_test::read_body_json(response).await;
 
     assert_eq!(body["status"], true);
-    assert_eq!(body["user"]["email"], "user@example.com");
+    assert_eq!(body["user"]["email"], TEST_EMAIL);
     assert_eq!(body["user"]["emailVerified"], true);
 
     // ----- Verify email delivery to new address
@@ -756,7 +748,7 @@ async fn change_email_rejects_invalid_email() {
         create_context_with_email_change(email_sender.clone(), change_sender.clone(), false, false)
             .await;
 
-    let user = create_user(&ctx, "user@example.com", false).await;
+    let user = create_user(&ctx, TEST_EMAIL, false).await;
     let session = create_session_for_user_id(&ctx, user.id).await;
 
     let (app, _) = init_app!(ctx);
@@ -789,7 +781,7 @@ async fn change_email_rejects_unchanged_email() {
         create_context_with_email_change(email_sender.clone(), change_sender.clone(), false, false)
             .await;
 
-    let user = create_user(&ctx, "user@example.com", true).await;
+    let user = create_user(&ctx, TEST_EMAIL, true).await;
     let session = create_session_for_user_id(&ctx, user.id).await;
 
     let (app, _) = init_app!(ctx);
@@ -798,7 +790,7 @@ async fn change_email_rejects_unchanged_email() {
     let request = post_auth_request(&session.token)
         .uri(&format!("{AUTH_BASE_PATH}/change-email"))
         .set_json(json!({
-            "newEmail": " USER@example.com "
+            "newEmail": " TEST@example.com "
         }))
         .to_request();
 
@@ -822,7 +814,7 @@ async fn change_email_ignores_existing_email() {
         create_context_with_email_change(email_sender.clone(), change_sender.clone(), false, false)
             .await;
 
-    let user = create_user(&ctx, "user@example.com", true).await;
+    let user = create_user(&ctx, TEST_EMAIL, true).await;
     create_user(&ctx, "existing@example.com", false).await;
 
     let session = create_session_for_user_id(&ctx, user.id).await;
@@ -863,7 +855,7 @@ async fn change_email_rejects_unknown_request_fields() {
         create_context_with_email_change(email_sender.clone(), change_sender.clone(), false, false)
             .await;
 
-    let user = create_user(&ctx, "user@example.com", false).await;
+    let user = create_user(&ctx, TEST_EMAIL, false).await;
     let session = create_session_for_user_id(&ctx, user.id).await;
 
     let (app, _) = init_app!(ctx);

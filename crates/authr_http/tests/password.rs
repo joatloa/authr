@@ -6,11 +6,11 @@ use serde_json::{Value, json};
 
 mod common;
 use common::{
-    AUTH_BASE_PATH, PASSWORD, create_context, create_user_with_session, log::init_tracing,
+    AUTH_BASE_PATH, TEST_PASSWORD, create_context, create_user_with_session, log::init_tracing,
     post_auth_request, unauthenticated_post_request, unauthenticated_request,
 };
 
-use crate::common::create_user_with_password_and_session;
+use crate::common::{TEST_EMAIL, create_user_with_password_and_session};
 
 // -------------------- Verify Password --------------------
 
@@ -20,13 +20,13 @@ async fn verify_password_returns_success_for_authenticated_user() {
     init_tracing();
     let (app, ctx) = init_app!(create_context().await);
     let (_, token) =
-        create_user_with_password_and_session(ctx.get_ref(), "user@example.com", PASSWORD).await;
+        create_user_with_password_and_session(ctx.get_ref(), TEST_EMAIL, TEST_PASSWORD).await;
 
     // ----- Send Verify Password Request
     let request = post_auth_request(&token)
         .uri(&format!("{AUTH_BASE_PATH}/verify-password"))
         .set_json(json!({
-            "password": PASSWORD,
+            "password": TEST_PASSWORD,
         }))
         .to_request();
 
@@ -49,7 +49,7 @@ async fn verify_password_rejects_missing_session() {
     let request = unauthenticated_post_request()
         .uri(&format!("{AUTH_BASE_PATH}/verify-password"))
         .set_json(json!({
-            "password": PASSWORD,
+            "password": TEST_PASSWORD,
         }))
         .to_request();
 
@@ -64,13 +64,13 @@ async fn verify_password_rejects_unknown_request_fields() {
     // ----- Setup
     init_tracing();
     let (app, ctx) = init_app!(create_context().await);
-    let (_, token) = create_user_with_session(ctx.get_ref(), "user@example.com").await;
+    let (_, token) = create_user_with_session(ctx.get_ref(), TEST_EMAIL).await;
 
     // ----- Send Verify Password Request
     let request = post_auth_request(&token)
         .uri(&format!("{AUTH_BASE_PATH}/verify-password"))
         .set_json(json!({
-            "password": PASSWORD,
+            "password": TEST_PASSWORD,
             "unexpected": true,
         }))
         .to_request();
@@ -84,18 +84,18 @@ async fn verify_password_rejects_unknown_request_fields() {
 // -------------------- Change Password --------------------
 
 #[actix_web::test]
-async fn change_password_returns_updated_user() {
+async fn change_password_returns_success() {
     // ----- Setup
     init_tracing();
     let (app, ctx) = init_app!(create_context().await);
     let (_, token) =
-        create_user_with_password_and_session(ctx.get_ref(), "user@example.com", PASSWORD).await;
+        create_user_with_password_and_session(ctx.get_ref(), TEST_EMAIL, TEST_PASSWORD).await;
 
     // ----- Send Change Password Request
     let request = post_auth_request(&token)
         .uri(&format!("{AUTH_BASE_PATH}/change-password"))
         .set_json(json!({
-            "currentPassword": PASSWORD,
+            "currentPassword": TEST_PASSWORD,
             "newPassword": "new-secure-password-456",
         }))
         .to_request();
@@ -107,8 +107,7 @@ async fn change_password_returns_updated_user() {
 
     let body: Value = test::read_body_json(response).await;
 
-    assert!(body["token"].is_null());
-    assert_eq!(body["user"]["email"], "user@example.com");
+    assert_eq!(body["status"], true);
 }
 
 #[actix_web::test]
@@ -121,7 +120,7 @@ async fn change_password_rejects_missing_session() {
     let request = unauthenticated_post_request()
         .uri(&format!("{AUTH_BASE_PATH}/change-password"))
         .set_json(json!({
-            "currentPassword": PASSWORD,
+            "currentPassword": TEST_PASSWORD,
             "newPassword": "new-secure-password-456",
         }))
         .to_request();
@@ -137,13 +136,13 @@ async fn change_password_rejects_unknown_request_fields() {
     // ----- Setup
     init_tracing();
     let (app, ctx) = init_app!(create_context().await);
-    let (_, token) = create_user_with_session(ctx.get_ref(), "user@example.com").await;
+    let (_, token) = create_user_with_session(ctx.get_ref(), TEST_EMAIL).await;
 
     // ----- Send Change Password Request
     let request = post_auth_request(&token)
         .uri(&format!("{AUTH_BASE_PATH}/change-password"))
         .set_json(json!({
-            "currentPassword": PASSWORD,
+            "currentPassword": TEST_PASSWORD,
             "newPassword": "new-secure-password-456",
             "unexpected": true,
         }))
@@ -162,13 +161,13 @@ async fn set_password_returns_success_for_authenticated_user() {
     // ----- Setup
     init_tracing();
     let (app, ctx) = init_app!(create_context().await);
-    let (_, token) = create_user_with_session(ctx.get_ref(), "user@example.com").await;
+    let (_, token) = create_user_with_session(ctx.get_ref(), TEST_EMAIL).await;
 
     // ----- Send Set Password Request
     let request = post_auth_request(&token)
         .uri(&format!("{AUTH_BASE_PATH}/set-password"))
         .set_json(json!({
-            "newPassword": PASSWORD,
+            "newPassword": TEST_PASSWORD,
         }))
         .to_request();
 
@@ -191,7 +190,7 @@ async fn set_password_rejects_missing_session() {
     let request = unauthenticated_post_request()
         .uri(&format!("{AUTH_BASE_PATH}/set-password"))
         .set_json(json!({
-            "newPassword": PASSWORD,
+            "newPassword": TEST_PASSWORD,
         }))
         .to_request();
 
@@ -206,13 +205,13 @@ async fn set_password_rejects_unknown_request_fields() {
     // ----- Setup
     init_tracing();
     let (app, ctx) = init_app!(create_context().await);
-    let (_, token) = create_user_with_session(ctx.get_ref(), "user@example.com").await;
+    let (_, token) = create_user_with_session(ctx.get_ref(), TEST_EMAIL).await;
 
     // ----- Send Set Password Request
     let request = post_auth_request(&token)
         .uri(&format!("{AUTH_BASE_PATH}/set-password"))
         .set_json(json!({
-            "newPassword": PASSWORD,
+            "newPassword": TEST_PASSWORD,
             "unexpected": true,
         }))
         .to_request();

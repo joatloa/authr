@@ -8,10 +8,11 @@ use serde_json::{Value, json};
 
 mod common;
 use crate::common::{
-    AUTH_BASE_PATH, PASSWORD, auth_request, create_context, create_context_with_deletion,
-    create_context_with_deletion_sender, create_user_with_password_and_session,
-    create_user_with_session, integrations::MockDeleteAccountVerificationSender, log::init_tracing,
-    post_auth_request, unauthenticated_post_request, unauthenticated_request,
+    AUTH_BASE_PATH, AUTH_ORIGIN, TEST_EMAIL, TEST_PASSWORD, auth_request, create_context,
+    create_context_with_deletion, create_context_with_deletion_sender,
+    create_user_with_password_and_session, create_user_with_session,
+    integrations::MockDeleteAccountVerificationSender, log::init_tracing, post_auth_request,
+    unauthenticated_post_request, unauthenticated_request,
 };
 
 // -------------------- Update User --------------------
@@ -22,7 +23,7 @@ async fn update_user_returns_updated_user() {
 
     // ----- Setup
     let ctx = create_context().await;
-    let (_, token) = create_user_with_session(&ctx, "test@example.com").await;
+    let (_, token) = create_user_with_session(&ctx, TEST_EMAIL).await;
     let (app, _) = init_app!(ctx);
 
     // ----- Update User
@@ -42,7 +43,7 @@ async fn update_user_returns_updated_user() {
     let body: Value = serde_json::from_slice(&body).unwrap();
 
     assert_eq!(body["user"]["name"], "Updated User");
-    assert_eq!(body["user"]["email"], "test@example.com");
+    assert_eq!(body["user"]["email"], TEST_EMAIL);
     assert_eq!(body["user"]["emailVerified"], false);
     assert!(body["user"]["id"].is_string());
     assert!(body["user"]["image"].is_null());
@@ -54,7 +55,7 @@ async fn update_user_preserves_image_when_field_is_omitted() {
 
     // ----- Setup
     let ctx = create_context().await;
-    let (_, token) = create_user_with_session(&ctx, "test@example.com").await;
+    let (_, token) = create_user_with_session(&ctx, TEST_EMAIL).await;
     let (app, _) = init_app!(ctx);
 
     // ----- Set Profile Image
@@ -94,7 +95,7 @@ async fn update_user_clears_image_when_null_is_provided() {
 
     // ----- Setup
     let ctx = create_context().await;
-    let (_, token) = create_user_with_session(&ctx, "test@example.com").await;
+    let (_, token) = create_user_with_session(&ctx, TEST_EMAIL).await;
     let (app, _) = init_app!(ctx);
 
     // ----- Set Profile Image
@@ -133,7 +134,7 @@ async fn update_user_rejects_unknown_request_fields() {
 
     // ----- Setup
     let ctx = create_context().await;
-    let (_, token) = create_user_with_session(&ctx, "test@example.com").await;
+    let (_, token) = create_user_with_session(&ctx, TEST_EMAIL).await;
     let (app, _) = init_app!(ctx);
 
     // ----- Update User
@@ -181,14 +182,14 @@ async fn delete_user_deletes_account_and_clears_cookie() {
     // ----- Setup
     let ctx = create_context_with_deletion().await;
     let (user_id, token) =
-        create_user_with_password_and_session(&ctx, "test@example.com", PASSWORD).await;
+        create_user_with_password_and_session(&ctx, TEST_EMAIL, TEST_PASSWORD).await;
     let (app, ctx) = init_app!(ctx);
 
     // ----- Delete User
     let request = post_auth_request(&token)
         .uri(&format!("{AUTH_BASE_PATH}/delete-user"))
         .set_json(json!({
-            "password": PASSWORD,
+            "password": TEST_PASSWORD,
         }))
         .to_request();
 
@@ -223,14 +224,14 @@ async fn delete_user_sends_verification_email_without_deleting_account() {
     let sender = Arc::new(MockDeleteAccountVerificationSender::new());
     let ctx = create_context_with_deletion_sender(sender.clone()).await;
     let (user_id, token) =
-        create_user_with_password_and_session(&ctx, "test@example.com", PASSWORD).await;
+        create_user_with_password_and_session(&ctx, TEST_EMAIL, TEST_PASSWORD).await;
     let (app, ctx) = init_app!(ctx);
 
     // ----- Request Deletion
     let request = post_auth_request(&token)
         .uri(&format!("{AUTH_BASE_PATH}/delete-user"))
         .set_json(json!({
-            "password": PASSWORD,
+            "password": TEST_PASSWORD,
             "callbackURL": "/account-deleted",
         }))
         .to_request();
@@ -273,14 +274,14 @@ async fn delete_user_callback_deletes_account_and_redirects() {
     let sender = Arc::new(MockDeleteAccountVerificationSender::new());
     let ctx = create_context_with_deletion_sender(sender.clone()).await;
     let (user_id, session_token) =
-        create_user_with_password_and_session(&ctx, "test@example.com", PASSWORD).await;
+        create_user_with_password_and_session(&ctx, TEST_EMAIL, TEST_PASSWORD).await;
     let (app, ctx) = init_app!(ctx);
 
     // ----- Request Deletion
     let request = post_auth_request(&session_token)
         .uri(&format!("{AUTH_BASE_PATH}/delete-user"))
         .set_json(json!({
-            "password": PASSWORD,
+            "password": TEST_PASSWORD,
             "callbackURL": "/account-deleted",
         }))
         .to_request();
@@ -300,7 +301,7 @@ async fn delete_user_callback_deletes_account_and_redirects() {
     assert_eq!(response.status(), StatusCode::FOUND);
     assert_eq!(
         response.headers().get(header::LOCATION).unwrap(),
-        "/account-deleted"
+        (AUTH_ORIGIN.to_owned() + "/account-deleted").as_str()
     );
     assert!(response.headers().contains_key(header::SET_COOKIE));
 
@@ -324,14 +325,14 @@ async fn delete_user_callback_returns_success_without_redirect() {
     let sender = Arc::new(MockDeleteAccountVerificationSender::new());
     let ctx = create_context_with_deletion_sender(sender.clone()).await;
     let (user_id, session_token) =
-        create_user_with_password_and_session(&ctx, "test@example.com", PASSWORD).await;
+        create_user_with_password_and_session(&ctx, TEST_EMAIL, TEST_PASSWORD).await;
     let (app, ctx) = init_app!(ctx);
 
     // ----- Request Deletion
     let request = post_auth_request(&session_token)
         .uri(&format!("{AUTH_BASE_PATH}/delete-user"))
         .set_json(json!({
-            "password": PASSWORD,
+            "password": TEST_PASSWORD,
         }))
         .to_request();
 
@@ -373,14 +374,14 @@ async fn delete_user_rejects_invalid_callback_url() {
 
     // ----- Setup
     let ctx = create_context_with_deletion().await;
-    let (_, token) = create_user_with_session(&ctx, "test@example.com").await;
+    let (_, token) = create_user_with_session(&ctx, TEST_EMAIL).await;
     let (app, _) = init_app!(ctx);
 
     // ----- Request Deletion
     let request = post_auth_request(&token)
         .uri(&format!("{AUTH_BASE_PATH}/delete-user"))
         .set_json(json!({
-            "password": PASSWORD,
+            "password": TEST_PASSWORD,
             "callbackURL": "https://evil.example.com",
         }))
         .to_request();
@@ -397,14 +398,14 @@ async fn delete_user_rejects_unknown_request_fields() {
 
     // ----- Setup
     let ctx = create_context_with_deletion().await;
-    let (_, token) = create_user_with_session(&ctx, "test@example.com").await;
+    let (_, token) = create_user_with_session(&ctx, TEST_EMAIL).await;
     let (app, _) = init_app!(ctx);
 
     // ----- Delete User
     let request = post_auth_request(&token)
         .uri(&format!("{AUTH_BASE_PATH}/delete-user"))
         .set_json(json!({
-            "password": PASSWORD,
+            "password": TEST_PASSWORD,
             "unexpected": true,
         }))
         .to_request();
@@ -426,7 +427,7 @@ async fn delete_user_requires_authentication() {
     let request = unauthenticated_post_request()
         .uri(&format!("{AUTH_BASE_PATH}/delete-user"))
         .set_json(json!({
-            "password": PASSWORD,
+            "password": TEST_PASSWORD,
         }))
         .to_request();
 

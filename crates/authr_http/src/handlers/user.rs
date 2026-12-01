@@ -10,9 +10,8 @@ use authr_operations::user::{
 };
 
 use crate::{
-    cookies::{build_removal_session_cookie, get_authenticated_session},
-    error::ServerError,
-    utils::{request_origin, validate_callback_url},
+    cookies::build_removal_session_cookie, error::ServerError,
+    middleware::session::get_authenticated_session, utils::request_origin,
 };
 
 // -------------------- Update User --------------------
@@ -43,10 +42,12 @@ pub async fn update_user<D: AuthDatabase + 'static>(
     body: web::Json<UpdateUserRequest>,
 ) -> Result<HttpResponse, ServerError> {
     // ----- Retrieve Authenticated Session
-    let user_id = get_authenticated_session(&req.extensions())?
-        .user
-        .id
-        .to_string();
+    let user_id = {
+        let extensions = req.extensions();
+        let authenticated = get_authenticated_session(&extensions)?;
+
+        authenticated.user.id.to_string()
+    };
 
     // ----- Update User
     let user = update_user_operation(
@@ -100,10 +101,6 @@ pub async fn delete_user<D: AuthDatabase + 'static>(
         )
     };
 
-    // ----- Validate Callback URL
-    let request_origin = request_origin(&ctx, &req)?;
-    validate_callback_url(body.callback_url.as_deref(), &request_origin)?;
-
     // ----- Delete User
     let result = delete_user_operation(
         &ctx,
@@ -111,7 +108,7 @@ pub async fn delete_user<D: AuthDatabase + 'static>(
             user_id,
             session_token,
             password: body.password.clone(),
-            request_origin,
+            request_origin: request_origin(&req)?,
             callback_url: body.callback_url.clone(),
         },
     )
@@ -148,26 +145,27 @@ pub async fn delete_user_callback<D: AuthDatabase + 'static>(
     query: web::Query<DeleteUserCallbackRequest>,
 ) -> Result<HttpResponse, ServerError> {
     // ----- Retrieve Authenticated Session
-    let user_id = get_authenticated_session(&req.extensions())?
-        .user
-        .id
-        .to_string();
+    let user_id = {
+        let extensions = req.extensions();
+        let authenticated = get_authenticated_session(&extensions)?;
+
+        authenticated.user.id.to_string()
+    };
 
     // ----- Complete Account Deletion
-    delete_user_callback_operation(
+    let res = delete_user_callback_operation(
         &ctx,
         DeleteUserCallbackInput {
             user_id,
             token: query.token.clone(),
+            request_origin: request_origin(&req)?,
+            callback_url: query.callback_url.clone(),
         },
     )
     .await?;
 
     // ----- Redirect or Return Success
-    if let Some(callback_url) = &query.callback_url {
-        let request_origin = request_origin(&ctx, &req)?;
-        validate_callback_url(Some(callback_url), &request_origin)?;
-
+    if let Some(callback_url) = &res.callback_url {
         return Ok(HttpResponse::Found()
             .append_header((actix_web::http::header::LOCATION, callback_url.to_owned()))
             .cookie(build_removal_session_cookie())

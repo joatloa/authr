@@ -9,8 +9,8 @@ use url::Url;
 mod common;
 
 use crate::common::{
-    AUTH_BASE_PATH, create_context, create_user_with_session, log::init_tracing, oauth::MockOAuth,
-    post_auth_request, unauthenticated_post_request, unauthenticated_request,
+    AUTH_BASE_PATH, TEST_EMAIL, create_context, create_user_with_session, log::init_tracing,
+    oauth::MockOAuth, post_auth_request, unauthenticated_post_request, unauthenticated_request,
 };
 
 // -------------------- Helpers --------------------
@@ -53,7 +53,7 @@ async fn sign_up_returns_user_token_and_session_cookie() {
     let request = unauthenticated_post_request()
         .uri(&format!("{AUTH_BASE_PATH}/sign-up"))
         .set_json(json!({
-            "email": "user@example.com",
+            "email": TEST_EMAIL,
             "password": "secure-password-123",
             "name": "Test User",
             "image": "https://example.com/avatar.png"
@@ -76,16 +76,12 @@ async fn sign_up_returns_user_token_and_session_cookie() {
     let body: Value = actix_test::read_body_json(response).await;
 
     assert!(body["token"].as_str().is_some());
-    assert_eq!(body["user"]["email"], "user@example.com");
+    assert_eq!(body["user"]["email"], TEST_EMAIL);
     assert_eq!(body["user"]["name"], "Test User");
     assert_eq!(body["user"]["image"], "https://example.com/avatar.png");
 
     // ----- Verify persistence
-    let user = ctx
-        .store()
-        .find_user_by_email("user@example.com")
-        .await
-        .unwrap();
+    let user = ctx.store().find_user_by_email(TEST_EMAIL).await.unwrap();
 
     assert!(user.is_some());
 }
@@ -100,7 +96,7 @@ async fn sign_up_accepts_relative_callback_url() {
     let request = unauthenticated_post_request()
         .uri(&format!("{AUTH_BASE_PATH}/sign-up"))
         .set_json(json!({
-            "email": "user@example.com",
+            "email": TEST_EMAIL,
             "password": "secure-password-123",
             "name": "Test User",
             "callbackURL": "/welcome"
@@ -123,7 +119,7 @@ async fn sign_up_rejects_external_callback_url() {
     let request = unauthenticated_post_request()
         .uri(&format!("{AUTH_BASE_PATH}/sign-up"))
         .set_json(json!({
-            "email": "user@example.com",
+            "email": TEST_EMAIL,
             "password": "secure-password-123",
             "name": "Test User",
             "callbackURL": "https://evil.example.org"
@@ -139,11 +135,7 @@ async fn sign_up_rejects_external_callback_url() {
     assert_eq!(body["error"], "Invalid callback URL");
 
     // ----- Verify no user was created
-    let user = ctx
-        .store()
-        .find_user_by_email("user@example.com")
-        .await
-        .unwrap();
+    let user = ctx.store().find_user_by_email(TEST_EMAIL).await.unwrap();
 
     assert!(user.is_none());
 }
@@ -158,7 +150,7 @@ async fn sign_up_rejects_unknown_request_fields() {
     let request = unauthenticated_post_request()
         .uri(&format!("{AUTH_BASE_PATH}/sign-up"))
         .set_json(json!({
-            "email": "user@example.com",
+            "email": TEST_EMAIL,
             "password": "secure-password-123",
             "name": "Test User",
             "unexpected": true
@@ -183,7 +175,7 @@ async fn sign_in_returns_user_token_and_session_cookie() {
     let request = unauthenticated_post_request()
         .uri(&format!("{AUTH_BASE_PATH}/sign-up"))
         .set_json(json!({
-            "email": "user@example.com",
+            "email": TEST_EMAIL,
             "password": "secure-password-123",
             "name": "Test User"
         }))
@@ -196,7 +188,7 @@ async fn sign_in_returns_user_token_and_session_cookie() {
     let request = unauthenticated_post_request()
         .uri(&format!("{AUTH_BASE_PATH}/sign-in/email"))
         .set_json(json!({
-            "email": "user@example.com",
+            "email": TEST_EMAIL,
             "password": "secure-password-123"
         }))
         .to_request();
@@ -216,7 +208,7 @@ async fn sign_in_returns_user_token_and_session_cookie() {
     let body: Value = actix_test::read_body_json(response).await;
 
     assert!(body["token"].as_str().is_some());
-    assert_eq!(body["user"]["email"], "user@example.com");
+    assert_eq!(body["user"]["email"], TEST_EMAIL);
 }
 
 #[actix_web::test]
@@ -229,7 +221,7 @@ async fn sign_in_rejects_external_callback_url() {
     let request = unauthenticated_post_request()
         .uri(&format!("{AUTH_BASE_PATH}/sign-in/email"))
         .set_json(json!({
-            "email": "user@example.com",
+            "email": TEST_EMAIL,
             "password": "secure-password-123",
             "callbackURL": "https://evil.example.org"
         }))
@@ -451,11 +443,7 @@ async fn oauth_callback_completes_sign_in_and_clears_binding_cookie() {
     ));
 
     // ----- Verify user creation
-    let user = ctx
-        .store()
-        .find_user_by_email("user@example.com")
-        .await
-        .unwrap();
+    let user = ctx.store().find_user_by_email(TEST_EMAIL).await.unwrap();
 
     assert!(user.is_some());
 
@@ -535,7 +523,7 @@ async fn sign_out_clears_session_cookie_and_returns_success() {
     let (app, ctx) = init_app!(create_context().await);
 
     // ----- Create user session
-    let (_, token) = create_user_with_session(ctx.get_ref(), "user@example.com").await;
+    let (_, token) = create_user_with_session(ctx.get_ref(), TEST_EMAIL).await;
 
     // ----- Send sign-out request
     let request = post_auth_request(&token)
@@ -569,7 +557,7 @@ async fn sign_out_can_return_provider_logout_url_without_redirecting() {
     let (app, ctx) = init_app!(create_context().await);
 
     // ----- Create user session
-    let (_, token) = create_user_with_session(ctx.get_ref(), "user@example.com").await;
+    let (_, token) = create_user_with_session(ctx.get_ref(), TEST_EMAIL).await;
 
     // ----- Send sign-out request
     let request = post_auth_request(&token)
@@ -594,13 +582,13 @@ async fn sign_out_can_return_provider_logout_url_without_redirecting() {
 }
 
 #[actix_web::test]
-async fn sign_out_redirects_to_callback_url_when_no_provider_logout_url_exists() {
+async fn sign_out_returns_success_when_no_provider_logout_url_exists() {
     // ----- Setup
     init_tracing();
     let (app, ctx) = init_app!(create_context().await);
 
     // ----- Create user session
-    let (_, token) = create_user_with_session(ctx.get_ref(), "user@example.com").await;
+    let (_, token) = create_user_with_session(ctx.get_ref(), TEST_EMAIL).await;
 
     // ----- Send sign-out request
     let request = post_auth_request(&token)
@@ -612,15 +600,15 @@ async fn sign_out_redirects_to_callback_url_when_no_provider_logout_url_exists()
 
     let response = actix_test::call_service(&app, request).await;
 
-    // ----- Verify redirect
-    assert_eq!(response.status(), StatusCode::FOUND);
-    assert_eq!(
-        response.headers().get(header::LOCATION).unwrap(),
-        "https://auth.example.com/signed-out"
-    );
+    // ----- Verify response
+    assert_eq!(response.status(), StatusCode::OK);
 
-    // ----- Verify cookie removal
     let cookies = response_cookies(&response);
+
+    let body: Value = actix_test::read_body_json(response).await;
+
+    assert_eq!(body["success"], true);
+
     assert!(has_removal_cookie(&cookies, "authr_session"));
 }
 
@@ -631,7 +619,7 @@ async fn sign_out_rejects_external_callback_url_without_consuming_session() {
     let (app, ctx) = init_app!(create_context().await);
 
     // ----- Create user session
-    let (_, token) = create_user_with_session(ctx.get_ref(), "user@example.com").await;
+    let (_, token) = create_user_with_session(ctx.get_ref(), TEST_EMAIL).await;
 
     // ----- Send sign-out request
     let request = post_auth_request(&token)

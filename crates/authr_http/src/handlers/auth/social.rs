@@ -1,6 +1,7 @@
 use actix_web::{HttpRequest, HttpResponse, http::header, web};
 use serde::Deserialize;
 use serde_json::json;
+use url::Url;
 
 use authr_core::{context::AuthrContext, database::AuthDatabase};
 use authr_operations::{
@@ -23,7 +24,7 @@ use crate::{
         oauth_binding_cookie_name,
     },
     error::ServerError,
-    utils::{OAuthCallbackFlow, get_provider_callback_url, identify_oauth_callback},
+    utils::{OAuthCallbackFlow, identify_oauth_callback, request_metadata, request_origin},
 };
 
 // -------------------- Social Sign In --------------------
@@ -32,18 +33,18 @@ use crate::{
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SignInSocialRequest {
     /// ID of the configured OAuth provider.
-    provider: String,
+    pub provider: String,
 
-    /// Application URL to redirect to after authentication.
+    /// Unvalidated application URL to redirect to after authentication.
     #[serde(rename = "callbackURL")]
     pub callback_url: Option<String>,
 
     /// Return the authorization URL without redirecting.
     #[serde(default)]
-    disable_redirect: bool,
+    pub disable_redirect: bool,
 
     /// Override the provider's default OAuth scopes.
-    scopes: Option<Vec<String>>,
+    pub scopes: Option<Vec<String>>,
 }
 
 #[tracing::instrument(
@@ -62,29 +63,16 @@ pub async fn sign_in_social<D: AuthDatabase + 'static>(
     ctx: web::Data<AuthrContext<D>>,
     body: web::Json<SignInSocialRequest>,
 ) -> Result<HttpResponse, ServerError> {
-    // ----- Validate Application Callback URL
-    if let Some(callback_url) = body.callback_url.as_deref() {
-        if !ctx.config().base_url.is_allowed(callback_url) {
-            return Err(ServerError::InvalidCallbackUrl);
-        }
-    }
+    let body = body.into_inner();
 
-    // ----- Build Provider Callback URL
-    let redirect_uri = get_provider_callback_url(
-        &ctx.config().base_url,
-        &ctx.config().base_path,
-        &req,
-        &body.provider,
-    )?;
-
-    // ----- Execute Social Sign In
+    // ----- Initiate Social Sign In
     let result = sign_in_social_operation(
-        &ctx,
+        ctx.get_ref(),
         SignInSocialInput {
-            provider_id: body.provider.clone(),
-            callback_url: body.callback_url.clone(),
-            redirect_uri,
-            scopes: body.scopes.clone(),
+            provider_id: body.provider,
+            request_origin: request_origin(&req)?,
+            callback_url: body.callback_url,
+            scopes: body.scopes,
         },
     )
     .await?;
@@ -141,30 +129,14 @@ pub async fn callback<D: AuthDatabase + 'static>(
         .as_deref()
         .ok_or(ServerError::InvalidCallbackUrl)?;
 
-    // ----- Build Provider Callback URL
-    let redirect_uri = get_provider_callback_url(
-        &ctx.config().base_url,
-        &ctx.config().base_path,
-        &req,
-        &provider_id,
-    )?;
-
     // ----- Extract Request Metadata
-    let ip_address = {
-        let connection = req.connection_info();
-        connection.realip_remote_addr().map(str::to_owned)
-    };
-
-    let user_agent = req
-        .headers()
-        .get(header::USER_AGENT)
-        .and_then(|value| value.to_str().ok())
-        .map(str::to_owned);
+    let request_origin = request_origin(&req)?;
+    let (ip_address, user_agent) = request_metadata(&req);
 
     // ----- Identify Callback Flow
     let flow = identify_oauth_callback(ctx.get_ref(), state).await?;
 
-    // ----- Extract binding token
+    // ----- Extract Browser-Binding Token
     let binding_cookie_name = oauth_binding_cookie_name(state);
 
     let browser_binding_token = req
@@ -175,15 +147,15 @@ pub async fn callback<D: AuthDatabase + 'static>(
     match flow {
         OAuthCallbackFlow::SignIn => {
             let result = callback_operation(
-                &ctx,
+                ctx.get_ref(),
                 OAuthCallbackInput {
                     provider_id,
                     code: query.code,
                     error: query.error,
                     error_description: query.error_description,
                     state: Some(state.to_owned()),
-                    redirect_uri,
                     browser_binding_token,
+                    request_origin,
                 },
                 MetadataConfig {
                     ip_address,
@@ -195,13 +167,25 @@ pub async fn callback<D: AuthDatabase + 'static>(
             match result {
                 OAuthCallbackResult::Authenticated {
                     callback_url,
-                    user: _,
+                    user,
                     session,
-                } => Ok(HttpResponse::Found()
-                    .append_header((header::LOCATION, callback_url))
-                    .cookie(build_session_cookie(&session))
-                    .cookie(build_removal_oauth_binding_cookie(state))
-                    .finish()),
+                } => {
+                    let mut response = if let Some(callback_url) = callback_url {
+                        let mut response = HttpResponse::Found();
+                        response.append_header((header::LOCATION, callback_url));
+                        response
+                    } else {
+                        HttpResponse::Ok()
+                    };
+
+                    Ok(response
+                        .cookie(build_session_cookie(&session))
+                        .cookie(build_removal_oauth_binding_cookie(state))
+                        .json(json!({
+                            "status": true,
+                            "user": user,
+                        })))
+                }
                 OAuthCallbackResult::RedirectError { error, description } => {
                     Ok(HttpResponse::BadRequest()
                         .cookie(build_removal_oauth_binding_cookie(state))
@@ -214,15 +198,15 @@ pub async fn callback<D: AuthDatabase + 'static>(
         }
         OAuthCallbackFlow::LinkAccount => {
             let result = callback_link_social_account(
-                &ctx,
+                ctx.get_ref(),
                 CallbackLinkSocialAccountInput {
                     provider_id,
                     code: query.code,
                     error: query.error,
                     error_description: query.error_description,
                     state: state.to_owned(),
-                    redirect_uri,
                     browser_binding_token,
+                    request_origin,
                 },
             )
             .await?;
@@ -253,7 +237,7 @@ pub async fn callback<D: AuthDatabase + 'static>(
                 } => {
                     if let Some(callback_url) = callback_url {
                         let mut url =
-                            url::Url::parse(&callback_url).map_err(|_| ServerError::Internal)?;
+                            Url::parse(&callback_url).map_err(|_| ServerError::Internal)?;
 
                         url.query_pairs_mut().append_pair("error", &error);
 

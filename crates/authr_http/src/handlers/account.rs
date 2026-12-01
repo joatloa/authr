@@ -11,9 +11,7 @@ use authr_operations::account::{
     refresh_token as refresh_token_operation, unlink_account as unlink_account_operation,
 };
 
-use crate::{
-    error::ServerError, middleware::session::AuthenticatedSession, utils::get_provider_callback_url,
-};
+use crate::{error::ServerError, middleware::session::AuthenticatedSession, utils::request_origin};
 
 // -------------------- List Accounts - GET "/list-accounts" --------------------
 
@@ -83,21 +81,6 @@ pub async fn link_social_account<D: AuthDatabase + 'static>(
 ) -> Result<HttpResponse, ServerError> {
     let authenticated = get_authenticated_session(&req)?;
 
-    // ----- Validate callback URL
-    if let Some(callback_url) = body.callback_url.as_deref() {
-        if !ctx.config().base_url.is_allowed(callback_url) {
-            return Err(ServerError::InvalidCallbackUrl);
-        }
-    }
-
-    // ----- Build provider callback URL
-    let redirect_uri = get_provider_callback_url(
-        &ctx.config().base_url,
-        &ctx.config().base_path,
-        &req,
-        &body.provider,
-    )?;
-
     // ----- Initiate account linking
     let result = link_social_account_operation(
         ctx.get_ref(),
@@ -105,9 +88,9 @@ pub async fn link_social_account<D: AuthDatabase + 'static>(
             user_id: authenticated.user.id,
             session_id: authenticated.session.id,
             provider_id: body.provider.clone(),
-            redirect_uri,
             callback_url: body.callback_url.clone(),
             scopes: body.scopes.clone(),
+            request_origin: request_origin(&req)?,
         },
     )
     .await?;

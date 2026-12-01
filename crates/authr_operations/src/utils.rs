@@ -5,24 +5,24 @@ use url::Url;
 use uuid::Uuid;
 
 use authr_common::types::{Account, Session};
-use authr_core::{
-    config::BaseUrl, context::AuthrContext, database::AuthDatabase, error::AuthrCoreError,
-};
+use authr_core::{context::AuthrContext, database::AuthDatabase, error::AuthrCoreError};
 use authr_oauth::{CoreIdToken, TokenResponse};
 
 // -------------------- Urls --------------------
+
+/// Builds the email verification URL.
+///
+/// Expects `request_origin` and `callback_url` to have already been resolved
+/// against the configured base URL. This function only appends the verification
+/// path and query parameters.
 pub fn build_verify_email_url(
     request_origin: &str,
-    base_url: &BaseUrl,
     base_path: &str,
     token: &str,
     callback_url: Option<&str>,
 ) -> Result<String, AuthrCoreError> {
-    let origin = Url::parse(request_origin).map_err(|_| AuthrCoreError::InvalidCallbackUrl)?;
-
-    let mut verification_url = base_url
-        .resolve(origin.host_str(), Some(origin.scheme()))
-        .map_err(|_| AuthrCoreError::InvalidCallbackUrl)?;
+    let mut verification_url =
+        Url::parse(request_origin).map_err(|_| AuthrCoreError::InvalidCallbackUrl)?;
 
     {
         let mut segments = verification_url
@@ -46,18 +46,19 @@ pub fn build_verify_email_url(
     Ok(verification_url.into())
 }
 
+/// Builds the password reset callback URL.
+///
+/// Expects `request_origin` and `callback_url` to have already been resolved
+/// against the configured base URL. The callback URL is appended as a query
+/// parameter when provided.
 pub fn build_password_reset_url(
     request_origin: &str,
-    base_url: &BaseUrl,
     base_path: &str,
     token: &str,
     callback_url: Option<&str>,
 ) -> Result<String, AuthrCoreError> {
-    let origin = Url::parse(request_origin).map_err(|_| AuthrCoreError::InvalidCallbackUrl)?;
-
-    let mut reset_url = base_url
-        .resolve(origin.host_str(), Some(origin.scheme()))
-        .map_err(|_| AuthrCoreError::InvalidCallbackUrl)?;
+    let mut reset_url =
+        Url::parse(request_origin).map_err(|_| AuthrCoreError::InvalidCallbackUrl)?;
 
     {
         let mut segments = reset_url
@@ -79,18 +80,19 @@ pub fn build_password_reset_url(
     Ok(reset_url.into())
 }
 
+/// Builds the delete-user verification URL.
+///
+/// Expects `request_origin` and `callback_url` to have already been resolved
+/// against the configured base URL. This function only appends the deletion
+/// callback path and query parameters.
 pub fn build_delete_user_url(
     request_origin: &str,
-    base_url: &BaseUrl,
     base_path: &str,
     token: &str,
     callback_url: Option<&str>,
 ) -> Result<Url, AuthrCoreError> {
-    let origin = Url::parse(request_origin).map_err(|_| AuthrCoreError::InvalidCallbackUrl)?;
-
-    let mut delete_url = base_url
-        .resolve(origin.host_str(), Some(origin.scheme()))
-        .map_err(|_| AuthrCoreError::InvalidCallbackUrl)?;
+    let mut delete_url =
+        Url::parse(request_origin).map_err(|_| AuthrCoreError::InvalidCallbackUrl)?;
 
     {
         let mut segments = delete_url
@@ -113,6 +115,92 @@ pub fn build_delete_user_url(
     }
 
     Ok(delete_url)
+}
+
+/// Resolves the request origin against the configured base URL.
+///
+/// The incoming origin is used to determine the request host and scheme.
+/// `BaseUrl` applies the configured host and scheme rules, and the returned
+/// value contains only the resolved origin, without a path or query.
+pub fn resolve_request_origin<D: AuthDatabase + 'static>(
+    ctx: &AuthrContext<D>,
+    request_origin: &str,
+) -> Result<String, AuthrCoreError> {
+    let origin = Url::parse(request_origin).map_err(|_| AuthrCoreError::InvalidCallbackUrl)?;
+
+    let resolved_origin = ctx
+        .config()
+        .base_url
+        .resolve(origin.host_str(), Some(origin.scheme()))
+        .map_err(|_| AuthrCoreError::InvalidCallbackUrl)?;
+
+    Ok(resolved_origin.origin().ascii_serialization())
+}
+
+/// Resolves an optional callback URL against the configured base URL.
+///
+/// Relative callback URLs are first resolved against the request origin.
+/// The resulting URL must belong to an origin allowed by `BaseUrl`.
+/// The callback's path, query, and fragment are preserved.
+///
+/// Returns `None` when no callback URL is provided.
+pub fn resolve_callback_url<D: AuthDatabase + 'static>(
+    ctx: &AuthrContext<D>,
+    request_origin: &str,
+    callback_url: Option<&str>,
+) -> Result<Option<String>, AuthrCoreError> {
+    let Some(callback_url) = callback_url else {
+        return Ok(None);
+    };
+
+    let origin = Url::parse(request_origin).map_err(|_| AuthrCoreError::InvalidCallbackUrl)?;
+
+    let callback = origin
+        .join(callback_url)
+        .map_err(|_| AuthrCoreError::InvalidCallbackUrl)?;
+
+    if !ctx.config().base_url.is_allowed(callback.as_str()) {
+        return Err(AuthrCoreError::InvalidCallbackUrl);
+    }
+
+    let mut resolved = ctx
+        .config()
+        .base_url
+        .resolve(callback.host_str(), Some(callback.scheme()))
+        .map_err(|_| AuthrCoreError::InvalidCallbackUrl)?;
+
+    resolved.set_path(callback.path());
+    resolved.set_query(callback.query());
+    resolved.set_fragment(callback.fragment());
+
+    Ok(Some(resolved.into()))
+}
+
+/// Builds the OAuth callback URL for the specified provider.
+///
+/// Expects `request_origin` to have already been resolved
+/// against the configured base URL
+pub fn get_provider_callback_url(
+    request_origin: &str,
+    base_path: &str,
+    provider_id: &str,
+) -> Result<Url, AuthrCoreError> {
+    // ----- Parse request origin
+    let mut url = Url::parse(request_origin).map_err(|_| AuthrCoreError::InvalidCallbackUrl)?;
+
+    // ----- Append callback path
+    {
+        let mut segments = url
+            .path_segments_mut()
+            .map_err(|_| AuthrCoreError::InvalidCallbackUrl)?;
+
+        segments.pop_if_empty();
+        segments.extend(base_path.split('/').filter(|segment| !segment.is_empty()));
+        segments.push("callback");
+        segments.push(provider_id);
+    }
+
+    Ok(url)
 }
 
 // -------------------- Sessions --------------------

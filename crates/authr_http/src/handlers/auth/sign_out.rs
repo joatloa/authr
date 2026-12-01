@@ -1,7 +1,6 @@
 use actix_web::{HttpRequest, HttpResponse, http::header, web};
 use serde::Deserialize;
 use serde_json::json;
-use url::Url;
 
 use authr_core::{context::AuthrContext, database::AuthDatabase};
 use authr_operations::auth::{SignOutInput, sign_out as sign_out_operation};
@@ -9,6 +8,7 @@ use authr_operations::auth::{SignOutInput, sign_out as sign_out_operation};
 use crate::{
     cookies::{build_removal_session_cookie, extract_session_token},
     error::ServerError,
+    utils::request_origin,
 };
 
 // -------------------- Sign Out --------------------
@@ -16,16 +16,16 @@ use crate::{
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SignOutRequest {
-    /// The URL to redirect to after provider logout.
+    /// Unvalidated URL to redirect to after provider logout.
     #[serde(rename = "callbackURL")]
     pub callback_url: Option<String>,
 
     /// Return the provider logout URL without redirecting.
     #[serde(default)]
-    disable_redirect: bool,
+    pub disable_redirect: bool,
 
     /// State to pass to the provider logout endpoint.
-    state: Option<String>,
+    pub state: Option<String>,
 }
 
 #[tracing::instrument(
@@ -43,56 +43,38 @@ pub async fn sign_out<D: AuthDatabase + 'static>(
     ctx: web::Data<AuthrContext<D>>,
     body: web::Json<SignOutRequest>,
 ) -> Result<HttpResponse, ServerError> {
-    // ----- Validate Post-Logout Redirect URI
-    let post_logout_redirect_uri = match body.callback_url.as_deref() {
-        Some(callback_url) => {
-            if !ctx.config().base_url.is_allowed(callback_url) {
-                return Err(ServerError::InvalidCallbackUrl);
-            }
-
-            Some(Url::parse(callback_url).map_err(|_| ServerError::InvalidCallbackUrl)?)
-        }
-        None => None,
-    };
+    let body = body.into_inner();
 
     // ----- Execute Sign Out
     let result = sign_out_operation(
-        &ctx,
+        ctx.get_ref(),
         SignOutInput {
             session_token: extract_session_token(&req),
-            post_logout_redirect_uri,
-            state: body.state.clone(),
+            callback_url: body.callback_url.clone(),
+            request_origin: request_origin(&req)?,
+            state: body.state,
         },
     )
-    .await;
+    .await?;
 
-    // ----- Return Provider Logout URL
-    if body.disable_redirect {
-        return Ok(HttpResponse::Ok()
-            .cookie(build_removal_session_cookie())
-            .json(json!({
-                "url": result.provider_logout_url,
-            })));
-    }
+    // ----- Build response
+    let mut response = HttpResponse::Ok();
 
-    // ----- Redirect to Provider or Application
-    let redirect_url = result.provider_logout_url.or_else(|| {
-        body.callback_url
-            .as_deref()
-            .and_then(|url| Url::parse(url).ok())
-    });
+    if let Some(url) = result.provider_logout_url {
+        let should_redirect = !body.disable_redirect;
 
-    if let Some(url) = redirect_url {
-        return Ok(HttpResponse::Found()
-            .append_header((header::LOCATION, url.to_string()))
-            .cookie(build_removal_session_cookie())
-            .finish());
-    }
+        if should_redirect {
+            response.append_header((header::LOCATION, url.to_string()));
+        }
 
-    // ----- Complete Sign Out
-    Ok(HttpResponse::Ok()
-        .cookie(build_removal_session_cookie())
-        .json(json!({
+        return Ok(response.cookie(build_removal_session_cookie()).json(json!({
             "success": true,
-        })))
+            "url": url,
+            "redirect": should_redirect,
+        })));
+    }
+
+    Ok(response.cookie(build_removal_session_cookie()).json(json!({
+        "success": true,
+    })))
 }

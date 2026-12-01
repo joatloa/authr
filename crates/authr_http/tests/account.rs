@@ -4,7 +4,7 @@ use uuid::Uuid;
 
 mod common;
 use crate::common::{
-    AUTH_BASE_PATH, auth_request, create_context, create_session_for_user_id,
+    AUTH_BASE_PATH, TEST_EMAIL, auth_request, create_context, create_session_for_user_id,
     create_social_account, create_user,
     log::init_tracing,
     oauth::{ACCESS_TOKEN, MockOAuth},
@@ -18,7 +18,7 @@ async fn list_accounts_returns_accounts_with_expected_json_fields() {
     // ----- Setup
     init_tracing();
     let ctx = create_context().await;
-    let user = create_user(&ctx, "user@example.com", true).await;
+    let user = create_user(&ctx, TEST_EMAIL, true).await;
     let session = create_session_for_user_id(&ctx, user.id).await;
 
     let account = create_social_account(
@@ -59,7 +59,7 @@ async fn list_accounts_returns_empty_array_when_user_has_no_accounts() {
     // ----- Setup
     init_tracing();
     let ctx = create_context().await;
-    let user = create_user(&ctx, "user@example.com", true).await;
+    let user = create_user(&ctx, TEST_EMAIL, true).await;
     let session = create_session_for_user_id(&ctx, user.id).await;
 
     let (app, _) = init_app!(ctx);
@@ -82,7 +82,7 @@ async fn link_social_account_rejects_unknown_request_fields() {
     // ----- Setup
     init_tracing();
     let ctx = create_context().await;
-    let user = create_user(&ctx, "user@example.com", true).await;
+    let user = create_user(&ctx, TEST_EMAIL, true).await;
     let session = create_session_for_user_id(&ctx, user.id).await;
 
     let (app, _) = init_app!(ctx);
@@ -107,7 +107,7 @@ async fn link_social_account_rejects_invalid_callback_url() {
     // ----- Setup
     init_tracing();
     let ctx = create_context().await;
-    let user = create_user(&ctx, "user@example.com", true).await;
+    let user = create_user(&ctx, TEST_EMAIL, true).await;
     let session = create_session_for_user_id(&ctx, user.id).await;
 
     let (app, _) = init_app!(ctx);
@@ -135,7 +135,7 @@ async fn unlink_account_returns_success_response() {
     // ----- Setup
     init_tracing();
     let ctx = create_context().await;
-    let user = create_user(&ctx, "user@example.com", true).await;
+    let user = create_user(&ctx, TEST_EMAIL, true).await;
     let session = create_session_for_user_id(&ctx, user.id).await;
 
     // Two accounts ensure that unlinking one is allowed by default.
@@ -164,7 +164,7 @@ async fn unlink_account_rejects_unknown_request_fields() {
     // ----- Setup
     init_tracing();
     let ctx = create_context().await;
-    let user = create_user(&ctx, "user@example.com", true).await;
+    let user = create_user(&ctx, TEST_EMAIL, true).await;
     let session = create_session_for_user_id(&ctx, user.id).await;
 
     let (app, _) = init_app!(ctx);
@@ -191,7 +191,7 @@ async fn get_access_token_returns_expected_json_fields() {
     // ----- Setup
     init_tracing();
     let ctx = create_context().await;
-    let user = create_user(&ctx, "user@example.com", true).await;
+    let user = create_user(&ctx, TEST_EMAIL, true).await;
     let session = create_session_for_user_id(&ctx, user.id).await;
 
     let account = create_social_account(
@@ -230,7 +230,7 @@ async fn get_access_token_rejects_unknown_request_fields() {
     // ----- Setup
     init_tracing();
     let ctx = create_context().await;
-    let user = create_user(&ctx, "user@example.com", true).await;
+    let user = create_user(&ctx, TEST_EMAIL, true).await;
     let session = create_session_for_user_id(&ctx, user.id).await;
 
     let (app, _) = init_app!(ctx);
@@ -258,7 +258,7 @@ async fn refresh_token_returns_expected_json_fields() {
     init_tracing();
     let oauth = MockOAuth::new().await;
     let ctx = oauth.create_context().await;
-    let user = create_user(&ctx, "user@example.com", true).await;
+    let user = create_user(&ctx, TEST_EMAIL, true).await;
     let session = create_session_for_user_id(&ctx, user.id).await;
 
     let account = create_social_account(
@@ -299,11 +299,13 @@ async fn refresh_token_returns_expected_json_fields() {
 
 #[tokio::test]
 async fn account_info_returns_provider_information_with_expected_json_fields() {
-    // ----- Setup
     init_tracing();
+
+    // ----- Setup
     let oauth = MockOAuth::new().await;
     let ctx = oauth.create_context().await;
-    let user = create_user(&ctx, "user@example.com", true).await;
+
+    let user = create_user(&ctx, TEST_EMAIL, true).await;
     let session = create_session_for_user_id(&ctx, user.id).await;
 
     let account =
@@ -324,7 +326,7 @@ async fn account_info_returns_provider_information_with_expected_json_fields() {
     // ----- Verify response
     assert_eq!(response["id"], "provider-user-123");
     assert_eq!(response["name"], "Test User");
-    assert_eq!(response["email"], "user@example.com");
+    assert_eq!(response["email"], TEST_EMAIL);
     assert_eq!(response["image"], "https://example.com/avatar.png");
     assert_eq!(response["emailVerified"], true);
 
@@ -339,7 +341,7 @@ async fn account_info_rejects_unknown_query_fields() {
     // ----- Setup
     init_tracing();
     let ctx = create_context().await;
-    let user = create_user(&ctx, "user@example.com", true).await;
+    let user = create_user(&ctx, TEST_EMAIL, true).await;
     let session = create_session_for_user_id(&ctx, user.id).await;
 
     let (app, _) = init_app!(ctx);

@@ -8,6 +8,7 @@ use authr_common::types::{User, Verification};
 use authr_core::{
     config::{
         AuthrConfig, ChangeEmailSender, DeleteAccountVerificationSender, EmailVerificationSender,
+        PasswordResetSender,
     },
     error::AuthrCoreError,
 };
@@ -171,6 +172,56 @@ impl ChangeEmailSender for MockChangeEmailSender {
             url,
             token,
         });
+
+        if self.should_fail {
+            return Err(Box::new(std::io::Error::other("delivery failed")));
+        }
+
+        Ok(())
+    }
+}
+
+// -------------------- Password Reset Sender --------------------
+
+#[derive(Debug, Clone)]
+pub struct SentPasswordResetEmail {
+    pub user: User,
+    pub url: String,
+    pub token: String,
+}
+
+#[derive(Debug, Default)]
+pub struct MockPasswordResetSender {
+    pub sent: Mutex<Option<SentPasswordResetEmail>>,
+    pub should_fail: bool,
+}
+
+impl MockPasswordResetSender {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn failing() -> Self {
+        Self {
+            sent: Mutex::new(None),
+            should_fail: true,
+        }
+    }
+
+    pub fn sent(&self) -> Option<SentPasswordResetEmail> {
+        self.sent.lock().unwrap().clone()
+    }
+}
+
+#[async_trait]
+impl PasswordResetSender for MockPasswordResetSender {
+    async fn send_reset_password(
+        &self,
+        user: User,
+        url: String,
+        token: String,
+    ) -> Result<(), Box<dyn Error + Send + Sync>> {
+        *self.sent.lock().unwrap() = Some(SentPasswordResetEmail { user, url, token });
 
         if self.should_fail {
             return Err(Box::new(std::io::Error::other("delivery failed")));
