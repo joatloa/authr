@@ -126,13 +126,13 @@ pub fn resolve_request_origin<D: AuthDatabase + 'static>(
     ctx: &AuthrContext<D>,
     request_origin: &str,
 ) -> Result<String, AuthrCoreError> {
-    let origin = Url::parse(request_origin).map_err(|_| AuthrCoreError::InvalidCallbackUrl)?;
+    let origin = Url::parse(request_origin).map_err(|_| AuthrCoreError::InvalidRequestOrigin)?;
 
     let resolved_origin = ctx
         .config()
         .base_url
         .resolve(origin.host_str(), Some(origin.scheme()))
-        .map_err(|_| AuthrCoreError::InvalidCallbackUrl)?;
+        .map_err(|_| AuthrCoreError::InvalidRequestOrigin)?;
 
     Ok(resolved_origin.origin().ascii_serialization())
 }

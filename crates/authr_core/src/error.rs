@@ -22,6 +22,9 @@ pub enum AuthrCoreError {
     #[error("Callback URL is invalid")]
     InvalidCallbackUrl,
 
+    #[error("Invalid request origin")]
+    InvalidRequestOrigin,
+
     // -------------------- Users --------------------
     #[error("User not found")]
     UserNotFound,

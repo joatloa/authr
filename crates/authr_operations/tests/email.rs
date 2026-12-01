@@ -601,7 +601,7 @@ async fn verify_email_rejects_malformed_request_origin_without_consuming_token()
 
     // ----- Verify response
     let error = result.unwrap_err();
-    assert!(matches!(error.error, AuthrCoreError::InvalidCallbackUrl));
+    assert!(matches!(error.error, AuthrCoreError::InvalidRequestOrigin));
     assert!(error.callback_url.is_none());
 
     // ----- Verify token remains available

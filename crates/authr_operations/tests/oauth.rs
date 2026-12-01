@@ -178,7 +178,7 @@ async fn sign_in_social_rejects_malformed_request_origin() {
     .await;
 
     // ----- Verify response
-    assert!(matches!(result, Err(AuthrCoreError::InvalidCallbackUrl)));
+    assert!(matches!(result, Err(AuthrCoreError::InvalidRequestOrigin)));
 }
 
 // -------------------- Callback --------------------
@@ -494,7 +494,7 @@ async fn callback_rejects_malformed_request_origin_without_consuming_state() {
     // ----- Verify response
     assert!(matches!(
         callback_result,
-        Err(AuthrCoreError::InvalidCallbackUrl)
+        Err(AuthrCoreError::InvalidRequestOrigin)
     ));
 
     // ----- Verify transaction remains available

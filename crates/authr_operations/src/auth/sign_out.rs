@@ -55,7 +55,6 @@ pub async fn sign_out<D: AuthDatabase + 'static>(
     let store = ctx.store();
 
     // ----- Validate redirect URL
-
     let request_origin = resolve_request_origin(ctx, &input.request_origin)?;
 
     let callback_url = resolve_callback_url(ctx, &request_origin, input.callback_url.as_deref())?

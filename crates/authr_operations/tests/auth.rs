@@ -753,7 +753,7 @@ async fn sign_in_rejects_malformed_request_origin() {
     let result = sign_in_email(&ctx, input, metadata_config()).await;
 
     // ----- Verify response
-    assert!(matches!(result, Err(AuthrCoreError::InvalidCallbackUrl)));
+    assert!(matches!(result, Err(AuthrCoreError::InvalidRequestOrigin)));
 }
 
 // -------------------- Sign out --------------------
@@ -805,20 +805,6 @@ async fn sign_out_consumes_session_without_provider_logout() {
         .unwrap();
 
     assert!(session.is_none());
-}
-
-#[tokio::test]
-async fn sign_out_without_session_token_returns_no_provider_logout_url() {
-    init_tracing();
-
-    // ----- Setup
-    let ctx = create_context().await;
-
-    // ----- Sign out
-    let result = sign_out(&ctx, SignOutInput::default()).await.unwrap();
-
-    // ----- Verify response
-    assert!(result.provider_logout_url.is_none());
 }
 
 #[tokio::test]

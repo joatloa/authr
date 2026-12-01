@@ -973,7 +973,7 @@ async fn delete_user_rejects_malformed_request_origin() {
     .await;
 
     // ----- Verify response
-    assert!(matches!(result, Err(AuthrCoreError::InvalidCallbackUrl)));
+    assert!(matches!(result, Err(AuthrCoreError::InvalidRequestOrigin)));
     assert!(
         ctx.store()
             .find_user_by_id(&user.id.to_string())

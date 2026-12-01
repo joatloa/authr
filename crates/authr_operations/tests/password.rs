@@ -421,7 +421,7 @@ async fn request_password_reset_rejects_invalid_request_origin() {
     .await;
 
     // ----- Verify response
-    assert!(matches!(result, Err(AuthrCoreError::InvalidCallbackUrl)));
+    assert!(matches!(result, Err(AuthrCoreError::InvalidRequestOrigin)));
     assert!(sender.sent().is_none());
 }
 
@@ -700,7 +700,7 @@ async fn validate_password_reset_token_rejects_malformed_request_origin() {
     .await;
 
     // ----- Verify response
-    assert!(matches!(result, Err(AuthrCoreError::InvalidCallbackUrl)));
+    assert!(matches!(result, Err(AuthrCoreError::InvalidRequestOrigin)));
 }
 
 // -------------------- Reset password --------------------

@@ -636,7 +636,7 @@ async fn link_social_account_rejects_malformed_request_origin() {
     .await;
 
     // ----- Verify response
-    assert!(matches!(result, Err(AuthrCoreError::InvalidCallbackUrl)));
+    assert!(matches!(result, Err(AuthrCoreError::InvalidRequestOrigin)));
 }
 
 // -------------------- Account-link callback --------------------
@@ -1000,7 +1000,7 @@ async fn callback_link_rejects_malformed_request_origin_without_consuming_transa
     let result = callback_link_social_account(&ctx, input).await;
 
     // ----- Verify response
-    assert!(matches!(result, Err(AuthrCoreError::InvalidCallbackUrl)));
+    assert!(matches!(result, Err(AuthrCoreError::InvalidRequestOrigin)));
 
     // ----- Verify transaction remains available
     assert!(

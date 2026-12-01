@@ -26,6 +26,8 @@ pub enum ServerError {
     InvalidResetToken,
     #[error("Invalid callback URL")]
     InvalidCallbackUrl,
+    #[error("Invalid request origin")]
+    InvalidRequestOrigin,
     #[error("No fields to update")]
     NoFieldsToUpdate,
 
@@ -156,6 +158,7 @@ impl From<AuthrCoreError> for ServerError {
             AuthrCoreError::InvalidCredentials => Self::InvalidCredentials,
             AuthrCoreError::EmailNotVerified => Self::EmailNotVerified,
             AuthrCoreError::InvalidCallbackUrl => Self::InvalidCallbackUrl,
+            AuthrCoreError::InvalidRequestOrigin => Self::InvalidRequestOrigin,
 
             // Users
             AuthrCoreError::UserNotFound => Self::UserNotFound,
@@ -227,6 +230,7 @@ impl ResponseError for ServerError {
             | Self::InvalidPassword
             | Self::InvalidResetToken
             | Self::InvalidCallbackUrl
+            | Self::InvalidRequestOrigin
             | Self::NoFieldsToUpdate
             | Self::PasswordAlreadySet
             | Self::InvalidAccountLinkTransaction

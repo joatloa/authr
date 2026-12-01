@@ -297,7 +297,7 @@ checksum = "1505bd5d3d116872e7271a6d4e16d81d0c8570876c8de68093a09ac269d8aac0"
 
 [[package]]
 name = "authr"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "actix-web",
  "authr_common",
@@ -325,7 +325,7 @@ dependencies = [
 
 [[package]]
 name = "authr_core"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "argon2",
  "async-trait",
@@ -365,7 +365,7 @@ dependencies = [
 
 [[package]]
 name = "authr_http"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "actix-web",
  "async-trait",
@@ -404,7 +404,7 @@ dependencies = [
 
 [[package]]
 name = "authr_operations"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "async-trait",
  "authr_common",
