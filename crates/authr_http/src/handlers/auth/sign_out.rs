@@ -1,14 +1,17 @@
 use actix_web::{HttpRequest, HttpResponse, http::header, web};
 use serde::Deserialize;
 use serde_json::json;
+use url::Url;
 
-use authr_core::{context::AuthrContext, database::AuthDatabase};
-use authr_operations::auth::{SignOutInput, sign_out as sign_out_operation};
+use authr_core::{context::AuthrContext, database::AuthDatabase, error::AuthrCoreError};
 
 use crate::{
     cookies::{build_removal_session_cookie, extract_session_token},
     error::ServerError,
-    utils::request_origin,
+    utils::{
+        helpers::{create_provider_logout_url, resolve_callback_url, resolve_request_origin},
+        request_origin,
+    },
 };
 
 // -------------------- Sign Out --------------------
@@ -46,21 +49,48 @@ pub async fn sign_out<D: AuthDatabase + 'static>(
     let body = body.into_inner();
 
     // ----- Execute Sign Out
-    let result = sign_out_operation(
-        ctx.get_ref(),
-        SignOutInput {
-            session_token: extract_session_token(&req),
-            callback_url: body.callback_url.clone(),
-            request_origin: request_origin(&req)?,
-            state: body.state,
-        },
-    )
-    .await?;
+    let request_origin = resolve_request_origin(&ctx, &request_origin(&req)?)?;
+    let callback_url = resolve_callback_url(&ctx, &request_origin, body.callback_url.as_deref())?
+        .map(|url| Url::parse(&url))
+        .transpose()
+        .map_err(|_| AuthrCoreError::InvalidCallbackUrl)?;
+    let session = if let Some(token) = extract_session_token(&req).as_deref() {
+        match ctx.store().consume_session_by_token(token).await {
+            Ok(Some(session)) => {
+                tracing::info!(session_id = %session.id, user_id = %session.user_id, "Session consumed successfully");
+                Some(session)
+            }
+            Ok(None) => {
+                tracing::debug!("No matching session found");
+                None
+            }
+            Err(error) => {
+                tracing::error!(error = %error, "Failed to consume session during sign-out");
+                None
+            }
+        }
+    } else {
+        tracing::debug!("Sign-out requested without a session token");
+        None
+    };
+    let provider_logout_url = if let Some(session) = session {
+        tracing::debug!(user_id = %session.user_id, "Attempting provider logout");
+        create_provider_logout_url(
+            &ctx,
+            session.user_id,
+            callback_url.as_ref(),
+            body.state.as_deref(),
+        )
+        .await
+    } else {
+        tracing::debug!("Skipping provider logout: no active session");
+        None
+    };
 
     // ----- Build response
     let mut response = HttpResponse::Ok();
 
-    if let Some(url) = result.provider_logout_url {
+    if let Some(url) = provider_logout_url {
         let should_redirect = !body.disable_redirect;
 
         if should_redirect {

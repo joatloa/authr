@@ -16,7 +16,6 @@ exclude = ["/benches/**"]
 [dependencies]
 authr_common = { workspace = true }
 authr_core = { workspace = true }
-authr_operations = { workspace = true }
 authr_database = { workspace = true, optional = true }
 authr_http = { workspace = true, optional = true }
 authr_oauth = { workspace = true, optional = true }

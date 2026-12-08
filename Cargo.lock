@@ -305,7 +305,6 @@ dependencies = [
  "authr_database",
  "authr_http",
  "authr_oauth",
- "authr_operations",
  "chrono",
  "criterion",
  "serde_json",
@@ -373,7 +372,6 @@ dependencies = [
  "authr_core",
  "authr_database",
  "authr_oauth",
- "authr_operations",
  "chrono",
  "mockito",
  "reqwest",
@@ -398,27 +396,6 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
- "url",
- "uuid",
-]
-
-[[package]]
-name = "authr_operations"
-version = "0.3.1"
-dependencies = [
- "async-trait",
- "authr_common",
- "authr_core",
- "authr_database",
- "authr_oauth",
- "chrono",
- "mockito",
- "reqwest",
- "serde",
- "serde_json",
- "tokio",
- "tracing",
- "tracing-subscriber",
  "url",
  "uuid",
 ]

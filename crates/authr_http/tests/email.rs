@@ -608,6 +608,45 @@ async fn change_email_sends_verification_to_new_address_for_unverified_user() {
 }
 
 #[tokio::test]
+async fn change_email_removes_pending_verification_when_delivery_fails() {
+    init_tracing();
+
+    let email_sender = Arc::new(MockEmailVerificationSender::new());
+    let change_sender = Arc::new(MockChangeEmailSender::failing());
+    let ctx =
+        create_context_with_email_change(email_sender, change_sender.clone(), false, false).await;
+    let user = create_user(&ctx, TEST_EMAIL, true).await;
+    let session = create_session_for_user_id(&ctx, user.id).await;
+    let (app, ctx) = init_app!(ctx);
+
+    let request = post_auth_request(&session.token)
+        .uri(&format!("{AUTH_BASE_PATH}/change-email"))
+        .set_json(json!({ "newEmail": "new@example.com" }))
+        .to_request();
+
+    let response = actix_test::call_service(&app, request).await;
+    assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+
+    let sent = change_sender
+        .sent()
+        .expect("failed delivery should retain its token in the mock");
+    assert!(
+        ctx.store()
+            .find_verification_by_identifier(&format!("email-verification:{}", sent.token))
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let stored_user = ctx
+        .store()
+        .find_user_by_id(&user.id.to_string())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(stored_user.email, TEST_EMAIL);
+}
+
+#[tokio::test]
 async fn change_email_confirms_current_address_then_verifies_new_address() {
     // ----- Setup
     init_tracing();

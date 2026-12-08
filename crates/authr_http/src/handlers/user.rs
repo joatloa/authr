@@ -1,18 +1,25 @@
 use actix_web::{HttpMessage, HttpRequest, HttpResponse, web};
+use chrono::{Duration, Utc};
 use serde::{Deserialize, Deserializer};
 use serde_json::json;
 
-use authr_core::{context::AuthrContext, database::AuthDatabase};
-use authr_operations::user::{
-    DeleteUserCallbackInput, DeleteUserInput, DeleteUserResult, UpdateUserInput,
-    delete_user as delete_user_operation, delete_user_callback as delete_user_callback_operation,
-    update_user as update_user_operation,
+use authr_common::types::Verification;
+use authr_core::{
+    context::AuthrContext, crypto::generate_random_token, database::AuthDatabase,
+    error::AuthrCoreError,
 };
 
 use crate::{
-    cookies::build_removal_session_cookie, error::ServerError,
-    middleware::session::get_authenticated_session, utils::request_origin,
+    cookies::build_removal_session_cookie,
+    error::ServerError,
+    middleware::session::get_authenticated_session,
+    utils::{
+        helpers::{build_delete_user_url, resolve_callback_url, resolve_request_origin},
+        request_origin,
+    },
 };
+
+const VERIFICATION_PREFIX_DELETE_USER: &str = "delete-user:";
 
 // -------------------- Update User --------------------
 
@@ -50,15 +57,34 @@ pub async fn update_user<D: AuthDatabase + 'static>(
     };
 
     // ----- Update User
-    let user = update_user_operation(
-        &ctx,
-        UpdateUserInput {
-            user_id,
-            name: body.name.clone(),
-            image: body.image.clone(),
-        },
-    )
-    .await?;
+    if body.name.is_none() && body.image.is_none() {
+        return Err(AuthrCoreError::NoFieldsToUpdate.into());
+    }
+
+    if let Some(name) = body.name.as_deref()
+        && !ctx.is_name_valid(name)
+    {
+        return Err(AuthrCoreError::InvalidName.into());
+    }
+
+    let store = ctx.store();
+    let mut user = store
+        .find_user_by_id(&user_id)
+        .await?
+        .ok_or(AuthrCoreError::UserNotFound)?;
+
+    if let Some(name) = body.name.clone() {
+        user.name = name;
+    }
+    if let Some(image) = body.image.clone() {
+        user.image = image;
+    }
+
+    let user = store
+        .update_user(user)
+        .await?
+        .ok_or(AuthrCoreError::UserNotFound)?;
+    tracing::info!(user_id = %user.id, "User updated");
 
     // ----- Build Response
     Ok(HttpResponse::Ok().json(json!({
@@ -102,29 +128,99 @@ pub async fn delete_user<D: AuthDatabase + 'static>(
     };
 
     // ----- Delete User
-    let result = delete_user_operation(
-        &ctx,
-        DeleteUserInput {
-            user_id,
-            session_token,
-            password: body.password.clone(),
-            request_origin: request_origin(&req)?,
-            callback_url: body.callback_url.clone(),
-        },
-    )
-    .await?;
+    let store = ctx.store();
+    let config = ctx.config();
+    let delete_user_cfg = &config.security.delete_user;
 
-    // ----- Build Response
-    match result {
-        DeleteUserResult::Deleted => Ok(HttpResponse::Ok()
+    if !delete_user_cfg.enabled {
+        return Err(AuthrCoreError::FeatureDisabled("User deletion").into());
+    }
+
+    let request_origin = resolve_request_origin(&ctx, &request_origin(&req)?)?;
+    let callback_url = resolve_callback_url(&ctx, &request_origin, body.callback_url.as_deref())?;
+
+    let session = store
+        .find_session_by_token(&session_token)
+        .await?
+        .ok_or(AuthrCoreError::InvalidCredentials)?;
+    if session.expires_at <= Utc::now() || session.user_id.to_string() != user_id {
+        return Err(AuthrCoreError::InvalidCredentials.into());
+    }
+
+    let user = store
+        .find_user_by_id(&user_id)
+        .await?
+        .ok_or(AuthrCoreError::UserNotFound)?;
+
+    if let Some(password) = body.password.as_deref() {
+        let credential = store
+            .find_account_by_provider("credential", &user_id)
+            .await?;
+        if password.chars().count() > config.authentication.email_and_password.max_password_length {
+            return Err(AuthrCoreError::InvalidPassword.into());
+        }
+        let password_hash = credential
+            .as_ref()
+            .and_then(|account| account.password_hash.as_deref())
+            .ok_or(AuthrCoreError::CredentialAccountNotFound)?;
+        if !ctx
+            .verify_password(password.to_owned(), password_hash.to_owned())
+            .await?
+        {
+            return Err(AuthrCoreError::InvalidPassword.into());
+        }
+    } else {
+        let fresh_age = config.security.session.fresh_age;
+        if fresh_age > Duration::zero() && Utc::now() >= session.created_at + fresh_age {
+            return Err(AuthrCoreError::SessionNotFresh.into());
+        }
+    }
+
+    let verification_email_sent = if let Some(sender) = delete_user_cfg.sender.as_ref() {
+        let token = generate_random_token();
+        let identifier = format!("{VERIFICATION_PREFIX_DELETE_USER}{token}");
+        let expires_at = Utc::now() + delete_user_cfg.token_expires_in;
+        let verification = Verification::new(identifier.clone(), user_id.clone(), expires_at);
+        let delete_user_url = build_delete_user_url(
+            &request_origin,
+            &config.base_path,
+            &token,
+            callback_url.as_deref(),
+        )?;
+        store.create_verification(verification).await?;
+
+        if let Err(error) = sender
+            .send_delete_account_verification(user.clone(), delete_user_url.to_string(), token)
+            .await
+        {
+            tracing::error!(error = %error, user_id = %user_id, "Failed to send account deletion verification email");
+            store
+                .delete_verifications_by_identifier(&identifier)
+                .await?;
+            return Err(AuthrCoreError::VerificationEmailDeliveryFailed.into());
+        }
+
+        tracing::info!(user_id = %user.id, "Account deletion verification email sent");
+        true
+    } else {
+        let deleted = store.delete_user_by_id(&user_id).await?;
+        if !deleted {
+            return Err(AuthrCoreError::UserNotFound.into());
+        }
+        false
+    };
+
+    if verification_email_sent {
+        Ok(HttpResponse::Ok().json(json!({
+            "success": true,
+            "message": "Verification email sent",
+        })))
+    } else {
+        Ok(HttpResponse::Ok()
             .cookie(build_removal_session_cookie())
             .json(json!({
                 "success": true,
-            }))),
-        DeleteUserResult::VerificationEmailSent => Ok(HttpResponse::Ok().json(json!({
-            "success": true,
-            "message": "Verification email sent",
-        }))),
+            })))
     }
 }
 
@@ -153,19 +249,36 @@ pub async fn delete_user_callback<D: AuthDatabase + 'static>(
     };
 
     // ----- Complete Account Deletion
-    let res = delete_user_callback_operation(
-        &ctx,
-        DeleteUserCallbackInput {
-            user_id,
-            token: query.token.clone(),
-            request_origin: request_origin(&req)?,
-            callback_url: query.callback_url.clone(),
-        },
-    )
-    .await?;
+    let store = ctx.store();
+    let delete_user_cfg = &ctx.config().security.delete_user;
+    if !delete_user_cfg.enabled {
+        return Err(AuthrCoreError::FeatureDisabled("User deletion").into());
+    }
+
+    let request_origin = resolve_request_origin(&ctx, &request_origin(&req)?)?;
+    let callback_url = resolve_callback_url(&ctx, &request_origin, query.callback_url.as_deref())?;
+
+    let identifier = format!("{VERIFICATION_PREFIX_DELETE_USER}{}", query.token);
+    let verification = store
+        .consume_verification(&identifier)
+        .await?
+        .ok_or(AuthrCoreError::InvalidVerificationToken)?;
+
+    if verification.expires_at <= Utc::now() {
+        return Err(AuthrCoreError::VerificationExpired.into());
+    }
+    if verification.value != user_id {
+        return Err(AuthrCoreError::InvalidVerificationToken.into());
+    }
+
+    if !store.delete_user_by_id(&user_id).await? {
+        return Err(AuthrCoreError::UserNotFound.into());
+    }
+
+    tracing::info!(user_id = %user_id, "Account deletion completed after verification");
 
     // ----- Redirect or Return Success
-    if let Some(callback_url) = &res.callback_url {
+    if let Some(callback_url) = &callback_url {
         return Ok(HttpResponse::Found()
             .append_header((actix_web::http::header::LOCATION, callback_url.to_owned()))
             .cookie(build_removal_session_cookie())

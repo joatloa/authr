@@ -1,25 +1,35 @@
 use actix_web::{HttpMessage, HttpRequest, HttpResponse, http::header, web};
+use chrono::{Duration, Utc};
 use serde::Deserialize;
 use serde_json::json;
 use url::Url;
+use uuid::Uuid;
 
+use authr_common::types::{Session, User, Verification};
+use authr_core::crypto::generate_random_token;
 use authr_core::{context::AuthrContext, database::AuthDatabase, error::AuthrCoreError};
-use authr_operations::{
-    auth::MetadataConfig,
-    email::{
-        ChangeEmailInput, ChangeEmailResult, SendVerificationEmailInput, VerifyEmailInput,
-        change_email as change_email_operation,
-        send_verification_email as send_verification_email_operation,
-        verify_email as verify_email_operation,
-    },
-};
 
 use crate::{
     cookies::{build_session_cookie, extract_session_token},
     error::ServerError,
     middleware::session::get_authenticated_session,
-    utils::{request_metadata, request_origin},
+    utils::{
+        helpers::{resolve_callback_url, resolve_request_origin},
+        request_metadata, request_origin,
+    },
 };
+
+const VERIFICATION_PREFIX_EMAIL: &str = "email-verification:";
+const EMAIL_CHANGE_CONFIRMATION: &str = "change-email-confirmation";
+const EMAIL_CHANGE_VERIFICATION: &str = "change-email-verification";
+
+#[derive(Debug, Deserialize)]
+struct EmailChangeVerification {
+    request_type: String,
+    user_id: String,
+    current_email: String,
+    new_email: String,
+}
 
 // -------------------- Send Verification Email --------------------
 
@@ -39,17 +49,57 @@ pub async fn send_verification_email<D: AuthDatabase + 'static>(
     body: web::Json<SendVerificationEmailRequest>,
 ) -> Result<HttpResponse, ServerError> {
     let body = body.into_inner();
-
-    // ----- Send verification email
-    send_verification_email_operation(
-        ctx.get_ref(),
-        SendVerificationEmailInput {
-            email: body.email,
-            request_origin: request_origin(&req)?,
-            callback_url: body.callback_url,
-        },
-    )
-    .await?;
+    let store = ctx.store();
+    let config = ctx.config();
+    let email_verification_cfg = &config.authentication.email_verification;
+    if !email_verification_cfg.enabled {
+        return Err(AuthrCoreError::FeatureDisabled("Email verification").into());
+    }
+    let sender = email_verification_cfg
+        .sender
+        .as_ref()
+        .ok_or(AuthrCoreError::EmailVerificationSenderMissing)?;
+    let request_origin = resolve_request_origin(&ctx, &request_origin(&req)?)?;
+    let callback_url = resolve_callback_url(&ctx, &request_origin, body.callback_url.as_deref())?;
+    let email = body.email.trim().to_lowercase();
+    if !ctx.is_email_valid(&email) {
+        tracing::debug!("Send email verification: invalid email");
+        return Err(AuthrCoreError::InvalidEmail.into());
+    }
+    let Some(user) = store.find_user_by_email(&email).await? else {
+        tracing::debug!("Verification requested for an unknown email");
+        return Ok(HttpResponse::Ok().json(json!({ "status": true })));
+    };
+    if user.email_verified {
+        tracing::debug!("Verification requested for an already verified email");
+        return Ok(HttpResponse::Ok().json(json!({ "status": true })));
+    }
+    let token = generate_random_token();
+    let identifier = format!("{VERIFICATION_PREFIX_EMAIL}{token}");
+    let verification_url = crate::utils::helpers::build_verify_email_url(
+        &request_origin,
+        &config.base_path,
+        &token,
+        callback_url.as_deref(),
+    )?;
+    store
+        .create_verification(Verification::new(
+            identifier.clone(),
+            user.id.to_string(),
+            Utc::now() + email_verification_cfg.expires_in,
+        ))
+        .await?;
+    if let Err(error) = sender
+        .send_verification(user, verification_url, token)
+        .await
+    {
+        tracing::error!(error = %error, "Failed to send verification email");
+        store
+            .delete_verifications_by_identifier(&identifier)
+            .await?;
+        return Err(AuthrCoreError::VerificationEmailDeliveryFailed.into());
+    }
+    tracing::info!("Verification email sent successfully");
 
     Ok(HttpResponse::Ok().json(json!({
         "status": true
@@ -83,33 +133,168 @@ pub async fn change_email<D: AuthDatabase + 'static>(
     };
 
     // ----- Change Email
-    let result = change_email_operation(
-        ctx.get_ref(),
-        ChangeEmailInput {
-            user_id,
-            session_token,
-            new_email: body.new_email.clone(),
-            request_origin: request_origin(&req)?,
-            callback_url: body.callback_url.clone(),
-        },
-    )
-    .await?;
+    let store = ctx.store();
+    let config = ctx.config();
+    let email_change_cfg = &config.authentication.email_change;
+    let email_verification_cfg = &config.authentication.email_verification;
+    if !email_change_cfg.enabled {
+        return Err(AuthrCoreError::FeatureDisabled("Changing email").into());
+    }
+    let request_origin = resolve_request_origin(&ctx, &request_origin(&req)?)?;
+    let callback_url = resolve_callback_url(&ctx, &request_origin, body.callback_url.as_deref())?;
+    let session = store
+        .find_session_by_token(&session_token)
+        .await?
+        .ok_or(AuthrCoreError::InvalidCredentials)?;
+    if session.expires_at <= Utc::now() || session.user_id.to_string() != user_id {
+        return Err(AuthrCoreError::InvalidCredentials.into());
+    }
+    let fresh_age = config.security.session.fresh_age;
+    if fresh_age > Duration::zero() && Utc::now() >= session.created_at + fresh_age {
+        return Err(AuthrCoreError::SessionNotFresh.into());
+    }
+    let new_email = body.new_email.trim().to_lowercase();
+    if !ctx.is_email_valid(&new_email) {
+        return Err(AuthrCoreError::InvalidEmail.into());
+    }
+    let user = store
+        .find_user_by_id(&user_id)
+        .await?
+        .ok_or(AuthrCoreError::UserNotFound)?;
+    if user.email.to_lowercase() == new_email {
+        return Err(AuthrCoreError::EmailUnchanged.into());
+    }
+    let can_update_without_verification =
+        !user.email_verified && email_change_cfg.update_without_verification;
+    let can_send_verification =
+        email_verification_cfg.enabled && email_verification_cfg.sender.is_some();
+    let can_send_confirmation =
+        user.email_verified && email_change_cfg.sender.is_some() && can_send_verification;
+    let flow_available = if user.email_verified {
+        can_send_confirmation
+    } else {
+        can_update_without_verification || can_send_verification
+    };
+    if !flow_available {
+        return Err(if user.email_verified {
+            AuthrCoreError::ChangeEmailSenderMissing
+        } else {
+            AuthrCoreError::EmailVerificationSenderMissing
+        }
+        .into());
+    }
+    if store.find_user_by_email(&new_email).await?.is_some() {
+        tracing::debug!(user_id = %user.id, "Email change requested for an existing email address");
+        return Ok(HttpResponse::Ok().json(json!({ "status": true })));
+    }
 
-    // ----- Build Response
-    match result {
-        ChangeEmailResult::EmailUpdated(user) => Ok(HttpResponse::Ok().json(json!({
+    if can_update_without_verification {
+        let mut updated_user = user.clone();
+        updated_user.email = new_email.clone();
+        let updated_user = store
+            .update_user(updated_user)
+            .await?
+            .ok_or(AuthrCoreError::UserNotFound)?;
+        if can_send_verification {
+            let token = generate_random_token();
+            let identifier = format!("{VERIFICATION_PREFIX_EMAIL}{token}");
+            store
+                .create_verification(Verification::new(
+                    identifier.clone(),
+                    updated_user.id.to_string(),
+                    Utc::now() + email_verification_cfg.expires_in,
+                ))
+                .await?;
+            let url = crate::utils::helpers::build_verify_email_url(
+                &request_origin,
+                &config.base_path,
+                &token,
+                callback_url.as_deref(),
+            )?;
+            let sender = email_verification_cfg
+                .sender
+                .as_ref()
+                .ok_or(AuthrCoreError::EmailVerificationSenderMissing)?;
+            if let Err(error) = sender
+                .send_verification(updated_user.clone(), url, token)
+                .await
+            {
+                tracing::error!(error = %error, user_id = %updated_user.id, "Failed to send email verification after email change");
+                store
+                    .delete_verifications_by_identifier(&identifier)
+                    .await?;
+                return Err(AuthrCoreError::VerificationEmailDeliveryFailed.into());
+            }
+        }
+        tracing::info!(user_id = %updated_user.id, "User email updated");
+        return Ok(HttpResponse::Ok().json(json!({
             "status": true,
             "message": "Email updated",
-            "user": user,
-        }))),
-        ChangeEmailResult::VerificationEmailSent => Ok(HttpResponse::Ok().json(json!({
-            "status": true,
-            "message": "Verification email sent",
-        }))),
-        ChangeEmailResult::RequestIgnored => Ok(HttpResponse::Ok().json(json!({
-            "status": true,
-        }))),
+            "user": updated_user,
+        })));
     }
+
+    let request_type = if user.email_verified {
+        EMAIL_CHANGE_CONFIRMATION
+    } else {
+        EMAIL_CHANGE_VERIFICATION
+    };
+    let token = Uuid::new_v4().to_string();
+    let identifier = format!("{VERIFICATION_PREFIX_EMAIL}{token}");
+    let verification_value = serde_json::json!({
+        "request_type": request_type,
+        "user_id": user.id.to_string(),
+        "current_email": user.email,
+        "new_email": new_email,
+    })
+    .to_string();
+    store
+        .create_verification(Verification::new(
+            identifier.clone(),
+            verification_value,
+            Utc::now() + email_verification_cfg.expires_in,
+        ))
+        .await?;
+    let url = crate::utils::helpers::build_verify_email_url(
+        &request_origin,
+        &config.base_path,
+        &token,
+        callback_url.as_deref(),
+    )?;
+    let send_result = if user.email_verified {
+        email_change_cfg
+            .sender
+            .as_ref()
+            .ok_or(AuthrCoreError::ChangeEmailSenderMissing)?
+            .send_change_email_confirmation(user.clone(), new_email.clone(), url, token)
+            .await
+    } else {
+        email_verification_cfg
+            .sender
+            .as_ref()
+            .ok_or(AuthrCoreError::EmailVerificationSenderMissing)?
+            .send_verification(
+                User {
+                    email: new_email,
+                    ..user.clone()
+                },
+                url,
+                token,
+            )
+            .await
+    };
+    if let Err(error) = send_result {
+        tracing::error!(error = %error, user_id = %user.id, "Failed to send email change verification");
+        store
+            .delete_verifications_by_identifier(&identifier)
+            .await?;
+        return Err(AuthrCoreError::VerificationEmailDeliveryFailed.into());
+    }
+    tracing::info!(user_id = %user.id, request_type, "Email change verification email sent");
+    Ok(HttpResponse::Ok().json(json!({
+        "status": true,
+        "message": "Verification email sent",
+    })))
 }
 
 // -------------------- Verify Email --------------------
@@ -129,65 +314,177 @@ pub async fn verify_email<D: AuthDatabase + 'static>(
     query: web::Query<VerifyEmailQuery>,
 ) -> Result<HttpResponse, ServerError> {
     let query = query.into_inner();
-
-    // ----- Verify token
     let (ip_address, user_agent) = request_metadata(&req);
+    let store = ctx.store();
+    let config = ctx.config();
+    let email_verification_cfg = &config.authentication.email_verification;
+    if !email_verification_cfg.enabled {
+        return Err(AuthrCoreError::FeatureDisabled("Email verification").into());
+    }
 
-    let result = verify_email_operation(
-        ctx.get_ref(),
-        VerifyEmailInput {
-            token: query.token,
-            request_origin: request_origin(&req)?,
-            callback_url: query.callback_url,
-            session_token: extract_session_token(&req),
-        },
-        MetadataConfig {
-            ip_address,
-            user_agent,
-        },
-    )
+    let request_origin = resolve_request_origin(&ctx, &request_origin(&req)?)?;
+    let callback_url = resolve_callback_url(&ctx, &request_origin, query.callback_url.as_deref())?;
+
+    let result: Result<(User, bool), AuthrCoreError> = async {
+        let identifier = format!("{VERIFICATION_PREFIX_EMAIL}{}", query.token);
+        let verification = store
+            .consume_verification(&identifier)
+            .await?
+            .ok_or(AuthrCoreError::InvalidVerificationToken)?;
+        if verification.expires_at <= Utc::now() {
+            return Err(AuthrCoreError::VerificationExpired);
+        }
+
+        if let Ok(payload) =
+            serde_json::from_str::<EmailChangeVerification>(&verification.value)
+        {
+            let mut user = store
+                .find_user_by_id(&payload.user_id)
+                .await?
+                .ok_or(AuthrCoreError::UserNotFound)?;
+            if user.email.to_lowercase() != payload.current_email.to_lowercase() {
+                return Err(AuthrCoreError::InvalidVerificationToken);
+            }
+
+            if payload.request_type == EMAIL_CHANGE_CONFIRMATION {
+                let sender = email_verification_cfg
+                    .sender
+                    .as_ref()
+                    .ok_or(AuthrCoreError::EmailVerificationSenderMissing)?;
+                let token = generate_random_token();
+                let identifier = format!("{VERIFICATION_PREFIX_EMAIL}{token}");
+                let value = serde_json::json!({
+                    "request_type": EMAIL_CHANGE_VERIFICATION,
+                    "user_id": payload.user_id,
+                    "current_email": payload.current_email,
+                    "new_email": payload.new_email,
+                })
+                .to_string();
+                store
+                    .create_verification(Verification::new(
+                        identifier.clone(),
+                        value,
+                        Utc::now() + email_verification_cfg.expires_in,
+                    ))
+                    .await?;
+                let url = crate::utils::helpers::build_verify_email_url(
+                    &request_origin,
+                    &config.base_path,
+                    &token,
+                    callback_url.as_deref(),
+                )?;
+                let mut recipient = user.clone();
+                recipient.email = payload.new_email;
+                if let Err(error) = sender.send_verification(recipient, url, token).await {
+                    tracing::error!(error = %error, user_id = %user.id, "Failed to send email verification to the new address");
+                    store.delete_verifications_by_identifier(&identifier).await?;
+                    return Err(AuthrCoreError::VerificationEmailDeliveryFailed);
+                }
+                tracing::info!(user_id = %user.id, "Email change confirmed at the current address; verification sent to the new address");
+                return Ok((user, true));
+            }
+
+            if payload.request_type != EMAIL_CHANGE_VERIFICATION {
+                return Err(AuthrCoreError::InvalidVerificationToken);
+            }
+            if let Some(existing_user) = store.find_user_by_email(&payload.new_email).await?
+                && existing_user.id != user.id
+            {
+                return Err(AuthrCoreError::UserAlreadyExists);
+            }
+            user.email = payload.new_email;
+            let user = store
+                .update_user(user)
+                .await?
+                .ok_or(AuthrCoreError::UserNotFound)?;
+            tracing::info!(user_id = %user.id, "User email changed successfully");
+            return Ok((user, true));
+        }
+
+        let mut user = store
+            .find_user_by_id(&verification.value)
+            .await?
+            .ok_or(AuthrCoreError::UserNotFound)?;
+        if user.email_verified {
+            tracing::debug!(user_id = %user.id, "User email was already verified");
+            return Ok((user, false));
+        }
+        user.email_verified = true;
+        let user = store
+            .update_user(user)
+            .await?
+            .ok_or(AuthrCoreError::UserNotFound)?;
+        tracing::info!(user_id = %user.id, "User email verified successfully");
+        Ok((user, false))
+    }
     .await;
 
-    let result = match result {
+    let (user, is_email_change) = match result {
         Ok(result) => result,
-        Err(error) => {
-            let callback_url = error.callback_url.as_deref();
-
-            match error.error {
-                AuthrCoreError::InvalidVerificationToken => {
-                    return redirect_or_error(
-                        callback_url,
-                        "INVALID_TOKEN",
-                        ServerError::InvalidVerificationToken,
-                    );
-                }
-                AuthrCoreError::VerificationExpired => {
-                    return redirect_or_error(
-                        callback_url,
-                        "TOKEN_EXPIRED",
-                        ServerError::VerificationExpired,
-                    );
-                }
-                AuthrCoreError::UserNotFound => {
-                    return redirect_or_error(
-                        callback_url,
-                        "USER_NOT_FOUND",
-                        ServerError::UserNotFound,
-                    );
-                }
-                error => return Err(error.into()),
-            }
+        Err(AuthrCoreError::InvalidVerificationToken) => {
+            return redirect_or_error(
+                callback_url.as_deref(),
+                "INVALID_TOKEN",
+                ServerError::InvalidVerificationToken,
+            );
         }
+        Err(AuthrCoreError::VerificationExpired) => {
+            return redirect_or_error(
+                callback_url.as_deref(),
+                "TOKEN_EXPIRED",
+                ServerError::VerificationExpired,
+            );
+        }
+        Err(AuthrCoreError::UserNotFound) => {
+            return redirect_or_error(
+                callback_url.as_deref(),
+                "USER_NOT_FOUND",
+                ServerError::UserNotFound,
+            );
+        }
+        Err(error) => return Err(error.into()),
+    };
+
+    let session = if email_verification_cfg.auto_sign_in && !is_email_change {
+        if let Some(token) = extract_session_token(&req) {
+            if let Some(mut session) = store.find_session_by_token(&token).await?
+                && session.user_id == user.id
+                && session.expires_at > Utc::now()
+            {
+                session.token = token;
+                Some(session)
+            } else {
+                Some(
+                    store
+                        .create_session(
+                            Session::new(user.id, ip_address, user_agent),
+                            ctx.session_lifetime(true),
+                        )
+                        .await?,
+                )
+            }
+        } else {
+            Some(
+                store
+                    .create_session(
+                        Session::new(user.id, ip_address, user_agent),
+                        ctx.session_lifetime(true),
+                    )
+                    .await?,
+            )
+        }
+    } else {
+        None
     };
 
     // ----- Build response
     let mut response = HttpResponse::Ok();
 
-    if let Some(session) = &result.session {
+    if let Some(session) = &session {
         response.cookie(build_session_cookie(session));
     }
 
-    if let Some(callback_url) = result.callback_url {
+    if let Some(callback_url) = callback_url {
         Ok(response
             .status(actix_web::http::StatusCode::FOUND)
             .append_header((header::LOCATION, callback_url))
@@ -195,7 +492,7 @@ pub async fn verify_email<D: AuthDatabase + 'static>(
     } else {
         Ok(response.json(json!({
             "status": true,
-            "user": result.user
+            "user": user
         })))
     }
 }

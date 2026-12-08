@@ -6,7 +6,6 @@ members = [
     "crates/authr_core",
     "crates/authr_database",
     "crates/authr_http",
-    "crates/authr_operations",
     "crates/authr_oauth",
     "examples/mysql",
 ]
@@ -24,7 +23,6 @@ authr_core = { path = "crates/authr_core", version = "0.3.1" }
 authr_common = { path = "crates/authr_common", version = "0.1.1" }
 authr_database = { path = "crates/authr_database", version = "0.1.2", default-features = false }
 authr_http = { path = "crates/authr_http", version = "0.3.1" }
-authr_operations = { path = "crates/authr_operations", version = "0.3.1" }
 authr_oauth = { path = "crates/authr_oauth", version = "0.1.2" }
 
 # HTTP

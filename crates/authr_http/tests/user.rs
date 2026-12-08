@@ -4,15 +4,16 @@ use actix_web::{
     http::{StatusCode, header},
     test,
 };
+use chrono::Duration;
 use serde_json::{Value, json};
 
 mod common;
 use crate::common::{
     AUTH_BASE_PATH, AUTH_ORIGIN, TEST_EMAIL, TEST_PASSWORD, auth_request, create_context,
-    create_context_with_deletion, create_context_with_deletion_sender,
-    create_user_with_password_and_session, create_user_with_session,
-    integrations::MockDeleteAccountVerificationSender, log::init_tracing, post_auth_request,
-    unauthenticated_post_request, unauthenticated_request,
+    create_context_with_deletion, create_context_with_deletion_and_session_fresh_age,
+    create_context_with_deletion_sender, create_user_with_password_and_session,
+    create_user_with_session, integrations::MockDeleteAccountVerificationSender, log::init_tracing,
+    post_auth_request, unauthenticated_post_request, unauthenticated_request,
 };
 
 // -------------------- Update User --------------------
@@ -217,6 +218,52 @@ async fn delete_user_deletes_account_and_clears_cookie() {
 }
 
 #[actix_web::test]
+async fn delete_user_allows_fresh_session_without_password() {
+    init_tracing();
+
+    let ctx = create_context_with_deletion().await;
+    let (user_id, token) =
+        create_user_with_password_and_session(&ctx, TEST_EMAIL, TEST_PASSWORD).await;
+    let (app, ctx) = init_app!(ctx);
+
+    let request = post_auth_request(&token)
+        .uri(&format!("{AUTH_BASE_PATH}/delete-user"))
+        .set_json(json!({}))
+        .to_request();
+
+    let response = test::call_service(&app, request).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body: Value = test::read_body_json(response).await;
+    assert_eq!(body, json!({ "success": true }));
+    assert!(
+        ctx.store()
+            .find_user_by_id(&user_id)
+            .await
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[actix_web::test]
+async fn delete_user_rejects_stale_session_without_password() {
+    init_tracing();
+
+    let ctx = create_context_with_deletion_and_session_fresh_age(Duration::milliseconds(1)).await;
+    let (_, token) = create_user_with_password_and_session(&ctx, TEST_EMAIL, TEST_PASSWORD).await;
+    let (app, _) = init_app!(ctx);
+
+    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+
+    let request = post_auth_request(&token)
+        .uri(&format!("{AUTH_BASE_PATH}/delete-user"))
+        .set_json(json!({}))
+        .to_request();
+
+    let response = test::call_service(&app, request).await;
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[actix_web::test]
 async fn delete_user_sends_verification_email_without_deleting_account() {
     init_tracing();
 
@@ -264,6 +311,43 @@ async fn delete_user_sends_verification_email_without_deleting_account() {
     assert!(user.is_some());
     assert_eq!(sessions.len(), 1);
     assert!(!sender.sent().is_none());
+}
+
+#[actix_web::test]
+async fn delete_user_removes_pending_verification_when_email_delivery_fails() {
+    init_tracing();
+
+    let sender = Arc::new(MockDeleteAccountVerificationSender::failing());
+    let ctx = create_context_with_deletion_sender(sender.clone()).await;
+    let (user_id, token) =
+        create_user_with_password_and_session(&ctx, TEST_EMAIL, TEST_PASSWORD).await;
+    let (app, ctx) = init_app!(ctx);
+
+    let request = post_auth_request(&token)
+        .uri(&format!("{AUTH_BASE_PATH}/delete-user"))
+        .set_json(json!({ "password": TEST_PASSWORD }))
+        .to_request();
+
+    let response = test::call_service(&app, request).await;
+    assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+
+    let sent = sender
+        .sent()
+        .expect("failed delivery should retain the generated token in the mock");
+    assert!(
+        ctx.store()
+            .find_verification_by_identifier(&format!("delete-user:{}", sent.token))
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        ctx.store()
+            .find_user_by_id(&user_id)
+            .await
+            .unwrap()
+            .is_some()
+    );
 }
 
 #[actix_web::test]
@@ -315,6 +399,48 @@ async fn delete_user_callback_deletes_account_and_redirects() {
 
     assert!(user.is_none());
     assert!(sessions.is_empty());
+}
+
+#[actix_web::test]
+async fn delete_user_callback_rejects_another_users_session() {
+    init_tracing();
+
+    let sender = Arc::new(MockDeleteAccountVerificationSender::new());
+    let ctx = create_context_with_deletion_sender(sender.clone()).await;
+    let (first_user_id, first_token) =
+        create_user_with_password_and_session(&ctx, TEST_EMAIL, TEST_PASSWORD).await;
+    let (second_user_id, second_token) =
+        create_user_with_password_and_session(&ctx, "another@example.com", TEST_PASSWORD).await;
+    let (app, ctx) = init_app!(ctx);
+
+    let request = post_auth_request(&first_token)
+        .uri(&format!("{AUTH_BASE_PATH}/delete-user"))
+        .set_json(json!({ "password": TEST_PASSWORD }))
+        .to_request();
+    let response = test::call_service(&app, request).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let sent = sender
+        .sent()
+        .expect("verification email should have been sent");
+
+    let request = auth_request(&second_token)
+        .uri(&format!(
+            "{AUTH_BASE_PATH}/delete-user/callback?token={}",
+            sent.token
+        ))
+        .to_request();
+    let response = test::call_service(&app, request).await;
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+
+    for user_id in [&first_user_id, &second_user_id] {
+        assert!(
+            ctx.store()
+                .find_user_by_id(user_id)
+                .await
+                .unwrap()
+                .is_some()
+        );
+    }
 }
 
 #[actix_web::test]

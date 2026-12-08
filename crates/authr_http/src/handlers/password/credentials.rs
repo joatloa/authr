@@ -2,12 +2,9 @@ use actix_web::{HttpMessage, HttpRequest, HttpResponse, web};
 use serde::Deserialize;
 use serde_json::json;
 
-use authr_core::{context::AuthrContext, database::AuthDatabase};
-use authr_operations::password::{
-    ChangePasswordInput, SetPasswordInput, VerifyPasswordInput,
-    change_password as change_password_operation, set_password as set_password_operation,
-    verify_password as verify_password_operation,
-};
+use authr_common::types::Account;
+use authr_core::{context::AuthrContext, database::AuthDatabase, error::AuthrCoreError};
+use uuid::Uuid;
 
 use crate::{error::ServerError, middleware::session::get_authenticated_session};
 
@@ -35,14 +32,24 @@ pub async fn verify_password<D: AuthDatabase + 'static>(
     };
     let body = body.into_inner();
 
-    verify_password_operation(
-        ctx.get_ref(),
-        VerifyPasswordInput {
-            user_id,
-            password: body.password,
-        },
-    )
-    .await?;
+    let config = ctx.config();
+    let email_and_password_cfg = &config.authentication.email_and_password;
+    if !email_and_password_cfg.enabled {
+        return Err(AuthrCoreError::FeatureDisabled("Verify password").into());
+    }
+
+    let account = ctx
+        .store()
+        .find_account_by_provider("credential", &user_id)
+        .await?
+        .ok_or(AuthrCoreError::InvalidCredentials)?;
+    let password_hash = account
+        .password_hash
+        .ok_or(AuthrCoreError::InvalidCredentials)?;
+    if !ctx.verify_password(body.password, password_hash).await? {
+        return Err(AuthrCoreError::InvalidPassword.into());
+    }
+    tracing::debug!("Password verified successfully");
 
     Ok(HttpResponse::Ok().json(json!({
         "status": true
@@ -83,17 +90,42 @@ pub async fn change_password<D: AuthDatabase + 'static>(
     };
     let body = body.into_inner();
 
-    change_password_operation(
-        ctx.get_ref(),
-        ChangePasswordInput {
-            user_id,
-            current_password: body.current_password,
-            new_password: body.new_password,
-            revoke_other_sessions: body.revoke_other_sessions,
-            current_session_id: session_id,
-        },
-    )
-    .await?;
+    let store = ctx.store();
+    let config = ctx.config();
+    let email_and_password_cfg = &config.authentication.email_and_password;
+    if !email_and_password_cfg.enabled {
+        return Err(AuthrCoreError::FeatureDisabled("Change password").into());
+    }
+    if !ctx.is_password_valid(&body.new_password) {
+        return Err(AuthrCoreError::InvalidPassword.into());
+    }
+
+    let mut account = store
+        .find_account_by_provider("credential", &user_id)
+        .await?
+        .ok_or(AuthrCoreError::CredentialAccountNotFound)?;
+    let password_hash = account
+        .password_hash
+        .as_deref()
+        .ok_or(AuthrCoreError::CredentialAccountNotFound)?;
+    if !ctx
+        .verify_password(body.current_password, password_hash.to_owned())
+        .await?
+    {
+        return Err(AuthrCoreError::InvalidPassword.into());
+    }
+    account.password_hash = Some(ctx.hash_password(body.new_password).await?);
+    store
+        .update_account(account)
+        .await?
+        .ok_or(AuthrCoreError::CredentialAccountNotFound)?;
+    if body.revoke_other_sessions {
+        store.delete_other_sessions(&user_id, &session_id).await?;
+    }
+    tracing::info!(
+        revoke_other_sessions = body.revoke_other_sessions,
+        "Password changed successfully"
+    );
 
     Ok(HttpResponse::Ok().json(json!({
         "status": true
@@ -124,14 +156,42 @@ pub async fn set_password<D: AuthDatabase + 'static>(
     };
     let body = body.into_inner();
 
-    set_password_operation(
-        ctx.get_ref(),
-        SetPasswordInput {
-            user_id,
-            new_password: body.new_password,
-        },
-    )
-    .await?;
+    let store = ctx.store();
+    let email_and_password_cfg = &ctx.config().authentication.email_and_password;
+    if !email_and_password_cfg.enabled {
+        return Err(AuthrCoreError::FeatureDisabled("Set password").into());
+    }
+    if !ctx.is_password_valid(&body.new_password) {
+        return Err(AuthrCoreError::InvalidPassword.into());
+    }
+
+    let account = store
+        .find_account_by_provider("credential", &user_id)
+        .await?;
+    if account
+        .as_ref()
+        .is_some_and(|account| account.password_hash.is_some())
+    {
+        return Err(AuthrCoreError::PasswordAlreadySet.into());
+    }
+    let password_hash = ctx.hash_password(body.new_password).await?;
+    match account {
+        Some(mut account) => {
+            account.password_hash = Some(password_hash);
+            store
+                .update_account(account)
+                .await?
+                .ok_or(AuthrCoreError::CredentialAccountNotFound)?;
+        }
+        None => {
+            let user_id =
+                Uuid::parse_str(&user_id).map_err(|_| AuthrCoreError::InvalidCredentials)?;
+            store
+                .create_account(Account::new_credential(user_id, password_hash))
+                .await?;
+        }
+    }
+    tracing::info!("Password set successfully");
 
     Ok(HttpResponse::Ok().json(json!({
         "status": true

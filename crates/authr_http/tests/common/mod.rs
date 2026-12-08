@@ -1,6 +1,5 @@
 #![allow(unused)]
 
-pub mod fixtures;
 pub mod integrations;
 pub mod log;
 pub mod oauth;
@@ -16,13 +15,12 @@ use authr_common::types::{Account, Session, User, Verification};
 use authr_core::{
     config::{
         AuthrConfig, BaseUrl, ChangeEmailSender, DeleteAccountVerificationSender,
-        EmailVerificationSender,
+        EmailVerificationSender, PasswordResetSender,
     },
     context::AuthrContext,
 };
 use authr_database::redb::RedbDatabase;
 use authr_http::cookies::SESSION_COOKIE_NAME;
-use authr_operations::email::VERIFICATION_PREFIX_EMAIL;
 
 use crate::common::integrations::{MockChangeEmailSender, MockEmailVerificationSender};
 
@@ -40,6 +38,7 @@ pub const TEST_PASSWORD: &str = "password123";
 pub const TEST_EMAIL: &str = "test@example.com";
 
 pub const SECRET: &str = "a-secure-test-secret-with-at-least-32-bytes";
+const VERIFICATION_PREFIX_EMAIL: &str = "email-verification:";
 
 // -------------------- Context --------------------
 
@@ -80,6 +79,17 @@ pub async fn create_context_with_deletion() -> AuthrContext<RedbDatabase> {
     create_context_with(create_database().await, config).await
 }
 
+pub async fn create_context_with_deletion_and_session_fresh_age(
+    fresh_age: Duration,
+) -> AuthrContext<RedbDatabase> {
+    let mut config = AuthrConfig::new("Authr Tests", base_url(), SECRET);
+
+    config.security.delete_user.enabled = true;
+    config.security.session.fresh_age = fresh_age;
+
+    create_context_with(create_database().await, config).await
+}
+
 pub async fn create_context_with_deletion_sender(
     sender: Arc<dyn DeleteAccountVerificationSender>,
 ) -> AuthrContext<RedbDatabase> {
@@ -87,6 +97,17 @@ pub async fn create_context_with_deletion_sender(
 
     config.security.delete_user.enabled = true;
     config.security.delete_user.sender = Some(sender);
+
+    create_context_with(create_database().await, config).await
+}
+
+pub async fn create_context_with_password_reset(
+    sender: Arc<dyn PasswordResetSender>,
+) -> AuthrContext<RedbDatabase> {
+    let mut config = AuthrConfig::new("Authr Tests", base_url(), SECRET);
+
+    config.authentication.password_reset.enabled = true;
+    config.authentication.password_reset.sender = Some(sender);
 
     create_context_with(create_database().await, config).await
 }

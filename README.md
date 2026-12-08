@@ -12,11 +12,10 @@ The project is split into focused crates:
 | `authr_common`     | Shared domain types                                                                      |
 | `authr_core`       | Configuration, runtime context, cryptography, storage abstraction, and database contract |
 | `authr_oauth`      | OAuth 2.0 and OpenID Connect clients and provider abstractions                           |
-| `authr_operations` | Framework-independent authentication operations                                          |
 | `authr_database`   | Database implementations                                                                 |
 | `authr_http`       | Actix Web handlers, routes, cookies, and middleware                                      |
 
-The core, oauth, common and operation crates can be used independently of the Actix and Diesel/Redb integration.
+The core, oauth, and common crates can be used independently of the Actix and Diesel/Redb integration.
 
 ## Features
 
@@ -214,7 +213,6 @@ The facade is optional. Applications can depend on individual crates when they n
 
 - Use `authr_core` for configuration, runtime context, cryptography, storage, and the `AuthDatabase` contract.
 - Use `authr_database` for the supplied database adapters.
-- Use `authr_operations` to call authentication use cases without going through HTTP handlers.
 - Use `authr_http` when integrating the handlers and middleware into an existing Actix Web application.
 - Use `authr_oauth` to work directly with the OAuth 2.0 and OpenID Connect abstractions.
 

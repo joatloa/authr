@@ -1,6 +1,12 @@
-use actix_web::{http::StatusCode, test as actix_test};
+use actix_web::{
+    http::{StatusCode, header},
+    test as actix_test,
+};
 use serde_json::{Value, json};
+use url::Url;
 use uuid::Uuid;
+
+use authr_http::cookies::{SESSION_COOKIE_NAME, oauth_binding_cookie_name};
 
 mod common;
 use crate::common::{
@@ -126,6 +132,158 @@ async fn link_social_account_rejects_invalid_callback_url() {
 
     // ----- Verify response
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn link_social_account_completes_callback_with_browser_binding_cookie() {
+    init_tracing();
+
+    let oauth = MockOAuth::new().await;
+    let ctx = oauth.create_context().await;
+    let user = create_user(&ctx, TEST_EMAIL, true).await;
+    let session = create_session_for_user_id(&ctx, user.id).await;
+    let (app, ctx) = init_app!(ctx);
+
+    let request = post_auth_request(&session.token)
+        .uri(&format!("{AUTH_BASE_PATH}/link-account"))
+        .set_json(json!({
+            "provider": "test",
+            "disableRedirect": true,
+        }))
+        .to_request();
+
+    let response = actix_test::call_service(&app, request).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let binding_cookie = response
+        .headers()
+        .get(header::SET_COOKIE)
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_owned();
+
+    let body: Value = actix_test::read_body_json(response).await;
+    let authorization_url = Url::parse(body["url"].as_str().unwrap()).unwrap();
+    let state = authorization_url
+        .query_pairs()
+        .find(|(key, _)| key == "state")
+        .map(|(_, value)| value.into_owned())
+        .unwrap();
+    let binding_cookie_name = oauth_binding_cookie_name(&state);
+    assert!(binding_cookie.starts_with(&format!("{binding_cookie_name}=")));
+
+    let transaction = ctx
+        .store()
+        .find_verification_by_identifier(&format!("oauth:{state}"))
+        .await
+        .unwrap()
+        .expect("account-link transaction should be persisted");
+    let transaction: Value = serde_json::from_str(&transaction.value).unwrap();
+    assert_eq!(transaction["link"]["userId"], user.id.to_string());
+    assert_eq!(transaction["link"]["sessionId"], session.id.to_string());
+
+    let cookie_header = format!("{SESSION_COOKIE_NAME}={}; {binding_cookie}", session.token);
+    let request = unauthenticated_request()
+        .uri(&format!(
+            "{AUTH_BASE_PATH}/callback/test?code=test-code&state={state}"
+        ))
+        .insert_header((header::COOKIE, cookie_header))
+        .to_request();
+
+    let response = actix_test::call_service(&app, request).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body: Value = actix_test::read_body_json(response).await;
+    assert_eq!(body["accounts"]["providerId"], "test");
+    assert_eq!(body["accounts"]["accountId"], "provider-user-123");
+    assert_eq!(body["accounts"]["userId"], user.id.to_string());
+
+    let account = ctx
+        .store()
+        .find_account_by_provider("test", "provider-user-123")
+        .await
+        .unwrap()
+        .expect("linked provider account should be persisted");
+    assert_eq!(account.user_id, user.id);
+    assert!(
+        ctx.store()
+            .find_verification_by_identifier(&format!("oauth:{state}"))
+            .await
+            .unwrap()
+            .is_none()
+    );
+    oauth.assert_token_requested().await;
+    oauth.assert_user_info_requested().await;
+}
+
+#[tokio::test]
+async fn link_social_account_callback_clears_cookie_after_provider_error() {
+    init_tracing();
+
+    let oauth = MockOAuth::new().await;
+    let ctx = oauth.create_context().await;
+    let user = create_user(&ctx, TEST_EMAIL, true).await;
+    let session = create_session_for_user_id(&ctx, user.id).await;
+    let (app, ctx) = init_app!(ctx);
+
+    let request = post_auth_request(&session.token)
+        .uri(&format!("{AUTH_BASE_PATH}/link-account"))
+        .set_json(json!({
+            "provider": "test",
+            "disableRedirect": true,
+        }))
+        .to_request();
+
+    let response = actix_test::call_service(&app, request).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let binding_cookie = response
+        .headers()
+        .get(header::SET_COOKIE)
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_owned();
+
+    let body: Value = actix_test::read_body_json(response).await;
+    let authorization_url = Url::parse(body["url"].as_str().unwrap()).unwrap();
+    let state = authorization_url
+        .query_pairs()
+        .find(|(key, _)| key == "state")
+        .map(|(_, value)| value.into_owned())
+        .unwrap();
+
+    let request = unauthenticated_request()
+        .uri(&format!(
+            "{AUTH_BASE_PATH}/callback/test?error=access_denied&error_description=cancelled&state={state}"
+        ))
+        .insert_header((header::COOKIE, binding_cookie))
+        .to_request();
+
+    let response = actix_test::call_service(&app, request).await;
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let removal_cookie = response
+        .headers()
+        .get(header::SET_COOKIE)
+        .unwrap()
+        .to_str()
+        .unwrap();
+    assert!(removal_cookie.contains("Max-Age=0"));
+
+    let body: Value = actix_test::read_body_json(response).await;
+    assert_eq!(body["error"], "access_denied");
+    assert_eq!(body["errorDescription"], "cancelled");
+    assert!(
+        ctx.store()
+            .find_verification_by_identifier(&format!("oauth:{state}"))
+            .await
+            .unwrap()
+            .is_none()
+    );
 }
 
 // -------------------- Unlink Account --------------------

@@ -1,13 +1,9 @@
 use actix_web::{HttpMessage, HttpRequest, HttpResponse, web};
+use chrono::{Duration, Utc};
 use serde::Deserialize;
 use serde_json::json;
 
-use authr_core::{context::AuthrContext, database::AuthDatabase};
-use authr_operations::session::{
-    get_session as get_session_operation, list_sessions as list_sessions_operation,
-    revoke_other_sessions as revoke_other_sessions_operation,
-    revoke_session as revoke_session_operation, revoke_sessions as revoke_sessions_operation,
-};
+use authr_core::{context::AuthrContext, database::AuthDatabase, error::AuthrCoreError};
 
 use crate::{
     cookies::{build_removal_session_cookie, extract_session_token},
@@ -28,31 +24,62 @@ pub async fn get_session<D: AuthDatabase + 'static>(
     };
 
     // ----- Resolve Session
-    let result = get_session_operation(&ctx, &token).await?;
-
-    // ----- Return Session
-    match result {
-        Some(result) => Ok(HttpResponse::Ok().json(json!({
-            "session": {
-                "id": result.session.id,
-                "userId": result.session.user_id,
-                "expiresAt": result.session.expires_at,
-                "createdAt": result.session.created_at,
-                "ipAddress": result.session.ip_address,
-                "userAgent": result.session.user_agent,
-            },
-            "user": {
-                "id": result.user.id,
-                "name": result.user.name,
-                "email": result.user.email,
-                "emailVerified": result.user.email_verified,
-                "image": result.user.image,
-            },
-        }))),
-        None => Ok(HttpResponse::Ok()
+    let store = ctx.store();
+    let Some(session) = store.find_session_by_token(&token).await? else {
+        tracing::debug!("Session not found");
+        return Ok(HttpResponse::Ok()
             .cookie(build_removal_session_cookie())
-            .json(json!(null))),
+            .json(json!(null)));
+    };
+
+    if session.expires_at <= Utc::now() {
+        store.delete_session_by_token(&token).await?;
+        tracing::debug!("Expired session deleted");
+        return Ok(HttpResponse::Ok()
+            .cookie(build_removal_session_cookie())
+            .json(json!(null)));
     }
+
+    let Some((session, refreshed)) = ctx.refresh_session(session).await? else {
+        tracing::debug!("Session could not be refreshed");
+        return Ok(HttpResponse::Ok()
+            .cookie(build_removal_session_cookie())
+            .json(json!(null)));
+    };
+
+    if refreshed {
+        tracing::debug!("Session refreshed");
+    }
+
+    let user_id = session.user_id.to_string();
+    let Some(user) = store.find_user_by_id(&user_id).await? else {
+        store.delete_session_by_token(&token).await?;
+        tracing::debug!(user_id = %user_id, "Session deleted because its user no longer exists");
+        return Ok(HttpResponse::Ok()
+            .cookie(build_removal_session_cookie())
+            .json(json!(null)));
+    };
+
+    let is_fresh = ctx.is_session_fresh(&session);
+    tracing::debug!(user_id = %user.id, is_fresh, "Session retrieved successfully");
+
+    Ok(HttpResponse::Ok().json(json!({
+        "session": {
+            "id": session.id,
+            "userId": session.user_id,
+            "expiresAt": session.expires_at,
+            "createdAt": session.created_at,
+            "ipAddress": session.ip_address,
+            "userAgent": session.user_agent,
+        },
+        "user": {
+            "id": user.id,
+            "name": user.name,
+            "email": user.email,
+            "emailVerified": user.email_verified,
+            "image": user.image,
+        },
+    })))
 }
 
 // -------------------- List Sessions --------------------
@@ -74,7 +101,30 @@ pub async fn list_sessions<D: AuthDatabase + 'static>(
     };
 
     // ----- Retrieve Sessions
-    let sessions = list_sessions_operation(&ctx, &user_id, &session_token).await?;
+    let store = ctx.store();
+    let config = ctx.config();
+
+    let current_session = store
+        .find_session_by_token(&session_token)
+        .await?
+        .ok_or(AuthrCoreError::InvalidCredentials)?;
+
+    if current_session.expires_at <= Utc::now() || current_session.user_id.to_string() != user_id {
+        return Err(AuthrCoreError::InvalidCredentials.into());
+    }
+
+    let fresh_age = config.security.session.fresh_age;
+    if fresh_age > Duration::zero() && Utc::now() >= current_session.created_at + fresh_age {
+        return Err(AuthrCoreError::SessionNotFresh.into());
+    }
+
+    let sessions = store.find_sessions_by_user_id(&user_id).await?;
+    let now = Utc::now();
+    let sessions: Vec<_> = sessions
+        .into_iter()
+        .filter(|session| session.expires_at > now)
+        .collect();
+    tracing::debug!(session_count = sessions.len(), "Active sessions retrieved");
 
     Ok(HttpResponse::Ok().json(json!({
         "sessions": sessions.iter().map(|session| json!({
@@ -119,7 +169,31 @@ pub async fn revoke_session<D: AuthDatabase + 'static>(
     };
 
     // ----- Revoke Target Session
-    let success = revoke_session_operation(&ctx, &user_id, &session_token, &body.token).await?;
+    let store = ctx.store();
+    let current_session = store
+        .find_session_by_token(&session_token)
+        .await?
+        .ok_or(AuthrCoreError::InvalidCredentials)?;
+
+    if current_session.expires_at <= Utc::now() || current_session.user_id.to_string() != user_id {
+        return Err(AuthrCoreError::InvalidCredentials.into());
+    }
+
+    crate::utils::helpers::ensure_fresh_session(&ctx, &current_session)?;
+
+    let success = if let Some(session) = store.find_session_by_token(&body.token).await? {
+        if session.user_id.to_string() != user_id {
+            tracing::debug!("Target session does not belong to user");
+            false
+        } else {
+            store.delete_session_by_token(&body.token).await?;
+            tracing::info!("Session revoked");
+            true
+        }
+    } else {
+        tracing::debug!("Target session not found");
+        false
+    };
 
     // ----- Build Response
     let mut response = HttpResponse::Ok();
@@ -154,7 +228,19 @@ pub async fn revoke_sessions<D: AuthDatabase + 'static>(
     };
 
     // ----- Revoke Sessions
-    revoke_sessions_operation(&ctx, &user_id, &session_token).await?;
+    let store = ctx.store();
+    let current_session = store
+        .find_session_by_token(&session_token)
+        .await?
+        .ok_or(AuthrCoreError::InvalidCredentials)?;
+
+    if current_session.expires_at <= Utc::now() || current_session.user_id.to_string() != user_id {
+        return Err(AuthrCoreError::InvalidCredentials.into());
+    }
+
+    crate::utils::helpers::ensure_fresh_session(&ctx, &current_session)?;
+    store.delete_user_sessions(&user_id).await?;
+    tracing::info!("All user sessions revoked");
 
     // ----- Clear Session Cookie
     Ok(HttpResponse::Ok()
@@ -183,7 +269,21 @@ pub async fn revoke_other_sessions<D: AuthDatabase + 'static>(
     };
 
     // ----- Revoke Other Sessions
-    revoke_other_sessions_operation(&ctx, &user_id, &session_token).await?;
+    let store = ctx.store();
+    let current_session = store
+        .find_session_by_token(&session_token)
+        .await?
+        .ok_or(AuthrCoreError::InvalidCredentials)?;
+
+    if current_session.expires_at <= Utc::now() || current_session.user_id.to_string() != user_id {
+        return Err(AuthrCoreError::InvalidCredentials.into());
+    }
+
+    crate::utils::helpers::ensure_fresh_session(&ctx, &current_session)?;
+    store
+        .delete_other_sessions(&user_id, &current_session.id.to_string())
+        .await?;
+    tracing::info!("Other user sessions revoked");
 
     // ----- Build Response
     Ok(HttpResponse::Ok().json(json!({
