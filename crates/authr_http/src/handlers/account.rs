@@ -1,24 +1,27 @@
-use actix_web::{HttpMessage, HttpRequest, HttpResponse, Responder, web};
+use std::sync::Arc;
+
+use chrono::{Duration, Utc};
+use serde::Deserialize;
+use serde_json::json;
+use uniroute::{HttpRequest, HttpResponse, extract, header};
+
 use authr_common::types::Verification;
 use authr_core::{
     context::AuthrContext, crypto::generate_random_token, database::AuthDatabase,
     error::AuthrCoreError,
 };
 use authr_oauth::{OAuthLinkTransaction, OAuthTransaction, generate_pkce_pair};
-use chrono::{Duration, Utc};
-use serde::Deserialize;
-use serde_json::json;
 
 use crate::{
     cookies::build_oauth_binding_cookie,
     error::ServerError,
-    middleware::session::AuthenticatedSession,
+    middleware::{origin::get_request_origin, session::AuthenticatedSession},
     utils::{
         helpers::{
             get_provider_callback_url, needs_token_refresh, parse_scopes, refresh_account,
-            resolve_callback_url, resolve_request_origin, validate_link_session,
+            validate_link_session,
         },
-        request_origin,
+        resolve_callback_url,
     },
 };
 
@@ -29,16 +32,20 @@ const VERIFICATION_PREFIX_ACCOUNT_LINKING: &str = "oauth:";
 #[tracing::instrument(name = "auth.list_accounts", skip_all, err)]
 pub async fn list_accounts<D: AuthDatabase + 'static>(
     req: HttpRequest,
-    ctx: web::Data<AuthrContext<D>>,
-) -> Result<impl Responder, ServerError> {
+    ctx: extract::Data<Arc<AuthrContext<D>>>,
+) -> Result<HttpResponse, ServerError> {
+    // ----- Retrieve Authenticated Session
     let authenticated = get_authenticated_session(&req)?;
 
+    // ----- Retrieve Linked Accounts
     let accounts = ctx
         .store()
         .find_accounts_by_user_id(&authenticated.user.id.to_string())
         .await?;
+
     tracing::debug!(account_count = accounts.len(), "Retrieved linked accounts");
 
+    // ----- Build Response
     Ok(HttpResponse::Ok().json(json!({
         "accounts": accounts.iter().map(|account| json!({
             "id": account.id,
@@ -85,35 +92,51 @@ pub struct LinkSocialAccountRequest {
 )]
 pub async fn link_social_account<D: AuthDatabase + 'static>(
     req: HttpRequest,
-    ctx: web::Data<AuthrContext<D>>,
-    body: web::Json<LinkSocialAccountRequest>,
+    ctx: extract::Data<Arc<AuthrContext<D>>>,
+    body: extract::Json<LinkSocialAccountRequest>,
 ) -> Result<HttpResponse, ServerError> {
-    let authenticated = get_authenticated_session(&req)?;
-
-    // ----- Initiate account linking
     let config = ctx.config();
     let store = ctx.store();
+
+    // ----- Retrieve Authenticated Session
+    let authenticated = get_authenticated_session(&req)?;
+
+    // ----- Validate Account Linking
     if !config.security.account.linking_enabled {
         return Err(AuthrCoreError::FeatureDisabled("Account linking").into());
     }
+
     validate_link_session(&ctx, authenticated.user.id, authenticated.session.id).await?;
-    let request_origin = resolve_request_origin(&ctx, &request_origin(&req)?)?;
+
+    // ----- Resolve Callback URLs
+    let request_origin = get_request_origin(&req).ok_or(ServerError::InvalidRequestOrigin)?;
     let callback_url = resolve_callback_url(&ctx, &request_origin, body.callback_url.as_deref())?;
+
     let provider_callback_url =
         get_provider_callback_url(&request_origin, &config.base_path, &body.provider)?;
+
+    // ----- Retrieve OAuth Provider
     let provider = config
         .social_providers
         .get(&body.provider)
         .ok_or_else(|| AuthrCoreError::ProviderNotFound(body.provider.clone()))?;
+
     let provider_id = provider.id().to_owned();
     let oauth = ctx
         .oauth2_client(&provider_id)
         .ok_or(AuthrCoreError::ProviderClientMissing)?;
+
+    // ----- Generate OAuth Transaction Parameters
     let state = generate_random_token();
+
     let (code_challenge, code_verifier) = generate_pkce_pair();
+
     let nonce = provider.oidc_config().map(|_| generate_random_token());
+
     let browser_binding_token = generate_random_token();
     let browser_binding_hash = ctx.secrets().hash_session_token(&browser_binding_token);
+
+    // ----- Build Authorization URL
     let authorization_url = if let Some(nonce) = nonce.as_deref() {
         ctx.oidc_client(&provider_id)
             .ok_or(AuthrCoreError::ProviderClientMissing)?
@@ -136,6 +159,8 @@ pub async fn link_social_account<D: AuthDatabase + 'static>(
             )
             .map_err(|error| AuthrCoreError::OAuthOperationFailed(error.to_string()))?
     };
+
+    // ----- Store OAuth Transaction
     let transaction = OAuthTransaction {
         provider_id: provider_id.clone(),
         code_verifier: code_verifier.secret().to_owned(),
@@ -147,8 +172,10 @@ pub async fn link_social_account<D: AuthDatabase + 'static>(
         }),
         browser_binding_hash,
     };
+
     let value = serde_json::to_string(&transaction)
         .map_err(|error| AuthrCoreError::OAuthOperationFailed(error.to_string()))?;
+
     store
         .create_verification(Verification::new(
             format!("{VERIFICATION_PREFIX_ACCOUNT_LINKING}{state}"),
@@ -156,9 +183,10 @@ pub async fn link_social_account<D: AuthDatabase + 'static>(
             Utc::now() + Duration::minutes(10),
         ))
         .await?;
+
     tracing::info!(provider = %provider_id, "OAuth account-link flow initiated successfully");
 
-    // ----- Return authorization URL
+    // ----- Return Authorization URL
     if body.disable_redirect {
         Ok(HttpResponse::Ok()
             .cookie(build_oauth_binding_cookie(&state, browser_binding_token))
@@ -167,7 +195,7 @@ pub async fn link_social_account<D: AuthDatabase + 'static>(
             })))
     } else {
         Ok(HttpResponse::Found()
-            .append_header(("Location", authorization_url.as_str()))
+            .append_header((header::LOCATION, authorization_url.as_str()))
             .cookie(build_oauth_binding_cookie(&state, browser_binding_token))
             .finish())
     }
@@ -184,31 +212,41 @@ pub struct UnlinkAccountRequest {
 #[tracing::instrument(name = "auth.unlink_account", skip_all, err)]
 pub async fn unlink_account<D: AuthDatabase + 'static>(
     req: HttpRequest,
-    ctx: web::Data<AuthrContext<D>>,
-    body: web::Json<UnlinkAccountRequest>,
-) -> Result<impl Responder, ServerError> {
-    let authenticated = get_authenticated_session(&req)?;
-
+    ctx: extract::Data<Arc<AuthrContext<D>>>,
+    body: extract::Json<UnlinkAccountRequest>,
+) -> Result<HttpResponse, ServerError> {
     let store = ctx.store();
     let config = ctx.config();
+
+    // ----- Retrieve Authenticated Session
+    let authenticated = get_authenticated_session(&req)?;
+
+    // ----- Retrieve Account
     let account = store
         .find_account_by_id(&body.account_id)
         .await?
         .filter(|account| account.user_id == authenticated.user.id)
         .ok_or(AuthrCoreError::AccountNotFound)?;
+
+    // ----- Validate Account Unlinking
     let accounts = store
         .find_accounts_by_user_id(&authenticated.user.id.to_string())
         .await?;
+
     if !config.security.account.allow_unlinking_all && accounts.len() <= 1 {
         return Err(AuthrCoreError::CannotUnlinkLastAccount.into());
     }
+
+    // ----- Delete Account
     let success = store.delete_account_by_id(&account.id.to_string()).await?;
+
     if success {
         tracing::info!(user_id = %authenticated.user.id, account_id = %body.account_id, "Social account unlinked successfully");
     } else {
         tracing::warn!(user_id = %authenticated.user.id, account_id = %body.account_id, "Social account could not be unlinked");
     }
 
+    // ----- Build Response
     Ok(HttpResponse::Ok().json(json!({
         "success": success
     })))
@@ -225,30 +263,31 @@ pub struct AccountTokenRequest {
 #[tracing::instrument(name = "auth.get_access_token", skip_all, err)]
 pub async fn get_access_token<D: AuthDatabase + 'static>(
     req: HttpRequest,
-    ctx: web::Data<AuthrContext<D>>,
-    body: web::Json<AccountTokenRequest>,
-) -> Result<impl Responder, ServerError> {
+    ctx: extract::Data<Arc<AuthrContext<D>>>,
+    body: extract::Json<AccountTokenRequest>,
+) -> Result<HttpResponse, ServerError> {
+    // ----- Retrieve Authenticated Session
     let authenticated = get_authenticated_session(&req)?;
 
+    // ----- Retrieve Account
     let store = ctx.store();
     let mut account = store
         .find_account_by_id(&body.account_id)
         .await?
         .filter(|account| account.user_id == authenticated.user.id)
         .ok_or(AuthrCoreError::AccountNotFound)?;
+
+    // ----- Refresh Access Token if Needed
     if needs_token_refresh(&account) {
         refresh_account(&ctx, &mut account, false).await?;
     }
-    let access_token = account.access_token;
-    let access_token_expires_at = account.access_token_expires_at;
-    let id_token = account.id_token;
-    let scopes = account.scope.as_deref().map(parse_scopes);
 
+    // ----- Build Response
     Ok(HttpResponse::Ok().json(json!({
-        "accessToken": access_token,
-        "accessTokenExpiresAt": access_token_expires_at,
-        "idToken": id_token,
-        "scopes": scopes,
+        "accessToken": account.access_token,
+        "accessTokenExpiresAt": account.access_token_expires_at,
+        "idToken": account.id_token,
+        "scopes": account.scope.as_deref().map(parse_scopes),
     })))
 }
 
@@ -257,24 +296,31 @@ pub async fn get_access_token<D: AuthDatabase + 'static>(
 #[tracing::instrument(name = "auth.refresh_token", skip_all, err)]
 pub async fn refresh_token<D: AuthDatabase + 'static>(
     req: HttpRequest,
-    ctx: web::Data<AuthrContext<D>>,
-    body: web::Json<AccountTokenRequest>,
-) -> Result<impl Responder, ServerError> {
+    ctx: extract::Data<Arc<AuthrContext<D>>>,
+    body: extract::Json<AccountTokenRequest>,
+) -> Result<HttpResponse, ServerError> {
+    // ----- Retrieve Authenticated Session
     let authenticated = get_authenticated_session(&req)?;
 
+    // ----- Retrieve Account
     let store = ctx.store();
     let mut account = store
         .find_account_by_id(&body.account_id)
         .await?
         .filter(|account| account.user_id == authenticated.user.id)
         .ok_or(AuthrCoreError::AccountNotFound)?;
+
+    // ----- Refresh Account Tokens
     refresh_account(&ctx, &mut account, true).await?;
+
     let access_token = account
         .access_token
         .take()
         .ok_or(AuthrCoreError::InvalidProviderIdentity)?;
+
     tracing::info!(user_id = %authenticated.user.id, account_id = %body.account_id, "OAuth account tokens refreshed successfully");
 
+    // ----- Build Response
     Ok(HttpResponse::Ok().json(json!({
         "accessToken": access_token,
         "refreshToken": account.refresh_token,
@@ -294,33 +340,43 @@ pub struct AccountInfoQuery {
 #[tracing::instrument(name = "auth.account_info", skip_all, err)]
 pub async fn account_info<D: AuthDatabase + 'static>(
     req: HttpRequest,
-    ctx: web::Data<AuthrContext<D>>,
-    query: web::Query<AccountInfoQuery>,
-) -> Result<impl Responder, ServerError> {
+    ctx: extract::Data<Arc<AuthrContext<D>>>,
+    query: extract::Query<AccountInfoQuery>,
+) -> Result<HttpResponse, ServerError> {
+    // ----- Retrieve Authenticated Session
     let authenticated = get_authenticated_session(&req)?;
 
+    // ----- Retrieve Account
     let mut account = ctx
         .store()
         .find_account_by_id(&query.account_id)
         .await?
         .filter(|account| account.user_id == authenticated.user.id)
         .ok_or(AuthrCoreError::AccountNotFound)?;
+
+    // ----- Refresh Access Token if Needed
     if needs_token_refresh(&account) {
         refresh_account(&ctx, &mut account, false).await?;
     }
+
+    // ----- Retrieve Provider User Information
     let access_token = account
         .access_token
         .as_deref()
         .ok_or(AuthrCoreError::InvalidProviderIdentity)?;
+
     let oauth = ctx
         .oauth2_client(&account.provider_id)
         .ok_or(AuthrCoreError::ProviderClientMissing)?;
+
     let provider_user = oauth
         .get_user_info(access_token)
         .await
         .map_err(|error| AuthrCoreError::OAuthOperationFailed(error.to_string()))?;
+
     tracing::debug!(user_id = %authenticated.user.id, account_id = %query.account_id, "Retrieved provider account information");
 
+    // ----- Build Response
     Ok(HttpResponse::Ok().json(json!({
         "id": provider_user.id,
         "name": provider_user.name,

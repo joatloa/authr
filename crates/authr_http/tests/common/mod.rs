@@ -152,28 +152,23 @@ pub async fn create_context_with_email_change(
     create_context_with(create_database().await, config).await
 }
 
-// -------------------- Actix --------------------
+// -------------------- Adapter-backed tests --------------------
 
 #[macro_export]
 macro_rules! init_app {
     ($context:expr) => {{
-        let ctx = actix_web::web::Data::new($context);
-        let limiter = authr_http::middleware::rate_limit::RateLimiter::new(
-            ctx.config().security.rate_limit.clone(),
-            ctx.config().base_path.clone(),
+        let context = std::sync::Arc::new($context);
+        let router = authr_http::router::create_router::<authr_database::redb::RedbDatabase>(
+            context.clone(),
         );
+        let router = actix_web::web::Data::new(router);
+        let ctx = actix_web::web::Data::from(context);
 
-        let app = actix_web::test::init_service(
-            actix_web::App::new()
-                .app_data(ctx.clone())
-                .app_data(actix_web::web::Data::new(limiter))
-                .service(
-                    actix_web::web::scope($crate::common::AUTH_BASE_PATH).configure(
-                        authr_http::router::config::<authr_database::redb::RedbDatabase>,
-                    ),
-                ),
-        )
-        .await;
+        let app =
+            actix_web::test::init_service(actix_web::App::new().app_data(router).default_service(
+                actix_web::web::route().to(uniroute::adapters::actix_adapter::handler),
+            ))
+            .await;
 
         (app, ctx)
     }};

@@ -117,65 +117,6 @@ pub fn build_delete_user_url(
     Ok(delete_url)
 }
 
-/// Resolves the request origin against the configured base URL.
-///
-/// The incoming origin is used to determine the request host and scheme.
-/// `BaseUrl` applies the configured host and scheme rules, and the returned
-/// value contains only the resolved origin, without a path or query.
-pub fn resolve_request_origin<D: AuthDatabase + 'static>(
-    ctx: &AuthrContext<D>,
-    request_origin: &str,
-) -> Result<String, AuthrCoreError> {
-    let origin = Url::parse(request_origin).map_err(|_| AuthrCoreError::InvalidRequestOrigin)?;
-
-    let resolved_origin = ctx
-        .config()
-        .base_url
-        .resolve(origin.host_str(), Some(origin.scheme()))
-        .map_err(|_| AuthrCoreError::InvalidRequestOrigin)?;
-
-    Ok(resolved_origin.origin().ascii_serialization())
-}
-
-/// Resolves an optional callback URL against the configured base URL.
-///
-/// Relative callback URLs are first resolved against the request origin.
-/// The resulting URL must belong to an origin allowed by `BaseUrl`.
-/// The callback's path, query, and fragment are preserved.
-///
-/// Returns `None` when no callback URL is provided.
-pub fn resolve_callback_url<D: AuthDatabase + 'static>(
-    ctx: &AuthrContext<D>,
-    request_origin: &str,
-    callback_url: Option<&str>,
-) -> Result<Option<String>, AuthrCoreError> {
-    let Some(callback_url) = callback_url else {
-        return Ok(None);
-    };
-
-    let origin = Url::parse(request_origin).map_err(|_| AuthrCoreError::InvalidCallbackUrl)?;
-
-    let callback = origin
-        .join(callback_url)
-        .map_err(|_| AuthrCoreError::InvalidCallbackUrl)?;
-
-    if !ctx.config().base_url.is_allowed(callback.as_str()) {
-        return Err(AuthrCoreError::InvalidCallbackUrl);
-    }
-
-    let mut resolved = ctx
-        .config()
-        .base_url
-        .resolve(callback.host_str(), Some(callback.scheme()))
-        .map_err(|_| AuthrCoreError::InvalidCallbackUrl)?;
-
-    resolved.set_path(callback.path());
-    resolved.set_query(callback.query());
-    resolved.set_fragment(callback.fragment());
-
-    Ok(Some(resolved.into()))
-}
-
 /// Builds the OAuth callback URL for the specified provider.
 ///
 /// Expects `request_origin` to have already been resolved

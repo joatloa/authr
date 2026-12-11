@@ -1,4 +1,4 @@
-use actix_web::cookie::{Cookie, SameSite, time::Duration};
+use uniroute::{Cookie, CookieDuration, SameSite};
 
 /// Prefix for cookies binding OAuth transactions to the initiating browser.
 pub const OAUTH_BINDING_COOKIE_PREFIX: &str = "authr_oauth_";
@@ -10,23 +10,23 @@ pub fn oauth_binding_cookie_name(state: &str) -> String {
 
 /// Builds a short-lived cookie binding an OAuth transaction to a browser.
 pub fn build_oauth_binding_cookie(state: &str, token: String) -> Cookie<'static> {
-    Cookie::build(oauth_binding_cookie_name(state), token)
+    Cookie::build(Cookie::new(oauth_binding_cookie_name(state), token))
         .http_only(true)
         .secure(true)
         .same_site(SameSite::Lax)
         .path("/")
-        .max_age(Duration::minutes(10))
-        .finish()
+        .max_age(CookieDuration::minutes(10))
+        .build()
 }
 
 /// Builds a removal cookie for an OAuth transaction.
 pub fn build_removal_oauth_binding_cookie(state: &str) -> Cookie<'static> {
-    let mut cookie = Cookie::build(oauth_binding_cookie_name(state), "")
+    let mut cookie = Cookie::build(Cookie::new(oauth_binding_cookie_name(state), ""))
         .http_only(true)
         .secure(true)
         .same_site(SameSite::Lax)
         .path("/")
-        .finish();
+        .build();
 
     cookie.make_removal();
     cookie

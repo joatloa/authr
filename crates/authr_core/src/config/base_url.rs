@@ -92,8 +92,12 @@ impl BaseUrl {
                 }
                 .map_err(|_| "allowed host is invalid")?;
 
-                if !Self::is_valid_http_url(&configured) {
-                    return Err("allowed host must be a valid HTTP or HTTPS host");
+                if !Self::is_valid_http_url(&configured)
+                    || configured.path() != "/"
+                    || configured.query().is_some()
+                    || configured.fragment().is_some()
+                {
+                    return Err("allowed host must be a valid HTTP or HTTPS origin");
                 }
             }
         }

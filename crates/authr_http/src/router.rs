@@ -1,135 +1,212 @@
-use actix_web::{
-    middleware::from_fn,
-    web::{self, ServiceConfig},
-};
-use authr_core::database::AuthDatabase;
+use std::sync::Arc;
+
+use uniroute::{Endpoint, HttpResponse, Method, Router, UnirouteError};
+
+use authr_core::{context::AuthrContext, database::AuthDatabase};
 
 use crate::{
     handlers,
-    middleware::{csrf::csrf_protection, rate_limit::rate_limit, session::require_session},
+    middleware::{self, rate_limit::RateLimiter},
 };
 
-pub fn config<D: AuthDatabase + 'static>(cfg: &mut ServiceConfig) {
-    cfg.service(
-        web::scope("")
-            .wrap(from_fn(csrf_protection::<D, _>))
-            .wrap(from_fn(rate_limit))
-            .configure(public_routes::<D>)
-            .configure(session_routes::<D>)
-            .service(
-                web::scope("")
-                    .wrap(from_fn(require_session::<D, _>))
-                    .configure(protected_routes::<D>),
-            ),
-    );
+macro_rules! endpoint {
+    ($base:expr, $path:literal, $method:ident, $handler:expr) => {
+        Endpoint::path(format!("{}{}", $base, $path))
+            .method(Method::$method)
+            .handler($handler)
+    };
 }
 
-// -------------------- Public Routes --------------------
+macro_rules! protected_endpoint {
+    ($base:expr, $path:literal, $method:ident, $handler:expr) => {
+        endpoint!($base, $path, $method, $handler)
+            .middleware(middleware::session::require_session::<D>)
+    };
+}
 
-fn public_routes<D: AuthDatabase + 'static>(cfg: &mut ServiceConfig) {
-    cfg
-        // ----- Email and password
-        .route("/sign-up", web::post().to(handlers::sign_up::<D>))
-        .route(
+/// Creates the backend-independent router containing Authr's HTTP API.
+///
+/// The returned router can be hosted by any server supported by Uniroute.
+/// The configured base path is included in every registered endpoint.
+pub fn create_router<D: AuthDatabase + 'static>(context: impl Into<Arc<AuthrContext<D>>>) -> Router
+where
+    AuthrContext<D>: 'static,
+{
+    let context = context.into();
+    let (base_path, rate_limit_config) = {
+        let config = context.config();
+        (
+            config.base_path.trim_end_matches('/').to_owned(),
+            config.security.rate_limit.clone(),
+        )
+    };
+    let rate_limiter = RateLimiter::new(rate_limit_config, &base_path);
+
+    let mut router = Router::new()
+        .app_data(context)
+        .app_data(rate_limiter)
+        .middleware(middleware::csrf::csrf_protection::<D>)
+        .middleware(middleware::rate_limit::rate_limit)
+        .middleware(middleware::origin::request_origin::<D>)
+        .on_error(|error, _request| async move {
+            match error {
+                UnirouteError::Extractor(_) => {
+                    HttpResponse::BadRequest().json(serde_json::json!({"error": "Invalid request"}))
+                }
+                error => {
+                    tracing::error!(%error, "Uniroute request processing failed");
+                    HttpResponse::InternalServerError().finish()
+                }
+            }
+        });
+
+    let endpoints = vec![
+        // ---------- Email Flow
+        endpoint!(base_path, "/sign-up", POST, handlers::sign_up::<D>),
+        endpoint!(
+            base_path,
             "/sign-in/email",
-            web::post().to(handlers::sign_in_email::<D>),
-        )
-        // ----- OAuth
-        .route(
+            POST,
+            handlers::sign_in_email::<D>
+        ),
+        // ---------- Social Flow
+        endpoint!(
+            base_path,
             "/sign-in/social",
-            web::post().to(handlers::sign_in_social::<D>),
-        )
-        .route(
+            POST,
+            handlers::sign_in_social::<D>
+        ),
+        endpoint!(
+            base_path,
             "/callback/{provider}",
-            web::get().to(handlers::callback::<D>),
-        )
-        // ----- Password reset
-        .route(
+            GET,
+            handlers::callback::<D>
+        ),
+        // ---------- Sign Out
+        endpoint!(base_path, "/sign-out", POST, handlers::sign_out::<D>),
+        // ---------- Password
+        endpoint!(
+            base_path,
             "/request-password-reset",
-            web::post().to(handlers::request_password_reset::<D>),
-        )
-        .route(
+            POST,
+            handlers::request_password_reset::<D>
+        ),
+        endpoint!(
+            base_path,
             "/reset-password/{token}",
-            web::get().to(handlers::reset_password_callback::<D>),
-        )
-        .route(
+            GET,
+            handlers::reset_password_callback::<D>
+        ),
+        endpoint!(
+            base_path,
             "/reset-password",
-            web::post().to(handlers::reset_password::<D>),
-        )
-        // ----- Email verification
-        .route(
-            "/send-verification-email",
-            web::post().to(handlers::send_verification_email::<D>),
-        )
-        .route("/verify-email", web::get().to(handlers::verify_email::<D>));
-}
-
-// -------------------- Session Routes --------------------
-
-fn session_routes<D: AuthDatabase + 'static>(cfg: &mut ServiceConfig) {
-    cfg.route("/sign-out", web::post().to(handlers::sign_out::<D>))
-        .route("/get-session", web::get().to(handlers::get_session::<D>));
-}
-
-// -------------------- Protected Routes --------------------
-
-fn protected_routes<D: AuthDatabase + 'static>(cfg: &mut ServiceConfig) {
-    cfg
-        // ----- User
-        .route("/update-user", web::post().to(handlers::update_user::<D>))
-        .route("/delete-user", web::post().to(handlers::delete_user::<D>))
-        .route(
-            "/delete-user/callback",
-            web::get().to(handlers::delete_user_callback::<D>),
-        )
-        .route("/change-email", web::post().to(handlers::change_email::<D>))
-        // ----- Password
-        .route(
+            POST,
+            handlers::reset_password::<D>
+        ),
+        protected_endpoint!(
+            base_path,
             "/verify-password",
-            web::post().to(handlers::verify_password::<D>),
-        )
-        .route(
+            POST,
+            handlers::verify_password::<D>
+        ),
+        protected_endpoint!(
+            base_path,
             "/change-password",
-            web::post().to(handlers::change_password::<D>),
-        )
-        .route("/set-password", web::post().to(handlers::set_password::<D>))
-        // ----- Accounts
-        .route(
-            "/list-accounts",
-            web::get().to(handlers::list_accounts::<D>),
-        )
-        .route(
-            "/get-access-token",
-            web::post().to(handlers::get_access_token::<D>),
-        )
-        .route(
-            "/refresh-token",
-            web::post().to(handlers::refresh_token::<D>),
-        )
-        .route("/account-info", web::get().to(handlers::account_info::<D>))
-        .route(
-            "/link-account",
-            web::post().to(handlers::link_social_account::<D>),
-        )
-        .route(
-            "/unlink-account",
-            web::post().to(handlers::unlink_account::<D>),
-        )
-        // ----- Sessions
-        .route(
+            POST,
+            handlers::change_password::<D>
+        ),
+        protected_endpoint!(
+            base_path,
+            "/set-password",
+            POST,
+            handlers::set_password::<D>
+        ),
+        // ---------- Email
+        endpoint!(
+            base_path,
+            "/send-verification-email",
+            POST,
+            handlers::send_verification_email::<D>
+        ),
+        protected_endpoint!(
+            base_path,
+            "/change-email",
+            POST,
+            handlers::change_email::<D>
+        ),
+        endpoint!(base_path, "/verify-email", GET, handlers::verify_email::<D>),
+        // ---------- Session
+        endpoint!(base_path, "/get-session", GET, handlers::get_session::<D>),
+        protected_endpoint!(
+            base_path,
             "/list-sessions",
-            web::get().to(handlers::list_sessions::<D>),
-        )
-        .route(
+            GET,
+            handlers::list_sessions::<D>
+        ),
+        protected_endpoint!(
+            base_path,
             "/revoke-session",
-            web::post().to(handlers::revoke_session::<D>),
-        )
-        .route(
+            POST,
+            handlers::revoke_session::<D>
+        ),
+        protected_endpoint!(
+            base_path,
             "/revoke-sessions",
-            web::post().to(handlers::revoke_sessions::<D>),
-        )
-        .route(
+            POST,
+            handlers::revoke_sessions::<D>
+        ),
+        protected_endpoint!(
+            base_path,
             "/revoke-other-sessions",
-            web::post().to(handlers::revoke_other_sessions::<D>),
-        );
+            POST,
+            handlers::revoke_other_sessions::<D>
+        ),
+        // ---------- User
+        protected_endpoint!(base_path, "/update-user", POST, handlers::update_user::<D>),
+        protected_endpoint!(base_path, "/delete-user", POST, handlers::delete_user::<D>),
+        protected_endpoint!(
+            base_path,
+            "/delete-user/callback",
+            GET,
+            handlers::delete_user_callback::<D>
+        ),
+        // ---------- Account
+        protected_endpoint!(
+            base_path,
+            "/list-accounts",
+            GET,
+            handlers::list_accounts::<D>
+        ),
+        protected_endpoint!(
+            base_path,
+            "/get-access-token",
+            POST,
+            handlers::get_access_token::<D>
+        ),
+        protected_endpoint!(
+            base_path,
+            "/refresh-token",
+            POST,
+            handlers::refresh_token::<D>
+        ),
+        protected_endpoint!(base_path, "/account-info", GET, handlers::account_info::<D>),
+        protected_endpoint!(
+            base_path,
+            "/link-account",
+            POST,
+            handlers::link_social_account::<D>
+        ),
+        protected_endpoint!(
+            base_path,
+            "/unlink-account",
+            POST,
+            handlers::unlink_account::<D>
+        ),
+    ];
+
+    router = router
+        .endpoints(endpoints)
+        .expect("Authr route definitions must be valid");
+
+    router
 }

@@ -1,7 +1,9 @@
-use actix_web::{HttpMessage, HttpRequest, HttpResponse, web};
+use std::sync::Arc;
+
 use chrono::{Duration, Utc};
 use serde::{Deserialize, Deserializer};
 use serde_json::json;
+use uniroute::{HttpRequest, HttpResponse, extract};
 
 use authr_common::types::Verification;
 use authr_core::{
@@ -12,11 +14,8 @@ use authr_core::{
 use crate::{
     cookies::build_removal_session_cookie,
     error::ServerError,
-    middleware::session::get_authenticated_session,
-    utils::{
-        helpers::{build_delete_user_url, resolve_callback_url, resolve_request_origin},
-        request_origin,
-    },
+    middleware::{origin::get_request_origin, session::get_authenticated_session},
+    utils::{helpers::build_delete_user_url, resolve_callback_url},
 };
 
 const VERIFICATION_PREFIX_DELETE_USER: &str = "delete-user:";
@@ -45,10 +44,10 @@ where
 #[tracing::instrument(name = "auth.update_user", skip_all)]
 pub async fn update_user<D: AuthDatabase + 'static>(
     req: HttpRequest,
-    ctx: web::Data<AuthrContext<D>>,
-    body: web::Json<UpdateUserRequest>,
+    ctx: extract::Data<Arc<AuthrContext<D>>>,
+    body: extract::Json<UpdateUserRequest>,
 ) -> Result<HttpResponse, ServerError> {
-    // ----- Retrieve Authenticated Session
+    // ----- Get authenticated user
     let user_id = {
         let extensions = req.extensions();
         let authenticated = get_authenticated_session(&extensions)?;
@@ -56,23 +55,24 @@ pub async fn update_user<D: AuthDatabase + 'static>(
         authenticated.user.id.to_string()
     };
 
-    // ----- Update User
+    // ----- Validate update fields
     if body.name.is_none() && body.image.is_none() {
         return Err(AuthrCoreError::NoFieldsToUpdate.into());
     }
-
     if let Some(name) = body.name.as_deref()
         && !ctx.is_name_valid(name)
     {
         return Err(AuthrCoreError::InvalidName.into());
     }
 
+    // ----- Load user
     let store = ctx.store();
     let mut user = store
         .find_user_by_id(&user_id)
         .await?
         .ok_or(AuthrCoreError::UserNotFound)?;
 
+    // ----- Update user
     if let Some(name) = body.name.clone() {
         user.name = name;
     }
@@ -84,9 +84,10 @@ pub async fn update_user<D: AuthDatabase + 'static>(
         .update_user(user)
         .await?
         .ok_or(AuthrCoreError::UserNotFound)?;
+
     tracing::info!(user_id = %user.id, "User updated");
 
-    // ----- Build Response
+    // ----- Build response
     Ok(HttpResponse::Ok().json(json!({
         "user": {
             "id": user.id,
@@ -105,6 +106,7 @@ pub async fn update_user<D: AuthDatabase + 'static>(
 pub struct DeleteUserRequest {
     /// Current password, required when the user has a credential password.
     pub password: Option<String>,
+
     /// Optional URL to redirect to after successful deletion.
     #[serde(rename = "callbackURL")]
     pub callback_url: Option<String>,
@@ -113,10 +115,19 @@ pub struct DeleteUserRequest {
 #[tracing::instrument(name = "auth.delete_user", skip_all)]
 pub async fn delete_user<D: AuthDatabase + 'static>(
     req: HttpRequest,
-    ctx: web::Data<AuthrContext<D>>,
-    body: web::Json<DeleteUserRequest>,
+    ctx: extract::Data<Arc<AuthrContext<D>>>,
+    body: extract::Json<DeleteUserRequest>,
 ) -> Result<HttpResponse, ServerError> {
-    // ----- Retrieve Authenticated Session
+    let store = ctx.store();
+    let config = ctx.config();
+
+    // ----- Check feature availability
+    let delete_user_cfg = &config.security.delete_user;
+    if !delete_user_cfg.enabled {
+        return Err(AuthrCoreError::FeatureDisabled("User deletion").into());
+    }
+
+    // ----- Get authenticated user and session token
     let (user_id, session_token) = {
         let extensions = req.extensions();
         let authenticated = get_authenticated_session(&extensions)?;
@@ -127,18 +138,11 @@ pub async fn delete_user<D: AuthDatabase + 'static>(
         )
     };
 
-    // ----- Delete User
-    let store = ctx.store();
-    let config = ctx.config();
-    let delete_user_cfg = &config.security.delete_user;
-
-    if !delete_user_cfg.enabled {
-        return Err(AuthrCoreError::FeatureDisabled("User deletion").into());
-    }
-
-    let request_origin = resolve_request_origin(&ctx, &request_origin(&req)?)?;
+    // ----- Resolve callback URL
+    let request_origin = get_request_origin(&req).ok_or(ServerError::InvalidRequestOrigin)?;
     let callback_url = resolve_callback_url(&ctx, &request_origin, body.callback_url.as_deref())?;
 
+    // ----- Validate session
     let session = store
         .find_session_by_token(&session_token)
         .await?
@@ -147,22 +151,27 @@ pub async fn delete_user<D: AuthDatabase + 'static>(
         return Err(AuthrCoreError::InvalidCredentials.into());
     }
 
+    // ----- Load user
     let user = store
         .find_user_by_id(&user_id)
         .await?
         .ok_or(AuthrCoreError::UserNotFound)?;
 
+    // ----- Verify password or session freshness
     if let Some(password) = body.password.as_deref() {
         let credential = store
             .find_account_by_provider("credential", &user_id)
             .await?;
+
         if password.chars().count() > config.authentication.email_and_password.max_password_length {
             return Err(AuthrCoreError::InvalidPassword.into());
         }
+
         let password_hash = credential
             .as_ref()
             .and_then(|account| account.password_hash.as_deref())
             .ok_or(AuthrCoreError::CredentialAccountNotFound)?;
+
         if !ctx
             .verify_password(password.to_owned(), password_hash.to_owned())
             .await?
@@ -176,19 +185,28 @@ pub async fn delete_user<D: AuthDatabase + 'static>(
         }
     }
 
+    // ----- Send verification email or delete account
     let verification_email_sent = if let Some(sender) = delete_user_cfg.sender.as_ref() {
+        // ----- Create verification token
         let token = generate_random_token();
         let identifier = format!("{VERIFICATION_PREFIX_DELETE_USER}{token}");
+
         let expires_at = Utc::now() + delete_user_cfg.token_expires_in;
+
         let verification = Verification::new(identifier.clone(), user_id.clone(), expires_at);
+
+        // Build delete url
         let delete_user_url = build_delete_user_url(
             &request_origin,
             &config.base_path,
             &token,
             callback_url.as_deref(),
         )?;
+
+        // ----- Store verification
         store.create_verification(verification).await?;
 
+        // ----- Send verification email
         if let Err(error) = sender
             .send_delete_account_verification(user.clone(), delete_user_url.to_string(), token)
             .await
@@ -203,6 +221,7 @@ pub async fn delete_user<D: AuthDatabase + 'static>(
         tracing::info!(user_id = %user.id, "Account deletion verification email sent");
         true
     } else {
+        // ----- Delete account
         let deleted = store.delete_user_by_id(&user_id).await?;
         if !deleted {
             return Err(AuthrCoreError::UserNotFound.into());
@@ -210,6 +229,7 @@ pub async fn delete_user<D: AuthDatabase + 'static>(
         false
     };
 
+    // ----- Build response
     if verification_email_sent {
         Ok(HttpResponse::Ok().json(json!({
             "success": true,
@@ -230,6 +250,7 @@ pub async fn delete_user<D: AuthDatabase + 'static>(
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DeleteUserCallbackRequest {
     pub token: String,
+
     #[serde(rename = "callbackURL")]
     pub callback_url: Option<String>,
 }
@@ -237,10 +258,18 @@ pub struct DeleteUserCallbackRequest {
 #[tracing::instrument(name = "auth.delete_user_callback", skip_all)]
 pub async fn delete_user_callback<D: AuthDatabase + 'static>(
     req: HttpRequest,
-    ctx: web::Data<AuthrContext<D>>,
-    query: web::Query<DeleteUserCallbackRequest>,
+    ctx: extract::Data<Arc<AuthrContext<D>>>,
+    query: extract::Query<DeleteUserCallbackRequest>,
 ) -> Result<HttpResponse, ServerError> {
-    // ----- Retrieve Authenticated Session
+    let store = ctx.store();
+
+    // ----- Check feature availability
+    let delete_user_cfg = &ctx.config().security.delete_user;
+    if !delete_user_cfg.enabled {
+        return Err(AuthrCoreError::FeatureDisabled("User deletion").into());
+    }
+
+    // ----- Get authenticated user
     let user_id = {
         let extensions = req.extensions();
         let authenticated = get_authenticated_session(&extensions)?;
@@ -248,16 +277,11 @@ pub async fn delete_user_callback<D: AuthDatabase + 'static>(
         authenticated.user.id.to_string()
     };
 
-    // ----- Complete Account Deletion
-    let store = ctx.store();
-    let delete_user_cfg = &ctx.config().security.delete_user;
-    if !delete_user_cfg.enabled {
-        return Err(AuthrCoreError::FeatureDisabled("User deletion").into());
-    }
-
-    let request_origin = resolve_request_origin(&ctx, &request_origin(&req)?)?;
+    // ----- Resolve callback URL
+    let request_origin = get_request_origin(&req).ok_or(ServerError::InvalidRequestOrigin)?;
     let callback_url = resolve_callback_url(&ctx, &request_origin, query.callback_url.as_deref())?;
 
+    // ----- Consume and validate verification
     let identifier = format!("{VERIFICATION_PREFIX_DELETE_USER}{}", query.token);
     let verification = store
         .consume_verification(&identifier)
@@ -271,16 +295,17 @@ pub async fn delete_user_callback<D: AuthDatabase + 'static>(
         return Err(AuthrCoreError::InvalidVerificationToken.into());
     }
 
+    // ----- Delete account
     if !store.delete_user_by_id(&user_id).await? {
         return Err(AuthrCoreError::UserNotFound.into());
     }
 
     tracing::info!(user_id = %user_id, "Account deletion completed after verification");
 
-    // ----- Redirect or Return Success
+    // ----- Redirect or return success
     if let Some(callback_url) = &callback_url {
         return Ok(HttpResponse::Found()
-            .append_header((actix_web::http::header::LOCATION, callback_url.to_owned()))
+            .append_header((uniroute::header::LOCATION, callback_url.to_owned()))
             .cookie(build_removal_session_cookie())
             .finish());
     }

@@ -5,8 +5,7 @@ use std::sync::Arc;
 use actix_web::{App, http::header, test, web};
 use authr_common::types::Account;
 use authr_core::context::AuthrContext;
-use authr_database::redb::RedbDatabase;
-use authr_http::{middleware::rate_limit::RateLimiter, router};
+use authr_http::router;
 use criterion::{Criterion, criterion_group, criterion_main};
 use serde_json::json;
 use tokio::runtime::Runtime;
@@ -16,7 +15,6 @@ use helpers::{config, database, fixtures};
 
 const SIGN_IN_USER_COUNT: usize = 128;
 const BENCH_PASSWORD: &str = "benchmark-password";
-const AUTH_BASE_PATH: &str = "/api/auth";
 const AUTH_HOST: &str = "auth.example.com";
 const AUTH_ORIGIN: &str = "https://auth.example.com";
 
@@ -49,17 +47,11 @@ fn auth_benchmarks(c: &mut Criterion) {
     });
 
     let app = runtime.block_on(async {
-        let rate_limiter = web::Data::new(RateLimiter::new(
-            context.config().security.rate_limit.clone(),
-            context.config().base_path.clone(),
-        ));
-        let context = web::Data::new(context);
-
+        let router = web::Data::new(router::create_router(context));
         test::init_service(
             App::new()
-                .app_data(context)
-                .app_data(rate_limiter)
-                .service(web::scope(AUTH_BASE_PATH).configure(router::config::<RedbDatabase>)),
+                .app_data(router)
+                .default_service(web::route().to(uniroute::adapters::actix_adapter::handler)),
         )
         .await
     });

@@ -4,14 +4,11 @@ use std::sync::Arc;
 
 use actix_web::{App, test, web};
 use authr_core::context::AuthrContext;
-use authr_database::redb::RedbDatabase;
-use authr_http::{middleware::rate_limit::RateLimiter, router};
+use authr_http::router;
 use criterion::{Criterion, criterion_group, criterion_main};
 use tokio::runtime::Runtime;
 
 use helpers::{config, database, fixtures};
-
-const AUTH_BASE_PATH: &str = "/api/auth";
 
 fn middleware_benchmarks(c: &mut Criterion) {
     let runtime = Runtime::new().unwrap();
@@ -32,16 +29,11 @@ fn middleware_benchmarks(c: &mut Criterion) {
     });
 
     let app = runtime.block_on(async {
-        let rate_limiter = web::Data::new(RateLimiter::new(
-            context.config().security.rate_limit.clone(),
-            context.config().base_path.clone(),
-        ));
-        let context = web::Data::new(context);
+        let router = web::Data::new(router::create_router(context));
         test::init_service(
             App::new()
-                .app_data(context)
-                .app_data(rate_limiter)
-                .service(web::scope(AUTH_BASE_PATH).configure(router::config::<RedbDatabase>)),
+                .app_data(router)
+                .default_service(web::route().to(uniroute::adapters::actix_adapter::handler)),
         )
         .await
     });

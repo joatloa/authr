@@ -1,8 +1,5 @@
-use actix_web::{
-    HttpRequest,
-    cookie::{Cookie, SameSite, time::Duration},
-};
 use chrono::Utc;
+use uniroute::{Cookie, CookieDuration, HttpRequest, SameSite};
 
 use authr_common::types::Session;
 
@@ -19,7 +16,7 @@ pub const SESSION_COOKIE_NAME: &str = "authr_session";
 pub fn extract_session_token(request: &HttpRequest) -> Option<String> {
     request
         .cookie(SESSION_COOKIE_NAME)
-        .map(|cookie| cookie.value().to_owned())
+        .map(|c| c.value().to_owned())
 }
 
 // -------------------- Construction --------------------
@@ -32,15 +29,15 @@ pub fn extract_session_token(request: &HttpRequest) -> Option<String> {
 pub fn build_session_cookie(session: &Session) -> Cookie<'static> {
     let max_age = (session.expires_at - Utc::now()).num_seconds();
 
-    let mut cookie = Cookie::build(SESSION_COOKIE_NAME, session.token.clone())
+    let mut cookie = Cookie::build(Cookie::new(SESSION_COOKIE_NAME, session.token.clone()))
         .http_only(true)
         .secure(true)
         .same_site(SameSite::Lax)
         .path("/")
-        .finish();
+        .build();
 
     if max_age > 0 {
-        cookie.set_max_age(Duration::seconds(max_age));
+        cookie.set_max_age(CookieDuration::seconds(max_age));
     } else {
         cookie.make_removal();
     }
@@ -53,12 +50,12 @@ pub fn build_session_cookie(session: &Session) -> Cookie<'static> {
 /// The cookie uses the same name, path, and security attributes as the
 /// session cookie so that the browser removes the correct cookie.
 pub fn build_removal_session_cookie() -> Cookie<'static> {
-    let mut cookie = Cookie::build(SESSION_COOKIE_NAME, "")
+    let mut cookie = Cookie::build(Cookie::new(SESSION_COOKIE_NAME, ""))
         .http_only(true)
         .secure(true)
         .same_site(SameSite::Lax)
         .path("/")
-        .finish();
+        .build();
 
     cookie.make_removal();
 

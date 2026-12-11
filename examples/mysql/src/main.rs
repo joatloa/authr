@@ -1,12 +1,14 @@
 use std::{env, error::Error, sync::Arc};
 
+use actix_web::{App, HttpServer, web};
 use dotenvy::dotenv;
 use tracing_subscriber::EnvFilter;
+use uniroute::adapters::actix_adapter;
 
 use authr::{
     core::{config::AuthrConfig, context::AuthrContext},
     database::diesel::DieselDatabase,
-    http::run_authr,
+    http::router,
 };
 
 #[actix_web::main]
@@ -33,8 +35,17 @@ async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
     // ----- Context
     let context = AuthrContext::new(database, auth_config).await?;
 
-    // ----- Server
-    run_authr(context, ("127.0.0.1", 6767)).await?;
+    // ----- Backend-independent Authr router hosted by Actix
+    let authr_router = web::Data::new(router::create_router(context));
+
+    HttpServer::new(move || {
+        App::new()
+            .app_data(authr_router.clone())
+            .default_service(web::route().to(actix_adapter::handler))
+    })
+    .bind(("127.0.0.1", 6767))?
+    .run()
+    .await?;
 
     Ok(())
 }

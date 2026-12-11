@@ -8,14 +8,14 @@ The project is split into focused crates:
 
 | Crate              | Responsibility                                                                           |
 | ------------------ | ---------------------------------------------------------------------------------------- |
-| `authr`            | Convenience facade and Actix Web server integration                                      |
+| `authr`            | Convenience facade                                                                       |
 | `authr_common`     | Shared domain types                                                                      |
 | `authr_core`       | Configuration, runtime context, cryptography, storage abstraction, and database contract |
 | `authr_oauth`      | OAuth 2.0 and OpenID Connect clients and provider abstractions                           |
 | `authr_database`   | Database implementations                                                                 |
-| `authr_http`       | Actix Web handlers, routes, cookies, and middleware                                      |
+| `authr_http`       | Uniroute handlers, routes, cookies, and middleware                                      |
 
-The core, oauth, and common crates can be used independently of the Actix and Diesel/Redb integration.
+The HTTP API is backend-independent through Uniroute. Choose a Uniroute server adapter in your application; Authr does not start or configure the host server.
 
 ## Features
 
@@ -51,7 +51,7 @@ The core, oauth, and common crates can be used independently of the Actix and Di
 - Optional encryption of persisted OAuth tokens.
 - CSRF and origin protection in the HTTP integration.
 - Configurable rate limiting, including per-route rules.
-- Actix Web integration with a configurable route prefix.
+- Backend-independent HTTP routes with a configurable route prefix.
 
 ### Database support
 
@@ -63,7 +63,7 @@ The core, oauth, and common crates can be used independently of the Actix and Di
 
 Add the facade crate to your `Cargo.toml`.
 
-The default features enable the Actix Web integration and the in-memory `redb` backend:
+The default features enable the backend-independent HTTP API and the in-memory `redb` backend:
 
 ```toml
 [dependencies]
@@ -72,7 +72,7 @@ authr = "0.3"
 
 ### Choosing a database backend
 
-Disable default features when selecting a Diesel backend. Enable `http` for the Actix integration and the database feature you want:
+Disable default features when selecting a Diesel backend. Enable `http` for Authr's HTTP API and the database feature you want:
 
 ```toml
 # MySQL
@@ -89,58 +89,62 @@ The `redb` backend is enabled by default. It is an in-memory backend and is best
 
 ## Quick start
 
-This example starts Authr with the default in-memory backend:
+This example hosts Authr's Uniroute router with Actix Web. The host framework and its Uniroute adapter are application dependencies:
 
 ```rust
 use std::{error::Error, sync::Arc};
 
+use actix_web::{web, App, HttpServer};
+use uniroute::adapters::actix_adapter;
 use authr::{
     core::config::AuthrConfig,
+    core::context::AuthrContext,
     database::redb::RedbDatabase,
-    server::{create_context, run_authr},
+    http::router,
 };
 
 #[actix_web::main]
 async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
     let secret = std::env::var("AUTHR_SECRET")?;
-
-    let config = AuthrConfig::new(
-        "My Application",
-        "http://127.0.0.1:6767",
-        secret,
-    );
-
+    let config = AuthrConfig::new("My Application", "http://127.0.0.1:6767", secret);
     let database = Arc::new(RedbDatabase::new()?);
-    let context = create_context(config, database).await?;
+    let context = AuthrContext::new(database, config).await?;
+    let authr_router = web::Data::new(router::create_router(context));
 
-    run_authr(context, ("127.0.0.1", 6767)).await?;
+    HttpServer::new(move || {
+        App::new()
+            .app_data(authr_router.clone())
+            .default_service(web::route().to(actix_adapter::handler))
+    })
+    .bind(("127.0.0.1", 6767))?
+    .run()
+    .await?;
 
     Ok(())
 }
 ```
 
-Set `AUTHR_SECRET` to a secret containing at least 32 bytes. For production deployments, use a securely generated secret and a persistent database backend.
+Add `actix-web` and `uniroute` with its `actix` feature to your application's dependencies for this example. Set `AUTHR_SECRET` to a secret containing at least 32 bytes. For production deployments, use a securely generated secret and a persistent database backend.
 
-The example above uses `redb`. For a SQL backend, initialize the selected adapter and pass it to `create_context` in the same way:
+The example above uses `redb`. For a SQL backend, initialize the selected adapter and pass it to `AuthrContext::new` in the same way:
 
 ```rust
 use std::sync::Arc;
 
 use authr::{
     core::config::AuthrConfig,
+    core::context::AuthrContext,
     database::diesel::DieselDatabase,
-    server::{create_context, run_authr},
 };
 
 // Inside an async function:
 let config = AuthrConfig::new("My Application", base_url, secret);
 let database = Arc::new(DieselDatabase::from_url(&database_url).await?);
-let context = create_context(config, database).await?;
-
-run_authr(context, ("127.0.0.1", 6767)).await?;
+let context = AuthrContext::new(database, config).await?;
+let authr_router = authr::http::router::create_router(context);
 ```
 
-The database is initialized separately and supplied when creating the context. `run_authr` receives the initialized context and takes care of attaching it to the Actix application, configuring the HTTP routes and middleware, and starting the server.
+Mount the returned router using the Uniroute adapter for your chosen server. The adapter's available request metadata determines what client connection details can be used by middleware; do not trust forwarded client-IP headers unless your host validates them.
 
 For more examples, see the [examples directory](./examples).
 

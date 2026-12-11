@@ -1,7 +1,9 @@
-use actix_web::{HttpRequest, HttpResponse, web};
+use std::sync::Arc;
+
 use chrono::Utc;
 use serde::Deserialize;
 use serde_json::json;
+use uniroute::{HttpRequest, HttpResponse, extract};
 
 use authr_common::types::{Session, User, Verification};
 use authr_core::{
@@ -12,10 +14,8 @@ use authr_core::{
 use crate::{
     cookies::build_session_cookie,
     error::ServerError,
-    utils::{
-        helpers::{build_verify_email_url, resolve_callback_url, resolve_request_origin},
-        request_metadata, request_origin,
-    },
+    middleware::origin::get_request_origin,
+    utils::{helpers::build_verify_email_url, request_metadata, resolve_callback_url},
 };
 
 const VERIFICATION_PREFIX_EMAIL: &str = "email-verification:";
@@ -54,26 +54,33 @@ pub struct SignUpRequest {
 )]
 pub async fn sign_up<D: AuthDatabase + 'static>(
     req: HttpRequest,
-    ctx: web::Data<AuthrContext<D>>,
-    body: web::Json<SignUpRequest>,
+    ctx: extract::Data<Arc<AuthrContext<D>>>,
+    body: extract::Json<SignUpRequest>,
 ) -> Result<HttpResponse, ServerError> {
     let body = body.into_inner();
 
-    // ----- Register user
+    // ----- Request metadata
     let (ip_address, user_agent) = request_metadata(&req);
 
+    // ----- Configuration
     let store = ctx.store();
     let config = ctx.config();
+
     let email_and_password_cfg = &config.authentication.email_and_password;
     let email_verification_cfg = &config.authentication.email_verification;
+
     if !email_and_password_cfg.enabled || email_and_password_cfg.disable_sign_up {
         return Err(AuthrCoreError::FeatureDisabled("Sign up").into());
     }
 
-    let request_origin = resolve_request_origin(&ctx, &request_origin(&req)?)?;
+    // ----- Callback URL
+    let request_origin = get_request_origin(&req).ok_or(ServerError::InvalidRequestOrigin)?;
     let callback_url = resolve_callback_url(&ctx, &request_origin, body.callback_url.as_deref())?;
+
+    // ----- Validate input
     let email = body.email.trim().to_lowercase();
     let name = body.name.trim().to_owned();
+
     if !ctx.is_email_valid(&email) {
         tracing::debug!("Registration rejected: invalid email");
         return Err(AuthrCoreError::InvalidEmail.into());
@@ -87,9 +94,12 @@ pub async fn sign_up<D: AuthDatabase + 'static>(
         return Err(AuthrCoreError::InvalidName.into());
     }
 
+    // ----- Check for existing user
     let require_email_verification =
         email_verification_cfg.enabled && email_and_password_cfg.require_email_verification;
+
     let generic_duplicate = require_email_verification || !email_and_password_cfg.auto_sign_in;
+
     if store.find_user_by_email(&email).await?.is_some() {
         tracing::debug!("Registration attempted with an existing email");
         if !generic_duplicate {
@@ -103,26 +113,33 @@ pub async fn sign_up<D: AuthDatabase + 'static>(
         })));
     }
 
+    // ----- Create user
     let password_hash = ctx.hash_password(body.password).await?;
+
     let user = store
         .create_user_with_credential(User::new(name, email, false, body.image), password_hash)
         .await?;
+
     tracing::info!(user_id = %user.id, "User registered successfully");
 
+    // ----- Send verification email
     if require_email_verification {
         if email_verification_cfg.send_on_sign_up {
             let sender = email_verification_cfg
                 .sender
                 .as_ref()
                 .ok_or(AuthrCoreError::EmailVerificationSenderMissing)?;
+
             let token = generate_random_token();
             let identifier = format!("{VERIFICATION_PREFIX_EMAIL}{token}");
+
             let verification_url = build_verify_email_url(
                 &request_origin,
                 &config.base_path,
                 &token,
                 callback_url.as_deref(),
             )?;
+
             store
                 .create_verification(Verification::new(
                     identifier.clone(),
@@ -130,6 +147,7 @@ pub async fn sign_up<D: AuthDatabase + 'static>(
                     Utc::now() + email_verification_cfg.expires_in,
                 ))
                 .await?;
+
             if sender
                 .send_verification(user.clone(), verification_url, token)
                 .await
@@ -141,12 +159,16 @@ pub async fn sign_up<D: AuthDatabase + 'static>(
                 return Err(AuthrCoreError::VerificationEmailDeliveryFailed.into());
             }
         }
+
         tracing::info!(user_id = %user.id, "Registration completed; email verification required");
+
         return Ok(HttpResponse::Ok().json(json!({
             "token": null,
             "user": user,
         })));
     }
+
+    // ----- Create session
     if !email_and_password_cfg.auto_sign_in {
         tracing::info!(user_id = %user.id, "Registration completed without automatic sign-in");
         return Ok(HttpResponse::Ok().json(json!({
@@ -154,22 +176,23 @@ pub async fn sign_up<D: AuthDatabase + 'static>(
             "user": user,
         })));
     }
+
     let session = store
         .create_session(
             Session::new(user.id, ip_address, user_agent),
             ctx.session_lifetime(body.remember_me),
         )
         .await?;
+
     tracing::info!(user_id = %user.id, session_id = %session.id, "Registration completed");
 
     // ----- Build response
-    let mut response = HttpResponse::Ok();
-    response.cookie(build_session_cookie(&session));
-
-    Ok(response.json(json!({
-        "token": session.token,
-        "user": user,
-    })))
+    Ok(HttpResponse::Ok()
+        .cookie(build_session_cookie(&session))
+        .json(json!({
+            "token": session.token,
+            "user": user,
+        })))
 }
 
 // -------------------- Sign In --------------------
@@ -204,24 +227,32 @@ fn default_remember_me() -> bool {
 )]
 pub async fn sign_in_email<D: AuthDatabase + 'static>(
     req: HttpRequest,
-    ctx: web::Data<AuthrContext<D>>,
-    body: web::Json<SignInEmailRequest>,
+    ctx: extract::Data<Arc<AuthrContext<D>>>,
+    body: extract::Json<SignInEmailRequest>,
 ) -> Result<HttpResponse, ServerError> {
     let body = body.into_inner();
 
-    // ----- Authenticate user
+    // ----- Request metadata
     let (ip_address, user_agent) = request_metadata(&req);
 
+    // ----- Configuration
     let store = ctx.store();
     let config = ctx.config();
+
     let email_and_password_cfg = &config.authentication.email_and_password;
     let email_verification_cfg = &config.authentication.email_verification;
+
     if !email_and_password_cfg.enabled {
         return Err(AuthrCoreError::FeatureDisabled("Sign in").into());
     }
-    let request_origin = resolve_request_origin(&ctx, &request_origin(&req)?)?;
+
+    // ----- Callback URL
+    let request_origin = get_request_origin(&req).ok_or(ServerError::InvalidRequestOrigin)?;
     let callback_url = resolve_callback_url(&ctx, &request_origin, body.callback_url.as_deref())?;
+
+    // ----- Validate input
     let email = body.email.trim().to_lowercase();
+
     if !ctx.is_email_valid(&email) {
         tracing::debug!("Email sign-in rejected: invalid email");
         return Err(AuthrCoreError::InvalidEmail.into());
@@ -230,13 +261,19 @@ pub async fn sign_in_email<D: AuthDatabase + 'static>(
         tracing::debug!("Email sign-in rejected: invalid password");
         return Err(AuthrCoreError::InvalidPassword.into());
     }
+
+    // ----- Find user
     let Some(user) = store.find_user_by_email(&email).await? else {
         if let Err(error) = ctx.hash_password(body.password.clone()).await {
             tracing::error!(error = %error, "Dummy password hashing failed");
         }
+
         tracing::debug!("Email sign-in failed: user not found");
+
         return Err(AuthrCoreError::InvalidCredentials.into());
     };
+
+    // ----- Find credential account
     let Some(credential) = store
         .find_account_by_provider("credential", &user.id.to_string())
         .await?
@@ -244,20 +281,29 @@ pub async fn sign_in_email<D: AuthDatabase + 'static>(
         if let Err(error) = ctx.hash_password(body.password.clone()).await {
             tracing::error!(error = %error, "Dummy password hashing failed");
         }
+
         tracing::debug!("Email sign-in failed: credential account not found");
+
         return Err(AuthrCoreError::InvalidCredentials.into());
     };
+
+    // ----- Verify password
     let Some(password_hash) = credential.password_hash else {
         if let Err(error) = ctx.hash_password(body.password.clone()).await {
             tracing::error!(error = %error, "Dummy password hashing failed");
         }
+
         tracing::debug!("Email sign-in failed: password hash not found");
+
         return Err(AuthrCoreError::InvalidCredentials.into());
     };
     if !ctx.verify_password(body.password, password_hash).await? {
         tracing::debug!("Email sign-in failed: password mismatch");
+
         return Err(AuthrCoreError::InvalidCredentials.into());
     }
+
+    // ----- Verify email
     if email_verification_cfg.enabled
         && email_and_password_cfg.require_email_verification
         && !user.email_verified
@@ -267,14 +313,17 @@ pub async fn sign_in_email<D: AuthDatabase + 'static>(
                 .sender
                 .as_ref()
                 .ok_or(AuthrCoreError::EmailVerificationSenderMissing)?;
+
             let token = generate_random_token();
             let identifier = format!("{VERIFICATION_PREFIX_EMAIL}{token}");
+
             let verification_url = build_verify_email_url(
                 &request_origin,
                 &config.base_path,
                 &token,
                 callback_url.as_deref(),
             )?;
+
             store
                 .create_verification(Verification::new(
                     identifier.clone(),
@@ -282,6 +331,7 @@ pub async fn sign_in_email<D: AuthDatabase + 'static>(
                     Utc::now() + email_verification_cfg.expires_in,
                 ))
                 .await?;
+
             if sender
                 .send_verification(user.clone(), verification_url, token)
                 .await
@@ -296,12 +346,15 @@ pub async fn sign_in_email<D: AuthDatabase + 'static>(
         tracing::debug!(user_id = %user.id, "Email sign-in rejected: email not verified");
         return Err(AuthrCoreError::EmailNotVerified.into());
     }
+
+    // ----- Create session
     let session = store
         .create_session(
             Session::new(user.id, ip_address, user_agent),
             ctx.session_lifetime(body.remember_me),
         )
         .await?;
+
     tracing::info!(user_id = %user.id, session_id = %session.id, "User signed in successfully");
 
     // ----- Build response

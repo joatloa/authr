@@ -1,6 +1,8 @@
-use actix_web::{HttpRequest, HttpResponse, http::header, web};
+use std::sync::Arc;
+
 use serde::Deserialize;
 use serde_json::json;
+use uniroute::{HttpRequest, HttpResponse, extract, header};
 use url::Url;
 
 use authr_core::{context::AuthrContext, database::AuthDatabase, error::AuthrCoreError};
@@ -8,10 +10,8 @@ use authr_core::{context::AuthrContext, database::AuthDatabase, error::AuthrCore
 use crate::{
     cookies::{build_removal_session_cookie, extract_session_token},
     error::ServerError,
-    utils::{
-        helpers::{create_provider_logout_url, resolve_callback_url, resolve_request_origin},
-        request_origin,
-    },
+    middleware::origin::get_request_origin,
+    utils::{helpers::create_provider_logout_url, resolve_callback_url},
 };
 
 // -------------------- Sign Out --------------------
@@ -43,17 +43,19 @@ pub struct SignOutRequest {
 )]
 pub async fn sign_out<D: AuthDatabase + 'static>(
     req: HttpRequest,
-    ctx: web::Data<AuthrContext<D>>,
-    body: web::Json<SignOutRequest>,
+    ctx: extract::Data<Arc<AuthrContext<D>>>,
+    body: extract::Json<SignOutRequest>,
 ) -> Result<HttpResponse, ServerError> {
     let body = body.into_inner();
 
-    // ----- Execute Sign Out
-    let request_origin = resolve_request_origin(&ctx, &request_origin(&req)?)?;
+    // ----- Resolve callback URL
+    let request_origin = get_request_origin(&req).ok_or(ServerError::InvalidRequestOrigin)?;
     let callback_url = resolve_callback_url(&ctx, &request_origin, body.callback_url.as_deref())?
         .map(|url| Url::parse(&url))
         .transpose()
         .map_err(|_| AuthrCoreError::InvalidCallbackUrl)?;
+
+    // ----- Consume session
     let session = if let Some(token) = extract_session_token(&req).as_deref() {
         match ctx.store().consume_session_by_token(token).await {
             Ok(Some(session)) => {
@@ -73,8 +75,11 @@ pub async fn sign_out<D: AuthDatabase + 'static>(
         tracing::debug!("Sign-out requested without a session token");
         None
     };
+
+    // ----- Create provider logout URL
     let provider_logout_url = if let Some(session) = session {
         tracing::debug!(user_id = %session.user_id, "Attempting provider logout");
+
         create_provider_logout_url(
             &ctx,
             session.user_id,

@@ -1,7 +1,9 @@
-use actix_web::{HttpMessage, HttpRequest, HttpResponse, web};
+use std::sync::Arc;
+
 use chrono::{Duration, Utc};
 use serde::Deserialize;
 use serde_json::json;
+use uniroute::{HttpRequest, HttpResponse, extract};
 
 use authr_core::{context::AuthrContext, database::AuthDatabase, error::AuthrCoreError};
 
@@ -16,30 +18,36 @@ use crate::{
 #[tracing::instrument(name = "auth.get_session", skip_all)]
 pub async fn get_session<D: AuthDatabase + 'static>(
     req: HttpRequest,
-    ctx: web::Data<AuthrContext<D>>,
+    ctx: extract::Data<Arc<AuthrContext<D>>>,
 ) -> Result<HttpResponse, ServerError> {
+    let store = ctx.store();
+
     // ----- Extract Session Token
     let Some(token) = extract_session_token(&req) else {
         return Ok(HttpResponse::Ok().json(json!(null)));
     };
 
-    // ----- Resolve Session
-    let store = ctx.store();
+    // ----- Retrieve Session
     let Some(session) = store.find_session_by_token(&token).await? else {
         tracing::debug!("Session not found");
+
         return Ok(HttpResponse::Ok()
             .cookie(build_removal_session_cookie())
             .json(json!(null)));
     };
 
+    // ----- Validate Session Expiration
     if session.expires_at <= Utc::now() {
         store.delete_session_by_token(&token).await?;
+
         tracing::debug!("Expired session deleted");
+
         return Ok(HttpResponse::Ok()
             .cookie(build_removal_session_cookie())
             .json(json!(null)));
     }
 
+    // ----- Refresh Session
     let Some((session, refreshed)) = ctx.refresh_session(session).await? else {
         tracing::debug!("Session could not be refreshed");
         return Ok(HttpResponse::Ok()
@@ -51,15 +59,19 @@ pub async fn get_session<D: AuthDatabase + 'static>(
         tracing::debug!("Session refreshed");
     }
 
+    // ----- Retrieve Session User
     let user_id = session.user_id.to_string();
     let Some(user) = store.find_user_by_id(&user_id).await? else {
         store.delete_session_by_token(&token).await?;
+
         tracing::debug!(user_id = %user_id, "Session deleted because its user no longer exists");
+
         return Ok(HttpResponse::Ok()
             .cookie(build_removal_session_cookie())
             .json(json!(null)));
     };
 
+    // ----- Build Response
     let is_fresh = ctx.is_session_fresh(&session);
     tracing::debug!(user_id = %user.id, is_fresh, "Session retrieved successfully");
 
@@ -87,7 +99,7 @@ pub async fn get_session<D: AuthDatabase + 'static>(
 #[tracing::instrument(name = "auth.list_sessions", skip_all)]
 pub async fn list_sessions<D: AuthDatabase + 'static>(
     req: HttpRequest,
-    ctx: web::Data<AuthrContext<D>>,
+    ctx: extract::Data<Arc<AuthrContext<D>>>,
 ) -> Result<HttpResponse, ServerError> {
     // ----- Retrieve Authenticated Session
     let (user_id, session_token) = {
@@ -100,7 +112,7 @@ pub async fn list_sessions<D: AuthDatabase + 'static>(
         )
     };
 
-    // ----- Retrieve Sessions
+    // ----- Validate Current Session
     let store = ctx.store();
     let config = ctx.config();
 
@@ -113,11 +125,13 @@ pub async fn list_sessions<D: AuthDatabase + 'static>(
         return Err(AuthrCoreError::InvalidCredentials.into());
     }
 
+    // ----- Validate Session Freshness
     let fresh_age = config.security.session.fresh_age;
     if fresh_age > Duration::zero() && Utc::now() >= current_session.created_at + fresh_age {
         return Err(AuthrCoreError::SessionNotFresh.into());
     }
 
+    // ----- Retrieve Active Sessions
     let sessions = store.find_sessions_by_user_id(&user_id).await?;
     let now = Utc::now();
     let sessions: Vec<_> = sessions
@@ -126,6 +140,7 @@ pub async fn list_sessions<D: AuthDatabase + 'static>(
         .collect();
     tracing::debug!(session_count = sessions.len(), "Active sessions retrieved");
 
+    // ----- Build Response
     Ok(HttpResponse::Ok().json(json!({
         "sessions": sessions.iter().map(|session| json!({
             "id": session.id,
@@ -154,8 +169,8 @@ pub struct RevokeSessionRequest {
 )]
 pub async fn revoke_session<D: AuthDatabase + 'static>(
     req: HttpRequest,
-    ctx: web::Data<AuthrContext<D>>,
-    body: web::Json<RevokeSessionRequest>,
+    ctx: extract::Data<Arc<AuthrContext<D>>>,
+    body: extract::Json<RevokeSessionRequest>,
 ) -> Result<HttpResponse, ServerError> {
     // ----- Retrieve Authenticated Session
     let (user_id, session_token) = {
@@ -168,7 +183,7 @@ pub async fn revoke_session<D: AuthDatabase + 'static>(
         )
     };
 
-    // ----- Revoke Target Session
+    // ----- Validate Current Session
     let store = ctx.store();
     let current_session = store
         .find_session_by_token(&session_token)
@@ -181,6 +196,7 @@ pub async fn revoke_session<D: AuthDatabase + 'static>(
 
     crate::utils::helpers::ensure_fresh_session(&ctx, &current_session)?;
 
+    // ----- Revoke Target Session
     let success = if let Some(session) = store.find_session_by_token(&body.token).await? {
         if session.user_id.to_string() != user_id {
             tracing::debug!("Target session does not belong to user");
@@ -214,7 +230,7 @@ pub async fn revoke_session<D: AuthDatabase + 'static>(
 #[tracing::instrument(name = "auth.revoke_sessions", skip_all)]
 pub async fn revoke_sessions<D: AuthDatabase + 'static>(
     req: HttpRequest,
-    ctx: web::Data<AuthrContext<D>>,
+    ctx: extract::Data<Arc<AuthrContext<D>>>,
 ) -> Result<HttpResponse, ServerError> {
     // ----- Retrieve Authenticated Session
     let (user_id, session_token) = {
@@ -227,7 +243,7 @@ pub async fn revoke_sessions<D: AuthDatabase + 'static>(
         )
     };
 
-    // ----- Revoke Sessions
+    // ----- Validate Current Session
     let store = ctx.store();
     let current_session = store
         .find_session_by_token(&session_token)
@@ -239,6 +255,8 @@ pub async fn revoke_sessions<D: AuthDatabase + 'static>(
     }
 
     crate::utils::helpers::ensure_fresh_session(&ctx, &current_session)?;
+
+    // ----- Revoke User Sessions
     store.delete_user_sessions(&user_id).await?;
     tracing::info!("All user sessions revoked");
 
@@ -255,7 +273,7 @@ pub async fn revoke_sessions<D: AuthDatabase + 'static>(
 #[tracing::instrument(name = "auth.revoke_other_sessions", skip_all)]
 pub async fn revoke_other_sessions<D: AuthDatabase + 'static>(
     req: HttpRequest,
-    ctx: web::Data<AuthrContext<D>>,
+    ctx: extract::Data<Arc<AuthrContext<D>>>,
 ) -> Result<HttpResponse, ServerError> {
     // ----- Retrieve Authenticated Session
     let (user_id, session_token) = {
@@ -268,7 +286,7 @@ pub async fn revoke_other_sessions<D: AuthDatabase + 'static>(
         )
     };
 
-    // ----- Revoke Other Sessions
+    // ----- Validate Current Session
     let store = ctx.store();
     let current_session = store
         .find_session_by_token(&session_token)
@@ -280,6 +298,8 @@ pub async fn revoke_other_sessions<D: AuthDatabase + 'static>(
     }
 
     crate::utils::helpers::ensure_fresh_session(&ctx, &current_session)?;
+
+    // ----- Revoke Other Sessions
     store
         .delete_other_sessions(&user_id, &current_session.id.to_string())
         .await?;

@@ -1,7 +1,13 @@
 # `authr_http`
 
-Actix Web integration for Authr. This crate exposes the HTTP API, handlers, cookies, middleware, and request utilities using shared runtime behavior from `authr_core`.
+Backend-independent HTTP integration for Authr, implemented with [Uniroute](https://github.com/joatloa/uniroute). The crate exposes the HTTP API, handlers, cookies, middleware, and request utilities using shared runtime behavior from `authr_core`.
 
-Use this crate directly when integrating Authr routes into an existing Actix Web application or when you need to customize route registration.
+Create a router from an initialized context:
+
+```rust,ignore
+let router = authr_http::router::create_router(context);
+```
+
+Host the router with any server supported by Uniroute's adapters. For example, an Actix application can register `uniroute::adapters::actix_adapter::handler` as its default service and provide the router through Actix application data. Server lifecycle and backend-specific settings remain with the host application.
 
 See the [root README](https://github.com/joatloa/authr/blob/main/README.md) for more information.

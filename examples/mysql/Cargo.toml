@@ -10,6 +10,7 @@ authr = { path = "../../crates/authr",  default-features = false, features = ["h
 
 # HTTP
 actix-web = { workspace = true }
+uniroute = { workspace = true, features = ["actix"] }
 
 # Database
 diesel = { workspace = true }

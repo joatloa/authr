@@ -8,14 +8,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use actix_web::{
-    Error, HttpResponse,
-    body::{EitherBody, MessageBody},
-    dev::{ServiceRequest, ServiceResponse},
-    middleware::Next,
-    web,
-};
 use authr_core::config::RateLimitConfig;
+use uniroute::{HttpRequest, HttpResponse, Next, Payload, UnirouteError, header::RETRY_AFTER};
 
 const MEMORY_STORE_MAX_ENTRIES: usize = 100_000;
 const NO_TRUSTED_IP_KEY: &str = "no-trusted-ip";
@@ -37,8 +31,8 @@ struct RateLimitEntry {
 
 /// Shared in-memory rate limiter.
 ///
-/// Create one instance outside `HttpServer::new` and share it through
-/// `web::Data` so all Actix workers use the same counters.
+/// Register one instance as Uniroute application data so all requests share
+/// the same counters.
 pub struct RateLimiter {
     config: RateLimitConfig,
     base_path: String,
@@ -286,55 +280,41 @@ impl RateLimiter {
 /// internal server error. When rate limiting is disabled, requests pass
 /// through without consuming a bucket.
 #[tracing::instrument(target = "middleware::rate_limit::rate_limit", skip_all, err)]
-pub async fn rate_limit<B>(
-    req: ServiceRequest,
-    next: Next<B>,
-) -> Result<ServiceResponse<EitherBody<B>>, Error>
-where
-    B: MessageBody + 'static,
-{
-    let Some(limiter) = req.app_data::<web::Data<RateLimiter>>().cloned() else {
-        tracing::error!("RateLimiter is missing from application data");
-
-        return Ok(req
-            .into_response(HttpResponse::InternalServerError().finish())
-            .map_into_right_body());
+pub async fn rate_limit(
+    req: HttpRequest,
+    payload: Payload,
+    next: Next,
+) -> Result<HttpResponse, UnirouteError> {
+    let Some(limiter) = req.app_data::<RateLimiter>() else {
+        tracing::error!("RateLimiter is missing from router application data");
+        return Ok(HttpResponse::InternalServerError().finish());
     };
 
     if !limiter.enabled() {
-        return next
-            .call(req)
-            .await
-            .map(ServiceResponse::map_into_left_body);
+        return next.call(req, payload).await;
     }
 
-    let ip = req.peer_addr().map(|address| address.ip());
     let path = req.path().to_owned();
 
-    match limiter.check(ip, &path) {
-        Ok(None) => next
-            .call(req)
-            .await
-            .map(ServiceResponse::map_into_left_body),
+    match limiter.check(None, &path) {
+        Ok(None) => next.call(req, payload).await,
 
         Ok(Some(retry_after)) => {
             tracing::debug!(retry_after, "Request rejected by rate limiter");
 
             let response = HttpResponse::TooManyRequests()
-                .insert_header(("Retry-After", retry_after.to_string()))
+                .insert_header((RETRY_AFTER, retry_after))
                 .json(serde_json::json!({
                     "message": "Too many requests. Please try again later."
                 }));
 
-            Ok(req.into_response(response).map_into_right_body())
+            Ok(response)
         }
 
         Err(error) => {
             tracing::error!(error, "Rate limiter failed");
 
-            Ok(req
-                .into_response(HttpResponse::InternalServerError().finish())
-                .map_into_right_body())
+            Ok(HttpResponse::InternalServerError().finish())
         }
     }
 }

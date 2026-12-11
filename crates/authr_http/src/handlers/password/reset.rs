@@ -1,7 +1,9 @@
-use actix_web::{HttpRequest, HttpResponse, http::header, web};
+use std::sync::Arc;
+
 use chrono::Utc;
 use serde::Deserialize;
 use serde_json::json;
+use uniroute::{HttpRequest, HttpResponse, extract, header};
 use url::Url;
 
 use authr_common::types::Verification;
@@ -12,10 +14,8 @@ use authr_core::{
 
 use crate::{
     error::ServerError,
-    utils::{
-        helpers::{build_password_reset_url, resolve_callback_url, resolve_request_origin},
-        request_origin,
-    },
+    middleware::origin::get_request_origin,
+    utils::{helpers::build_password_reset_url, resolve_callback_url},
 };
 
 const VERIFICATION_PREFIX_RESET_PASSWORD: &str = "reset-password:";
@@ -32,39 +32,53 @@ pub struct RequestPasswordReset {
     pub redirect_to: Option<String>,
 }
 
+#[derive(Debug, Deserialize)]
+pub struct ResetPasswordPath {
+    token: String,
+}
+
 #[tracing::instrument(name = "auth.request_password_reset", skip_all)]
 /// Creates a reset token and passes the reset link to the configured sender.
 pub async fn request_password_reset<D: AuthDatabase + 'static>(
     req: HttpRequest,
-    ctx: web::Data<AuthrContext<D>>,
-    body: web::Json<RequestPasswordReset>,
+    ctx: extract::Data<Arc<AuthrContext<D>>>,
+    body: extract::Json<RequestPasswordReset>,
 ) -> Result<HttpResponse, ServerError> {
-    let body = body.into_inner();
-
-    // ----- Request password reset
     let store = ctx.store();
     let config = ctx.config();
+
+    let body = body.into_inner();
+
+    // ----- Check feature availability
     let email_and_password_cfg = &config.authentication.email_and_password;
     let password_reset_cfg = &config.authentication.password_reset;
     if !email_and_password_cfg.enabled || !password_reset_cfg.enabled {
         return Err(AuthrCoreError::FeatureDisabled("Reset password").into());
     }
+
     let sender = password_reset_cfg
         .sender
         .as_ref()
         .ok_or(AuthrCoreError::PasswordResetSenderMissing)?;
+
+    // ----- Validate email
     let email = body.email.trim().to_lowercase();
     if !ctx.is_email_valid(&email) {
         return Err(AuthrCoreError::InvalidEmail.into());
     }
-    let request_origin = resolve_request_origin(&ctx, &request_origin(&req)?)?;
+
+    // ----- Resolve redirect URL
+    let request_origin = get_request_origin(&req).ok_or(ServerError::InvalidRequestOrigin)?;
     let redirect_to = resolve_callback_url(&ctx, &request_origin, body.redirect_to.as_deref())?;
 
+    // ----- Find user
     let Some(user) = store.find_user_by_email(&email).await? else {
+        // ----- Perform dummy lookup
         let _ = generate_random_token();
         store
             .find_verification_by_identifier("dummy-reset-password-token")
             .await?;
+
         tracing::info!("Password reset requested");
         return Ok(HttpResponse::Ok().json(json!({
             "status": true,
@@ -72,14 +86,18 @@ pub async fn request_password_reset<D: AuthDatabase + 'static>(
         })));
     };
 
+    // ----- Create reset token and URL
     let token = generate_random_token();
     let identifier = format!("{VERIFICATION_PREFIX_RESET_PASSWORD}{token}");
+
     let reset_url = build_password_reset_url(
         &request_origin,
         &config.base_path,
         &token,
         redirect_to.as_deref(),
     )?;
+
+    // ----- Store verification
     store
         .create_verification(Verification::new(
             identifier.clone(),
@@ -87,18 +105,23 @@ pub async fn request_password_reset<D: AuthDatabase + 'static>(
             Utc::now() + password_reset_cfg.expires_in,
         ))
         .await?;
+
+    // ----- Send reset email
     if let Err(error) = sender
         .send_reset_password(user, reset_url.to_string(), token)
         .await
     {
         tracing::error!(error = %error, "Failed to send password reset email");
+
         store
             .delete_verifications_by_identifier(&identifier)
             .await?;
+
         return Err(AuthrCoreError::PasswordResetDeliveryFailed(error).into());
     }
     tracing::info!("Password reset requested");
 
+    // ----- Build response
     Ok(HttpResponse::Ok().json(json!({
         "status": true,
         "message": "If this email exists in our system, check your email for the reset link"
@@ -119,25 +142,31 @@ pub struct CallbackQuery {
 /// Validates a reset token and redirects to the supplied callback URL.
 pub async fn reset_password_callback<D: AuthDatabase + 'static>(
     req: HttpRequest,
-    ctx: web::Data<AuthrContext<D>>,
-    path: web::Path<String>,
-    query: web::Query<CallbackQuery>,
+    ctx: extract::Data<Arc<AuthrContext<D>>>,
+    path: extract::Path<ResetPasswordPath>,
+    query: extract::Query<CallbackQuery>,
 ) -> Result<HttpResponse, ServerError> {
-    let verification_token = path.into_inner();
+    // ----- Extract request parameters
+    let verification_token = path.into_inner().token;
     let query = query.into_inner();
 
-    // ----- Validate reset token and prepare redirect
-    let request_origin = resolve_request_origin(&ctx, &request_origin(&req)?)?;
+    // ----- Resolve callback URL
+    let request_origin = get_request_origin(&req).ok_or(ServerError::InvalidRequestOrigin)?;
     let callback_url = resolve_callback_url(&ctx, &request_origin, Some(&query.callback_url))?
         .ok_or(AuthrCoreError::InvalidCallbackUrl)?;
+
     let mut redirect_url =
         Url::parse(&callback_url).map_err(|_| AuthrCoreError::InvalidCallbackUrl)?;
+
+    // ----- Validate reset token
     let identifier = format!("{VERIFICATION_PREFIX_RESET_PASSWORD}{verification_token}");
     let valid = ctx
         .store()
         .find_verification_by_identifier(&identifier)
         .await?
         .is_some_and(|verification| verification.expires_at > Utc::now());
+
+    // ----- Build callback URL
     if valid {
         redirect_url
             .query_pairs_mut()
@@ -147,6 +176,7 @@ pub async fn reset_password_callback<D: AuthDatabase + 'static>(
             .query_pairs_mut()
             .append_pair("error", "INVALID_TOKEN");
     }
+
     tracing::debug!(valid, "Password reset token validated");
 
     // ----- Redirect to callback
@@ -177,12 +207,22 @@ pub struct ResetPasswordQuery {
 #[tracing::instrument(name = "auth.reset_password", skip_all)]
 /// Replaces the password associated with a valid, unexpired reset token.
 pub async fn reset_password<D: AuthDatabase + 'static>(
-    ctx: web::Data<AuthrContext<D>>,
-    query: Option<web::Query<ResetPasswordQuery>>,
-    body: web::Json<ResetPasswordRequest>,
+    ctx: extract::Data<Arc<AuthrContext<D>>>,
+    query: Option<extract::Query<ResetPasswordQuery>>,
+    body: extract::Json<ResetPasswordRequest>,
 ) -> Result<HttpResponse, ServerError> {
+    let store = ctx.store();
+    let config = ctx.config();
+
     let body = body.into_inner();
     let query = query.map(|query| query.into_inner());
+
+    // ----- Check feature availability
+    let password_reset_cfg = &config.authentication.password_reset;
+    let email_and_password_cfg = &config.authentication.email_and_password;
+    if !email_and_password_cfg.enabled || !password_reset_cfg.enabled {
+        return Err(AuthrCoreError::FeatureDisabled("Reset password").into());
+    }
 
     // ----- Retrieve reset token
     let token = body
@@ -190,23 +230,20 @@ pub async fn reset_password<D: AuthDatabase + 'static>(
         .or_else(|| query.and_then(|query| query.token))
         .ok_or(ServerError::InvalidResetToken)?;
 
-    // ----- Reset password
-    let store = ctx.store();
-    let config = ctx.config();
-    let password_reset_cfg = &config.authentication.password_reset;
-    let email_and_password_cfg = &config.authentication.email_and_password;
-    if !email_and_password_cfg.enabled || !password_reset_cfg.enabled {
-        return Err(AuthrCoreError::FeatureDisabled("Reset password").into());
-    }
+    // ----- Validate password
     if !ctx.is_password_valid(&body.new_password) {
         return Err(AuthrCoreError::InvalidPassword.into());
     }
+
+    // ----- Validate reset token
     let identifier = format!("{VERIFICATION_PREFIX_RESET_PASSWORD}{token}");
     let verification = store
         .find_verification_by_identifier(&identifier)
         .await?
         .filter(|verification| verification.expires_at > Utc::now())
         .ok_or(AuthrCoreError::InvalidVerificationToken)?;
+
+    // ----- Find user and credential account
     let user = store
         .find_user_by_id(&verification.value)
         .await?
@@ -215,16 +252,24 @@ pub async fn reset_password<D: AuthDatabase + 'static>(
         .find_account_by_provider("credential", &user.id.to_string())
         .await?
         .ok_or(AuthrCoreError::CredentialAccountNotFound)?;
+
+    // ----- Hash new password
     let password_hash = ctx.hash_password(body.new_password).await?;
+
+    // ----- Consume reset token
     let consumed = store.consume_verification(&identifier).await?;
     if consumed.is_none_or(|verification| verification.expires_at <= Utc::now()) {
         return Err(AuthrCoreError::InvalidVerificationToken.into());
     }
+
+    // ----- Update password
     credential.password_hash = Some(password_hash);
     store
         .update_account(credential)
         .await?
         .ok_or(AuthrCoreError::CredentialAccountNotFound)?;
+
+    // ----- Revoke user sessions
     if password_reset_cfg.revoke_sessions {
         store.delete_user_sessions(&user.id.to_string()).await?;
     }
@@ -232,9 +277,9 @@ pub async fn reset_password<D: AuthDatabase + 'static>(
         revoke_sessions = password_reset_cfg.revoke_sessions,
         "Password reset completed"
     );
-
     tracing::info!("Password updated successfully");
 
+    // ----- Build response
     Ok(HttpResponse::Ok().json(json!({
         "status": true
     })))

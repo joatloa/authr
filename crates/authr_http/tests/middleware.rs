@@ -1,10 +1,9 @@
 use std::{collections::HashMap, net::IpAddr};
 
 use actix_web::{
-    App, HttpMessage, HttpResponse,
+    App,
     body::to_bytes,
     http::{Method, StatusCode, header},
-    middleware::from_fn,
     test as actix_test, web,
 };
 use chrono::Duration;
@@ -16,10 +15,17 @@ use authr_core::{
 };
 use authr_database::redb::RedbDatabase;
 use authr_http::middleware::{
-    csrf::csrf_protection,
-    origin::validate_request_origin,
+    csrf::{csrf_protection, validate_request_origin},
     rate_limit::{RateLimiter, rate_limit},
     session::{AuthenticatedSession, require_session, resolve_session},
+};
+use uniroute::{Endpoint, Router};
+use uniroute::{
+    HttpRequest, HttpResponse,
+    header::{
+        HeaderMap as UnirouteHeaderMap, HeaderName as UnirouteHeaderName,
+        HeaderValue as UnirouteHeaderValue,
+    },
 };
 
 mod common;
@@ -62,88 +68,168 @@ fn trusted_origin_request() -> actix_web::dev::ServiceRequest {
         .to_srv_request()
 }
 
+fn uniroute_headers(headers: &actix_web::http::header::HeaderMap) -> UnirouteHeaderMap {
+    let mut converted = UnirouteHeaderMap::new();
+
+    for (name, value) in headers {
+        let name = UnirouteHeaderName::from_bytes(name.as_str().as_bytes()).unwrap();
+        let value = UnirouteHeaderValue::from_bytes(value.as_bytes()).unwrap();
+        converted.append(name, value);
+    }
+
+    converted
+}
+
+macro_rules! csrf_app {
+    ($method:ident $(, $context:expr)?) => {{
+        let router = Router::new()
+            $(.app_data(std::sync::Arc::new($context)))?
+            .middleware(csrf_protection::<RedbDatabase>)
+            .endpoint(
+                Endpoint::path("/")
+                    .method(uniroute::Method::$method)
+                    .handler(|| async { "ok".to_owned() }),
+            )
+            .unwrap();
+
+        let router = web::Data::new(router);
+        actix_test::init_service(
+            App::new()
+                .app_data(router)
+                .default_service(web::route().to(uniroute::adapters::actix_adapter::handler)),
+        )
+        .await
+    }};
+}
+
+macro_rules! session_app {
+    ($handler:expr $(, $context:expr)?) => {{
+        let endpoint = Endpoint::path("/")
+            .method(uniroute::Method::GET)
+            .middleware(require_session::<RedbDatabase>)
+            .handler($handler);
+        let router = Router::new()
+            $(.app_data(std::sync::Arc::new($context)))?
+            .endpoint(endpoint)
+            .unwrap();
+        let router = web::Data::new(router);
+
+        actix_test::init_service(
+            App::new()
+                .app_data(router)
+                .default_service(web::route().to(uniroute::adapters::actix_adapter::handler)),
+        )
+        .await
+    }};
+}
+
 // -------------------- Origin middleware --------------------
 
 #[actix_test]
 async fn origin_accepts_trusted_origin() {
-    // ----- Setup
     init_tracing();
+
+    // ----- Setup
     let ctx = create_context().await;
     let req = trusted_origin_request();
 
     // ----- Validate origin
-    assert!(validate_request_origin(&req, &ctx));
+    assert!(validate_request_origin(
+        &uniroute_headers(req.headers()),
+        &ctx
+    ));
 }
 
 #[actix_test]
 async fn origin_rejects_untrusted_origin() {
-    // ----- Setup
     init_tracing();
+
+    // ----- Setup
     let ctx = create_context().await;
     let req = actix_test::TestRequest::default()
         .insert_header((header::ORIGIN, "https://evil.example.com"))
         .to_srv_request();
 
     // ----- Validate origin
-    assert!(!validate_request_origin(&req, &ctx));
+    assert!(!validate_request_origin(
+        &uniroute_headers(req.headers()),
+        &ctx
+    ));
 }
 
 #[actix_test]
 async fn origin_rejects_null_origin() {
-    // ----- Setup
     init_tracing();
+
+    // ----- Setup
     let ctx = create_context().await;
     let req = actix_test::TestRequest::default()
         .insert_header((header::ORIGIN, "null"))
         .to_srv_request();
 
     // ----- Validate origin
-    assert!(!validate_request_origin(&req, &ctx));
+    assert!(!validate_request_origin(
+        &uniroute_headers(req.headers()),
+        &ctx
+    ));
 }
 
 #[actix_test]
 async fn origin_rejects_malformed_origin() {
-    // ----- Setup
     init_tracing();
+
+    // ----- Setup
     let ctx = create_context().await;
     let req = actix_test::TestRequest::default()
         .insert_header((header::ORIGIN, "not a valid origin"))
         .to_srv_request();
 
     // ----- Validate origin
-    assert!(!validate_request_origin(&req, &ctx));
+    assert!(!validate_request_origin(
+        &uniroute_headers(req.headers()),
+        &ctx
+    ));
 }
 
 #[actix_test]
 async fn origin_accepts_trusted_referer_when_origin_is_missing() {
-    // ----- Setup
     init_tracing();
+
+    // ----- Setup
     let ctx = create_context().await;
     let req = actix_test::TestRequest::default()
         .insert_header((header::REFERER, "https://auth.example.com/account/settings"))
         .to_srv_request();
 
     // ----- Validate origin
-    assert!(validate_request_origin(&req, &ctx));
+    assert!(validate_request_origin(
+        &uniroute_headers(req.headers()),
+        &ctx
+    ));
 }
 
 #[actix_test]
 async fn origin_rejects_untrusted_referer() {
-    // ----- Setup
     init_tracing();
+
+    // ----- Setup
     let ctx = create_context().await;
     let req = actix_test::TestRequest::default()
         .insert_header((header::REFERER, "https://evil.example.com/account"))
         .to_srv_request();
 
     // ----- Validate origin
-    assert!(!validate_request_origin(&req, &ctx));
+    assert!(!validate_request_origin(
+        &uniroute_headers(req.headers()),
+        &ctx
+    ));
 }
 
 #[actix_test]
 async fn origin_does_not_fall_back_to_referer_when_origin_is_untrusted() {
-    // ----- Setup
     init_tracing();
+
+    // ----- Setup
     let ctx = create_context().await;
     let req = actix_test::TestRequest::default()
         .insert_header((header::ORIGIN, "https://evil.example.com"))
@@ -151,13 +237,17 @@ async fn origin_does_not_fall_back_to_referer_when_origin_is_untrusted() {
         .to_srv_request();
 
     // ----- Validate origin
-    assert!(!validate_request_origin(&req, &ctx));
+    assert!(!validate_request_origin(
+        &uniroute_headers(req.headers()),
+        &ctx
+    ));
 }
 
 #[actix_test]
 async fn origin_rejects_duplicate_origin_headers() {
-    // ----- Setup
     init_tracing();
+
+    // ----- Setup
     let ctx = create_context().await;
     let req = actix_test::TestRequest::default()
         .append_header((header::ORIGIN, "https://auth.example.com"))
@@ -165,32 +255,35 @@ async fn origin_rejects_duplicate_origin_headers() {
         .to_srv_request();
 
     // ----- Validate origin
-    assert!(!validate_request_origin(&req, &ctx));
+    assert!(!validate_request_origin(
+        &uniroute_headers(req.headers()),
+        &ctx
+    ));
 }
 
 #[actix_test]
 async fn origin_rejects_missing_referer_when_origin_is_missing() {
-    // ----- Setup
     init_tracing();
+
+    // ----- Setup
     let ctx = create_context().await;
     let req = actix_test::TestRequest::default().to_srv_request();
 
     // ----- Validate origin
-    assert!(!validate_request_origin(&req, &ctx));
+    assert!(!validate_request_origin(
+        &uniroute_headers(req.headers()),
+        &ctx
+    ));
 }
 
 // -------------------- CSRF middleware --------------------
 
 #[actix_test]
 async fn csrf_allows_safe_methods_without_origin() {
-    // ----- Setup
     init_tracing();
-    let app = actix_test::init_service(
-        App::new()
-            .wrap(from_fn(csrf_protection::<RedbDatabase, _>))
-            .route("/", web::get().to(|| async { HttpResponse::Ok().finish() })),
-    )
-    .await;
+
+    // ----- Setup
+    let app = csrf_app!(GET);
 
     // ----- Send request
     let req = actix_test::TestRequest::default()
@@ -206,17 +299,10 @@ async fn csrf_allows_safe_methods_without_origin() {
 
 #[actix_test]
 async fn csrf_allows_unsafe_request_without_browser_metadata() {
-    // ----- Setup
     init_tracing();
-    let app = actix_test::init_service(
-        App::new()
-            .wrap(from_fn(csrf_protection::<RedbDatabase, _>))
-            .route(
-                "/",
-                web::post().to(|| async { HttpResponse::Ok().finish() }),
-            ),
-    )
-    .await;
+
+    // ----- Setup
+    let app = csrf_app!(POST);
 
     // ----- Send request
     let req = actix_test::TestRequest::default()
@@ -232,20 +318,12 @@ async fn csrf_allows_unsafe_request_without_browser_metadata() {
 
 #[actix_test]
 async fn csrf_allows_unsafe_request_with_trusted_origin() {
-    // ----- Setup
     init_tracing();
+
+    // ----- Setup
     let ctx = create_context().await;
 
-    let app = actix_test::init_service(
-        App::new()
-            .app_data(web::Data::new(ctx))
-            .wrap(from_fn(csrf_protection::<RedbDatabase, _>))
-            .route(
-                "/",
-                web::post().to(|| async { HttpResponse::Ok().finish() }),
-            ),
-    )
-    .await;
+    let app = csrf_app!(POST, ctx);
 
     // ----- Send request
     let req = actix_test::TestRequest::default()
@@ -262,20 +340,12 @@ async fn csrf_allows_unsafe_request_with_trusted_origin() {
 
 #[actix_test]
 async fn csrf_rejects_unsafe_request_with_untrusted_origin() {
-    // ----- Setup
     init_tracing();
+
+    // ----- Setup
     let ctx = create_context().await;
 
-    let app = actix_test::init_service(
-        App::new()
-            .app_data(web::Data::new(ctx))
-            .wrap(from_fn(csrf_protection::<RedbDatabase, _>))
-            .route(
-                "/",
-                web::post().to(|| async { HttpResponse::Ok().finish() }),
-            ),
-    )
-    .await;
+    let app = csrf_app!(POST, ctx);
 
     // ----- Send request
     let req = actix_test::TestRequest::default()
@@ -299,15 +369,7 @@ async fn csrf_rejects_unsafe_request_with_untrusted_origin() {
 async fn csrf_rejects_cross_site_navigation() {
     // ----- Setup
     init_tracing();
-    let app = actix_test::init_service(
-        App::new()
-            .wrap(from_fn(csrf_protection::<RedbDatabase, _>))
-            .route(
-                "/",
-                web::post().to(|| async { HttpResponse::Ok().finish() }),
-            ),
-    )
-    .await;
+    let app = csrf_app!(POST);
 
     // ----- Send request
     let req = actix_test::TestRequest::default()
@@ -327,15 +389,7 @@ async fn csrf_rejects_cross_site_navigation() {
 async fn csrf_requires_context_when_origin_validation_is_needed() {
     // ----- Setup
     init_tracing();
-    let app = actix_test::init_service(
-        App::new()
-            .wrap(from_fn(csrf_protection::<RedbDatabase, _>))
-            .route(
-                "/",
-                web::post().to(|| async { HttpResponse::Ok().finish() }),
-            ),
-    )
-    .await;
+    let app = csrf_app!(POST);
 
     // ----- Send request
     let req = actix_test::TestRequest::default()
@@ -344,10 +398,10 @@ async fn csrf_requires_context_when_origin_validation_is_needed() {
         .insert_header((header::ORIGIN, "https://auth.example.com"))
         .to_request();
 
-    let result = actix_test::try_call_service(&app, req).await;
+    let response = actix_test::call_service(&app, req).await;
 
     // ----- Verify response
-    assert!(result.is_err());
+    assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
 }
 
 // -------------------- Session middleware --------------------
@@ -393,13 +447,7 @@ async fn require_session_rejects_missing_cookie() {
     init_tracing();
     let ctx = create_context().await;
 
-    let app = actix_test::init_service(
-        App::new()
-            .app_data(web::Data::new(ctx))
-            .wrap(from_fn(require_session::<RedbDatabase, _>))
-            .route("/", web::get().to(|| async { HttpResponse::Ok().finish() })),
-    )
-    .await;
+    let app = session_app!(|| async { "ok".to_owned() }, ctx);
 
     // ----- Send request
     let req = actix_test::TestRequest::default().uri("/").to_request();
@@ -416,13 +464,7 @@ async fn require_session_rejects_unknown_cookie() {
     init_tracing();
     let ctx = create_context().await;
 
-    let app = actix_test::init_service(
-        App::new()
-            .app_data(web::Data::new(ctx))
-            .wrap(from_fn(require_session::<RedbDatabase, _>))
-            .route("/", web::get().to(|| async { HttpResponse::Ok().finish() })),
-    )
-    .await;
+    let app = session_app!(|| async { "ok".to_owned() }, ctx);
 
     // ----- Send request
     let req = actix_test::TestRequest::default()
@@ -443,28 +485,22 @@ async fn require_session_attaches_authenticated_session() {
     let ctx = create_context().await;
     let (user, session) = create_user_and_session(&ctx).await;
 
-    let app = actix_test::init_service(
-        App::new()
-            .app_data(web::Data::new(ctx))
-            .wrap(from_fn(require_session::<RedbDatabase, _>))
-            .route(
-                "/",
-                web::get().to(|req: actix_web::HttpRequest| async move {
-                    let authenticated = req
-                        .extensions()
-                        .get::<AuthenticatedSession>()
-                        .cloned()
-                        .unwrap();
+    let app = session_app!(
+        |req: HttpRequest| async move {
+            let authenticated = req
+                .extensions()
+                .get::<AuthenticatedSession>()
+                .cloned()
+                .unwrap();
 
-                    HttpResponse::Ok().json(serde_json::json!({
-                        "user_id": authenticated.user.id,
-                        "session_id": authenticated.session.id,
-                        "is_fresh": authenticated.is_fresh,
-                    }))
-                }),
-            ),
-    )
-    .await;
+            HttpResponse::Ok().json(serde_json::json!({
+                "user_id": authenticated.user.id,
+                "session_id": authenticated.session.id,
+                "is_fresh": authenticated.is_fresh,
+            }))
+        },
+        ctx
+    );
 
     // ----- Send request
     let req = actix_test::TestRequest::default()
@@ -489,12 +525,7 @@ async fn require_session_attaches_authenticated_session() {
 async fn require_session_returns_internal_server_error_without_context() {
     // ----- Setup
     init_tracing();
-    let app = actix_test::init_service(
-        App::new()
-            .wrap(from_fn(require_session::<RedbDatabase, _>))
-            .route("/", web::get().to(|| async { HttpResponse::Ok().finish() })),
-    )
-    .await;
+    let app = session_app!(|| async { "ok".to_owned() });
 
     // ----- Send request
     let req = actix_test::TestRequest::default().uri("/").to_request();
@@ -848,11 +879,20 @@ async fn rate_limit_middleware_rejects_excess_requests() {
     init_tracing();
     let limiter = RateLimiter::new(rate_limit_config(1, Duration::seconds(30)), "/");
 
+    let router = Router::new()
+        .app_data(limiter)
+        .middleware(rate_limit)
+        .endpoint(
+            Endpoint::path("/")
+                .method(uniroute::Method::GET)
+                .handler(|| async { "ok".to_owned() }),
+        )
+        .unwrap();
+    let router = web::Data::new(router);
     let app = actix_test::init_service(
         App::new()
-            .app_data(web::Data::new(limiter))
-            .wrap(from_fn(rate_limit))
-            .route("/", web::get().to(|| async { HttpResponse::Ok().finish() })),
+            .app_data(router)
+            .default_service(web::route().to(uniroute::adapters::actix_adapter::handler)),
     )
     .await;
 
@@ -884,10 +924,19 @@ async fn rate_limit_middleware_rejects_excess_requests() {
 async fn rate_limit_middleware_returns_internal_server_error_without_limiter() {
     // ----- Setup
     init_tracing();
+    let router = Router::new()
+        .middleware(rate_limit)
+        .endpoint(
+            Endpoint::path("/")
+                .method(uniroute::Method::GET)
+                .handler(|| async { "ok".to_owned() }),
+        )
+        .unwrap();
+    let router = web::Data::new(router);
     let app = actix_test::init_service(
         App::new()
-            .wrap(from_fn(rate_limit))
-            .route("/", web::get().to(|| async { HttpResponse::Ok().finish() })),
+            .app_data(router)
+            .default_service(web::route().to(uniroute::adapters::actix_adapter::handler)),
     )
     .await;
 

@@ -1,7 +1,7 @@
 use std::error::Error;
 
-use actix_web::{HttpResponse, ResponseError, http::StatusCode};
 use thiserror::Error;
+use uniroute::{HttpResponse, StatusCode, ToResponse};
 
 use authr_core::{database::AuthDatabaseError, error::AuthrCoreError, store::AuthrStoreError};
 use authr_oauth::OAuthError;
@@ -219,9 +219,7 @@ impl From<AuthrCoreError> for ServerError {
     }
 }
 
-// -------------------- Actix Integration --------------------
-
-impl ResponseError for ServerError {
+impl ServerError {
     fn status_code(&self) -> StatusCode {
         match self {
             // 400 Bad Request
@@ -267,10 +265,12 @@ impl ResponseError for ServerError {
             _ => StatusCode::INTERNAL_SERVER_ERROR,
         }
     }
+}
 
-    fn error_response(&self) -> HttpResponse {
-        HttpResponse::build(self.status_code()).json(serde_json::json!({
-            "error": self.to_string()
-        }))
+impl ToResponse for ServerError {
+    type Body = uniroute::types::BoxBody;
+
+    fn to_response(self) -> uniroute::HttpResponse<Self::Body> {
+        HttpResponse::build(self.status_code()).json(serde_json::json!({"error": self.to_string()}))
     }
 }

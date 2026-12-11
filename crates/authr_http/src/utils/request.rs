@@ -1,25 +1,8 @@
-use actix_web::{HttpRequest, http::header::USER_AGENT};
-
-use url::Url;
-
-use crate::error::ServerError;
-
-/// Extracts the origin from the incoming HTTP request.
-pub fn request_origin(req: &HttpRequest) -> Result<String, ServerError> {
-    let connection = req.connection_info();
-
-    let url = Url::parse(&format!("{}://{}", connection.scheme(), connection.host()))
-        .map_err(|_| ServerError::InvalidCallbackUrl)?;
-
-    Ok(url.origin().ascii_serialization())
-}
+use uniroute::{HttpRequest, header::USER_AGENT};
 
 /// Extracts request metadata used when creating sessions.
 pub fn request_metadata(req: &HttpRequest) -> (Option<String>, Option<String>) {
-    let ip_address = req
-        .connection_info()
-        .realip_remote_addr()
-        .map(str::to_owned);
+    let ip_address = req.peer_addr().map(|a| a.to_string());
 
     let user_agent = req
         .headers()

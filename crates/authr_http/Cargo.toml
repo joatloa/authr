@@ -6,7 +6,7 @@ rust-version.workspace = true
 authors.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Actix Web integration for authr."
+description = "Backend-independent HTTP integration for authr."
 readme = "./README.md"
 exclude = [
     "/tests/**"
@@ -21,7 +21,7 @@ authr_oauth = { workspace = true }
 tokio = { workspace = true }
 
 # HTTP framework
-actix-web = { workspace = true }
+uniroute = { workspace = true }
 
 # Serialization
 serde = { workspace = true }
@@ -35,6 +35,8 @@ thiserror = { workspace = true }
 uuid = { workspace = true }
 
 [dev-dependencies]
+actix-web = "4"
+uniroute = { workspace = true, features = ["actix"] }
 authr_database = { workspace = true, default-features = false, features = ["redb"] }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 async-trait = { workspace = true }

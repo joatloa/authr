@@ -1,8 +1,7 @@
-mod callback;
 pub(crate) mod helpers;
-mod oauth;
+
+mod callback;
 mod request;
 
 pub use callback::*;
-pub use oauth::*;
 pub use request::*;

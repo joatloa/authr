@@ -1,15 +1,10 @@
-use std::cell::Ref;
+use std::sync::Arc;
 
-use actix_web::{
-    HttpMessage, HttpResponse,
-    body::{EitherBody, MessageBody},
-    dev::{Extensions, ServiceRequest, ServiceResponse},
-    error::Error,
-    http::header::{HeaderValue, SET_COOKIE},
-    middleware::Next,
-    web,
-};
 use chrono::Utc;
+use uniroute::{
+    Extensions, HttpRequest, HttpResponse, Next, Payload, UnirouteError,
+    header::{HeaderValue, SET_COOKIE},
+};
 
 use authr_common::types::{Session, User};
 use authr_core::{context::AuthrContext, database::AuthDatabase};
@@ -21,78 +16,51 @@ use crate::{
 
 /// Authentication data attached to requests with a valid session.
 ///
-/// This structure is inserted into the request extensions by
-/// [`require_session`] and can be retrieved by downstream handlers.
-///
 /// It intentionally does not implement `Debug` because it contains
 /// the raw session token.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct AuthenticatedSession {
     /// The authenticated user's session.
     pub session: Session,
-
     /// The user associated with the session.
     pub user: User,
-
     /// The raw session token extracted from the request.
     pub token: String,
-
     /// Whether the session was recently authenticated.
     pub is_fresh: bool,
-
     /// Whether the session was refreshed during this request.
     pub refreshed: bool,
 }
 
 /// Requires a valid authenticated session to access the requested resource.
-///
-/// Resolves the session from the request cookie, refreshes it when necessary,
-/// and inserts the resulting [`AuthenticatedSession`] into request extensions.
-///
-/// Returns `401 Unauthorized` when the session is missing or invalid, and
-/// `500 Internal Server Error` when session resolution fails.
 #[tracing::instrument(target = "middleware::session::require_session", skip_all, err)]
-pub async fn require_session<D, B>(
-    req: ServiceRequest,
-    next: Next<B>,
-) -> Result<ServiceResponse<EitherBody<B>>, Error>
-where
-    D: AuthDatabase + 'static,
-    B: MessageBody + 'static,
-{
-    // ----- Retrieve context
-    let Some(ctx) = req.app_data::<web::Data<AuthrContext<D>>>().cloned() else {
-        tracing::error!("AuthrContext is missing from application data");
-
-        return Ok(req
-            .into_response(HttpResponse::InternalServerError().finish())
-            .map_into_right_body());
+pub async fn require_session<D: AuthDatabase + 'static>(
+    request: HttpRequest,
+    payload: Payload,
+    next: Next,
+) -> Result<HttpResponse, UnirouteError> {
+    // ----- Retrieve Authentication Context
+    let Some(context) = request.app_data::<Arc<AuthrContext<D>>>() else {
+        tracing::error!("AuthrContext is missing from router application data");
+        return Ok(HttpResponse::InternalServerError().finish());
     };
 
-    // ----- Extract session token
-    let Some(session_token) = extract_session_token(req.request()) else {
+    // ----- Extract Session Token
+    let Some(session_token) = extract_session_token(&request) else {
         tracing::debug!("Authentication required but no session token was provided");
-
-        return Ok(unauthorized_response(req));
+        return Ok(unauthorized_response());
     };
 
-    // ----- Resolve session
-    let authenticated = match resolve_session(&ctx, &session_token).await {
+    // ----- Resolve Authenticated Session
+    let authenticated = match resolve_session(context, &session_token).await {
         Ok(Some(authenticated)) => authenticated,
         Ok(None) => {
             tracing::debug!("Authentication failed because the session is invalid");
-
-            return Ok(unauthorized_response(req));
+            return Ok(unauthorized_response());
         }
         Err(error) => {
-            tracing::error!(
-                error = ?error,
-                "Failed to resolve authenticated session"
-            );
-
-            return Ok(req
-                .into_response(HttpResponse::InternalServerError().finish())
-                .map_into_right_body());
+            tracing::error!(error = ?error, "Failed to resolve authenticated session");
+            return Ok(HttpResponse::InternalServerError().finish());
         }
     };
 
@@ -104,47 +72,33 @@ where
         "Authenticated request"
     );
 
-    // ----- Prepare refreshed session cookie
+    // ----- Build Refreshed Session Cookie
     let refreshed_cookie = if authenticated.refreshed {
         let mut session = authenticated.session.clone();
         session.token = authenticated.token.clone();
-
         Some(build_session_cookie(&session).to_string())
     } else {
         None
     };
 
-    // ----- Store authenticated context
-    req.extensions_mut().insert(authenticated);
+    // ----- Attach Session to Request
+    request.extensions_mut().insert(authenticated);
+    let mut response = next.call(request, payload).await?;
 
-    // ----- Execute request
-    let mut response = next
-        .call(req)
-        .await
-        .map(ServiceResponse::map_into_left_body)?;
-
-    // ----- Renew session cookie
+    // ----- Append Refreshed Session Cookie
     if let Some(cookie) = refreshed_cookie {
         match HeaderValue::try_from(cookie) {
             Ok(value) => {
-                response
-                    .response_mut()
-                    .headers_mut()
-                    .append(SET_COOKIE, value);
+                response.headers_mut().append(SET_COOKIE, value);
             }
             Err(error) => {
-                tracing::error!(
-                    error = %error,
-                    "Failed to construct refreshed session cookie"
-                );
+                tracing::error!(%error, "Failed to construct refreshed session cookie");
             }
         }
     }
 
     Ok(response)
 }
-
-// -------------------- Session Resolution --------------------
 
 /// Resolves a session token into its associated authenticated session.
 ///
@@ -157,12 +111,12 @@ pub async fn resolve_session<D: AuthDatabase + 'static>(
 ) -> Result<Option<AuthenticatedSession>, ServerError> {
     let store = ctx.store();
 
-    // ----- Find session
+    // ----- Find Session
     let Some(session) = store.find_session_by_token(session_token).await? else {
         return Ok(None);
     };
 
-    // ----- Check expiration
+    // ----- Check Session Expiration
     if session.expires_at <= Utc::now() {
         store.delete_session_by_token(session_token).await?;
 
@@ -174,15 +128,15 @@ pub async fn resolve_session<D: AuthDatabase + 'static>(
         return Ok(None);
     }
 
-    // ----- Refresh session if necessary
+    // ----- Refresh Session if Necessary
     let Some((session, refreshed)) = ctx.refresh_session(session).await? else {
         return Ok(None);
     };
 
-    // ----- Check freshness
+    // ----- Check Session Freshness
     let is_fresh = ctx.is_session_fresh(&session);
 
-    // ----- Find user
+    // ----- Retrieve Associated User
     let user_id = session.user_id.to_string();
 
     let Some(user) = store.find_user_by_id(&user_id).await? else {
@@ -197,6 +151,7 @@ pub async fn resolve_session<D: AuthDatabase + 'static>(
         return Ok(None);
     };
 
+    // ----- Build Authenticated Session
     Ok(Some(AuthenticatedSession {
         session,
         user,
@@ -206,25 +161,21 @@ pub async fn resolve_session<D: AuthDatabase + 'static>(
     }))
 }
 
-// -------------------- Internal Helpers --------------------
-
-/// Builds the response returned when authentication is missing or invalid.
-fn unauthorized_response<B>(req: ServiceRequest) -> ServiceResponse<EitherBody<B>> {
-    req.into_response(HttpResponse::Unauthorized().json(serde_json::json!({
-        "message": "Unauthorized"
-    })))
-    .map_into_right_body()
+// ----- Build Unauthorized Response
+fn unauthorized_response() -> HttpResponse {
+    HttpResponse::Unauthorized().json(serde_json::json!({"message": "Unauthorized"}))
 }
 
 // -------------------- Utilities  --------------------
+
 /// Extracts the authenticated session from the request extensions.
 ///
 /// # Errors
 ///
 /// Returns [`ServerError::Internal`] if no authenticated session is present.
-pub fn get_authenticated_session<'a>(
-    extensions: &'a Ref<'_, Extensions>,
-) -> Result<&'a AuthenticatedSession, ServerError> {
+pub fn get_authenticated_session(
+    extensions: &Extensions,
+) -> Result<&AuthenticatedSession, ServerError> {
     extensions
         .get::<AuthenticatedSession>()
         .ok_or(ServerError::Internal)
