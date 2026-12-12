@@ -3,7 +3,7 @@ use std::error::Error;
 use async_trait::async_trait;
 use authr_core::{AuthrDatabase, Plugin, PluginContext};
 
-use uniroute::{Endpoint, Router};
+use uniroute::Endpoint;
 
 use crate::{
     auth::{
@@ -42,13 +42,10 @@ impl Plugin<SqlxPool> for AuthPlugin {
         context.database.insert_extension(AuthDatabaseSchema::new());
 
         // ---- Add middleware
-        let updated_router = Router::middleware(
-            std::mem::take(context.router),
-            middleware::require_session::<SqlxPool>,
-        );
+        let mut updated_router = std::mem::take(context.router);
 
         // ---- Add routes
-        let updated_router = updated_router
+        updated_router = updated_router
             .endpoints(auth_endpoints::<SqlxPool>(&context.config.base_path))
             .map_err(|error| -> Box<dyn std::error::Error + Send + Sync> { Box::new(error) })?;
 

@@ -1,46 +1,69 @@
 use uniroute::{HeaderMap, HttpRequest, HttpResponse, Next, Payload, UnirouteError, header};
 use url::Url;
 
-use crate::config::AuthrConfig;
+use crate::{GlobalContext, config::AuthrConfig};
+
+#[derive(Debug)]
+pub enum OriginValidationError {
+    MultipleOriginHeaders,
+    InvalidOriginHeader,
+    NullOrigin,
+    UntrustedOrigin(String),
+    MissingOrMultipleRefererHeaders,
+    InvalidRefererHeader,
+    MalformedReferer,
+    UntrustedReferer(String),
+}
 
 /// Validates the request's Origin or Referer against configured trusted origins.
 ///
 /// Origin takes precedence when present. A malformed or untrusted Origin does
 /// not fall back to Referer.
-pub fn validate_request_origin(headers: &HeaderMap, config: &AuthrConfig) -> bool {
+pub fn validate_request_origin(
+    headers: &HeaderMap,
+    config: &AuthrConfig,
+) -> Result<(), OriginValidationError> {
     let origin_values = headers.get_all(header::ORIGIN).iter().collect::<Vec<_>>();
 
     if origin_values.len() > 1 {
-        return false;
+        return Err(OriginValidationError::MultipleOriginHeaders);
     }
 
     if let Some(origin) = origin_values.first() {
-        let Ok(origin) = origin.to_str() else {
-            return false;
-        };
+        let origin = origin
+            .to_str()
+            .map_err(|_| OriginValidationError::InvalidOriginHeader)?;
 
         if origin == "null" {
-            return false;
+            return Err(OriginValidationError::NullOrigin);
         }
 
-        return config.is_origin_allowed(origin);
+        return if config.is_origin_allowed(origin) {
+            Ok(())
+        } else {
+            Err(OriginValidationError::UntrustedOrigin(origin.to_owned()))
+        };
     }
 
     let referer_values = headers.get_all(header::REFERER).iter().collect::<Vec<_>>();
 
     if referer_values.len() != 1 {
-        return false;
+        return Err(OriginValidationError::MissingOrMultipleRefererHeaders);
     }
 
-    let Ok(referer) = referer_values[0].to_str() else {
-        return false;
-    };
+    let referer = referer_values[0]
+        .to_str()
+        .map_err(|_| OriginValidationError::InvalidRefererHeader)?;
 
-    let Ok(referer) = Url::parse(referer) else {
-        return false;
-    };
+    let referer = Url::parse(referer).map_err(|_| OriginValidationError::MalformedReferer)?;
 
-    config.is_origin_allowed(&referer.origin().ascii_serialization())
+    let origin = referer.origin().ascii_serialization();
+
+    if config.is_origin_allowed(&origin) {
+        Ok(())
+    } else {
+        Err(OriginValidationError::UntrustedReferer(origin))
+    }
 }
 
 /// Protects unsafe HTTP requests against cross-site request forgery.
@@ -49,11 +72,14 @@ pub fn validate_request_origin(headers: &HeaderMap, config: &AuthrConfig) -> boo
 /// browser context is present, such as cookies, Fetch Metadata headers, or
 /// Origin/Referer headers.
 #[tracing::instrument(target = "middleware::csrf::csrf_protection", skip_all, err)]
-pub async fn csrf_protection(
+pub async fn csrf_protection<D>(
     req: HttpRequest,
     payload: Payload,
     next: Next,
-) -> Result<HttpResponse, UnirouteError> {
+) -> Result<HttpResponse, UnirouteError>
+where
+    D: Send + Sync + 'static,
+{
     if !is_unsafe_method(req.method()) {
         return next.call(req, payload).await;
     }
@@ -87,14 +113,19 @@ pub async fn csrf_protection(
 
     // ----- Validate Request Origin
     if has_cookies || has_fetch_metadata || has_origin_or_referer {
-        let Some(config) = req.app_data::<AuthrConfig>() else {
-            tracing::error!("AuthrConfig is missing from router application data");
+        let Some(ctx) = req.app_data::<GlobalContext<D>>() else {
+            tracing::error!("GlobalContext is missing from router application data");
 
             return Ok(HttpResponse::InternalServerError().finish());
         };
 
-        if !validate_request_origin(headers, &config) {
-            tracing::debug!("Rejected request with an invalid origin");
+        if let Err(reason) = validate_request_origin(headers, &ctx.config) {
+            tracing::debug!(
+                ?reason,
+                method = %req.method(),
+                path = %req.uri().path(),
+                "Rejected request with an invalid origin"
+            );
 
             return Ok(HttpResponse::Forbidden()
                 .json(serde_json::json!({"message": "Invalid request origin"})));

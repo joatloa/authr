@@ -5,6 +5,7 @@ members = [
     "crates/authr_core",
     "crates/authr_oauth",
     "crates/authr_plugins",
+    "examples/actix-sqlite",
 ]
 
 [workspace.package]

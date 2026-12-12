@@ -198,16 +198,26 @@ impl BaseUrl {
 
 // -------------------- Conversions --------------------
 
-impl From<String> for BaseUrl {
-    fn from(host: String) -> Self {
-        Self::Link { host }
+impl<S> FromIterator<S> for BaseUrl
+where
+    S: Into<String>,
+{
+    fn from_iter<T: IntoIterator<Item = S>>(iter: T) -> Self {
+        let mut hosts = iter.into_iter().map(Into::into);
+        let fallback = hosts.next().expect("BaseUrl requires at least one host");
+
+        Self::List {
+            allowed_hosts: std::iter::once(fallback.clone()).chain(hosts).collect(),
+            fallback,
+        }
     }
 }
 
-impl From<&str> for BaseUrl {
-    fn from(host: &str) -> Self {
-        Self::Link {
-            host: host.to_owned(),
-        }
+impl<S> From<S> for BaseUrl
+where
+    S: Into<String>,
+{
+    fn from(host: S) -> Self {
+        Self::Link { host: host.into() }
     }
 }

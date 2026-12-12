@@ -297,7 +297,7 @@ pub async fn rate_limit(
 
     let path = req.path().to_owned();
 
-    match limiter.check(None, &path) {
+    match limiter.check(req.peer_addr().map(|addr| addr.ip()), &path) {
         Ok(None) => next.call(req, payload).await,
         Ok(Some(retry_after)) => {
             tracing::debug!(retry_after, "Request rejected by rate limiter");

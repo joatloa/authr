@@ -13,7 +13,7 @@ use crate::auth::{
     utils::helpers::{needs_token_refresh, parse_scopes, refresh_account},
 };
 
-// -------------------- List Accounts  --------------------
+// -------------------- List Accounts --------------------
 
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
@@ -85,7 +85,7 @@ where
     }))
 }
 
-// -------------------- Account Info - GET "/account-info" --------------------
+// -------------------- Account Info --------------------
 
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

@@ -15,9 +15,7 @@ impl TrustedOrigins {
         I: IntoIterator<Item = S>,
         S: Into<String>,
     {
-        Self {
-            origins: origins.into_iter().map(Into::into).collect(),
-        }
+        origins.into_iter().collect()
     }
 
     /// Checks whether an HTTP(S) origin matches a configured trusted origin.
@@ -113,5 +111,16 @@ impl TrustedOrigins {
             && url.host().is_some()
             && url.username().is_empty()
             && url.password().is_none()
+    }
+}
+
+impl<S> FromIterator<S> for TrustedOrigins
+where
+    S: Into<String>,
+{
+    fn from_iter<T: IntoIterator<Item = S>>(iter: T) -> Self {
+        Self {
+            origins: iter.into_iter().map(Into::into).collect(),
+        }
     }
 }

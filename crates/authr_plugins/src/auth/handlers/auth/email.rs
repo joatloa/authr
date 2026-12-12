@@ -407,7 +407,9 @@ where
                 return Err(ServerError::VerificationEmailDeliveryFailed.into());
             }
         }
+
         tracing::debug!(user_id = %user.id, "Email sign-in rejected: email not verified");
+
         return Err(ServerError::EmailNotVerified.into());
     }
 

@@ -123,6 +123,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "actix-sqlite"
+version = "0.1.0"
+dependencies = [
+ "actix-web",
+ "async-trait",
+ "authr",
+ "chrono",
+ "sqlx",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "uniroute",
+]
+
+[[package]]
 name = "actix-utils"
 version = "3.0.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"

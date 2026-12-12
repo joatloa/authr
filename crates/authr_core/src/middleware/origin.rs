@@ -1,6 +1,6 @@
 use uniroute::{HttpRequest, HttpResponse, Next, Payload, UnirouteError};
 
-use crate::config::{AuthrConfig, BaseUrl};
+use crate::{GlobalContext, config::BaseUrl};
 
 /// The resolved origin of the current request.
 ///
@@ -14,20 +14,23 @@ pub struct RequestOrigin(pub String);
 /// The resolved origin is shared with downstream middleware and handlers
 /// through request extensions.
 #[tracing::instrument(target = "middleware::origin::request_origin", skip_all, err)]
-pub async fn request_origin(
+pub async fn request_origin<D>(
     req: HttpRequest,
     payload: Payload,
     next: Next,
-) -> Result<HttpResponse, UnirouteError> {
+) -> Result<HttpResponse, UnirouteError>
+where
+    D: Send + Sync + 'static,
+{
     // ----- Retrieve Authr Context
-    let Some(config) = req.app_data::<AuthrConfig>() else {
-        tracing::error!("AuthrConfig is missing from router application data");
+    let Some(ctx) = req.app_data::<GlobalContext<D>>() else {
+        tracing::error!("GlobalContext is missing from router application data");
 
         return Ok(HttpResponse::InternalServerError().finish());
     };
 
     // ----- Resolve Request Origin
-    if let Some(origin) = resolve_request_origin(&req, &config.base_url) {
+    if let Some(origin) = resolve_request_origin(&req, &ctx.config.base_url) {
         req.extensions_mut().insert(origin);
     }
 

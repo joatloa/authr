@@ -53,7 +53,6 @@ pub struct RequestPasswordResetResponse {
     )
 )]
 #[tracing::instrument(name = "auth.request_password_reset", skip_all)]
-/// Creates a reset token and passes the reset link to the configured sender.
 pub async fn request_password_reset<D>(
     req: HttpRequest,
     global_ctx: extract::Data<GlobalContext<D>>,
@@ -179,7 +178,6 @@ pub struct CallbackQuery {
     )
 )]
 #[tracing::instrument(name = "auth.reset_password_callback", skip_all)]
-/// Validates a reset token and redirects to the supplied callback URL.
 pub async fn reset_password_callback<D>(
     req: HttpRequest,
     global_ctx: extract::Data<GlobalContext<D>>,
@@ -272,7 +270,6 @@ pub struct ResetPasswordResponse {
     )
 )]
 #[tracing::instrument(name = "auth.reset_password", skip_all)]
-/// Replaces the password associated with a valid, unexpired reset token.
 pub async fn reset_password<D>(
     global_ctx: extract::Data<GlobalContext<D>>,
     plugin_ctx: extract::Data<AuthPluginContext>,

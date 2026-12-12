@@ -36,7 +36,6 @@ pub struct VerifyPasswordRequest {
     )
 )]
 #[tracing::instrument(name = "auth.verify_password", skip_all)]
-/// Verifies the authenticated user's current password.
 pub async fn verify_password<D>(
     req: HttpRequest,
     global_ctx: extract::Data<GlobalContext<D>>,
@@ -116,7 +115,6 @@ pub struct ChangePasswordRequest {
     )
 )]
 #[tracing::instrument(name = "auth.change_password", skip_all)]
-/// Changes the authenticated user's existing password.
 pub async fn change_password<D>(
     req: HttpRequest,
     global_ctx: extract::Data<GlobalContext<D>>,
@@ -218,7 +216,6 @@ pub struct SetPasswordRequest {
     )
 )]
 #[tracing::instrument(name = "auth.set_password", skip_all)]
-/// Sets a password for an authenticated user who doesn't already have one.
 pub async fn set_password<D>(
     req: HttpRequest,
     global_ctx: extract::Data<GlobalContext<D>>,

@@ -13,8 +13,6 @@ use crate::auth::{
     utils::{create_provider_logout_url, resolve_callback_url},
 };
 
-// -------------------- Sign Out --------------------
-
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SignOutRequest {

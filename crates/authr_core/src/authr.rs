@@ -1,6 +1,6 @@
 use std::{collections::HashSet, sync::Arc};
 
-use uniroute::{HttpResponse, Router, UnirouteError};
+use uniroute::{HttpResponse, OpenApiConfig, Router, UnirouteError};
 
 use crate::{
     GlobalContext,
@@ -8,7 +8,7 @@ use crate::{
     crypto::create_argon,
     database::AuthrDatabase,
     error::AuthrError,
-    middleware,
+    middleware::{self, RateLimiter},
     plugin::{Plugin, PluginContext},
 };
 
@@ -85,9 +85,17 @@ where
 
         // ----- Create Router
         let mut router = Router::new()
-            .middleware(middleware::csrf_protection)
+            .app_data(RateLimiter::new(
+                config.rate_limit.clone(),
+                config.base_path.clone(),
+            ))
+            .openapi_config(OpenApiConfig {
+                title: config.app_name.clone(),
+                ..OpenApiConfig::default()
+            })
+            .middleware(middleware::csrf_protection::<P>)
             .middleware(middleware::rate_limit)
-            .middleware(middleware::request_origin)
+            .middleware(middleware::request_origin::<P>)
             .on_error(|error, _request| async move {
                 match error {
                     UnirouteError::Extractor(_) => HttpResponse::BadRequest()
