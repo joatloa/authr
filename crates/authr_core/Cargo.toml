@@ -1,16 +1,17 @@
 [package]
 name = "authr_core"
-version = "0.3.1"
+version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
 authors.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Core plugin, configuration, database, and router infrastructure for authr."
-readme = "./README.md"
-exclude = [
-    "/tests/**"
-]
+documentation = "https://docs.rs/authr_core"
+description = "Core plugin system, configuration, shared database wrapper, cryptography and HTTP middleware for authr."
+readme = "README.md"
+keywords = ["authentication", "auth", "security", "plugin", "csrf"]
+categories = ["authentication", "web-programming", "cryptography"]
+exclude = ["/tests/**"]
 
 [dependencies]
 # Async
@@ -26,13 +27,15 @@ hkdf = { workspace = true }
 chacha20poly1305 = { workspace = true }
 base64 = { workspace = true }
 
+# HTTP
+uniroute = { workspace = true }
+
 # Utilities
 chrono = { workspace = true }
+serde_json = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
 url = { workspace = true }
-uniroute = { workspace = true }
-serde_json = { workspace = true }
 
 [package.metadata.workspaces]
 independent = true

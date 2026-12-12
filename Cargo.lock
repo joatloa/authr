@@ -130,8 +130,6 @@ dependencies = [
  "async-trait",
  "authr",
  "chrono",
- "sqlx",
- "tokio",
  "tracing",
  "tracing-subscriber",
  "uniroute",
@@ -308,22 +306,16 @@ checksum = "1505bd5d3d116872e7271a6d4e16d81d0c8570876c8de68093a09ac269d8aac0"
 
 [[package]]
 name = "authr"
-version = "0.3.1"
+version = "0.1.0"
 dependencies = [
- "actix-web",
  "authr_core",
  "authr_oauth",
  "authr_plugins",
- "chrono",
- "serde_json",
- "tokio",
- "uniroute",
- "uuid",
 ]
 
 [[package]]
 name = "authr_core"
-version = "0.3.1"
+version = "0.1.0"
 dependencies = [
  "argon2",
  "async-trait",
@@ -344,7 +336,7 @@ dependencies = [
 
 [[package]]
 name = "authr_oauth"
-version = "0.1.2"
+version = "0.1.0"
 dependencies = [
  "async-trait",
  "oauth2",

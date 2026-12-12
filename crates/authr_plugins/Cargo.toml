@@ -6,7 +6,12 @@ rust-version.workspace = true
 authors.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Authentication plugins for authr."
+documentation = "https://docs.rs/authr_plugins"
+description = "Authentication plugin for authr: email/password, social sign-in, sessions and account management on MySQL, PostgreSQL or SQLite."
+readme = "README.md"
+keywords = ["authentication", "auth", "sqlx", "session", "oauth"]
+categories = ["authentication", "web-programming", "database"]
+exclude = ["tests/**"]
 
 [dependencies]
 
@@ -14,9 +19,8 @@ description = "Authentication plugins for authr."
 authr_core = { workspace = true }
 authr_oauth = { workspace = true }
 
-# Async Runtime
+# Async
 async-trait = { workspace = true }
-tokio = { workspace = true }
 
 # HTTP
 uniroute = { workspace = true }
@@ -55,26 +59,23 @@ tracing = { workspace = true }
 paste = { workspace = true }
 
 [dev-dependencies]
-
-# Async Runtime
-tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
-
-# HTTP Client
+async-trait = { workspace = true }
+mockito = { workspace = true }
 reqwest = { workspace = true }
-
-# Logging & Diagnostics
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 tracing-subscriber = { workspace = true }
 
-# Testing
-mockito = { workspace = true }
-
 [features]
+# Pick the backend(s) you need. SQLite is the default.
 default = ["sqlite"]
 mysql = ["sqlx/mysql"]
 postgres = ["sqlx/postgres"]
 sqlite = ["sqlx/sqlite"]
 
-# ----- Auth Tests
+[package.metadata.workspaces]
+independent = true
+
+# ----- Auth plugin tests
 
 [[test]]
 name = "auth_plugin_account"

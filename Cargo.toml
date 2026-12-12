@@ -18,12 +18,14 @@ repository = "https://github.com/joatloa/authr"
 [workspace.dependencies]
 
 # Internal Crates
-authr_core = { path = "crates/authr_core", version = "0.3.1" }
-authr_oauth = { path = "crates/authr_oauth", version = "0.1.2" }
-authr_plugins = { path = "crates/authr_plugins", version = "0.1.0" }
+authr_core = { path = "crates/authr_core", version = "0.1.0" }
+authr_oauth = { path = "crates/authr_oauth", version = "0.1.0" }
+# Database backends are selected through each crate's own features, so the
+# default `sqlite` backend must not be forced on every dependent.
+authr_plugins = { path = "crates/authr_plugins", version = "0.1.0", default-features = false }
 
 # Async Runtime
-tokio = { version = "1", features = ["sync"] }
+tokio = "1"
 async-trait = "0.1"
 
 # HTTP
@@ -32,6 +34,9 @@ actix-web = "4"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 
 # Database
+# No driver is enabled here on purpose: workspace-level features are always
+# on, which would compile MySQL, PostgreSQL and SQLite for everyone.
+# `authr_plugins` enables `sqlx/<driver>` through its own features.
 sqlx = { version = "0.8", default-features = false, features = [
     "runtime-tokio",
     "tls-rustls",
@@ -40,9 +45,6 @@ sqlx = { version = "0.8", default-features = false, features = [
     "derive",
     "migrate",
     "macros",
-    "postgres",
-    "mysql",
-    "sqlite",
 ] }
 
 # Serialization

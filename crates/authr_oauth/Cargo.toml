@@ -1,16 +1,17 @@
 [package]
 name = "authr_oauth"
-version = "0.1.2"
+version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
 authors.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "OAuth 2.0 and OpenID Connect integrations for authr."
-readme = "./README.md"
-exclude = [
-    "/tests/**"
-]
+documentation = "https://docs.rs/authr_oauth"
+description = "OAuth 2.0 and OpenID Connect clients and provider abstractions for authr."
+readme = "README.md"
+keywords = ["oauth2", "oidc", "openid-connect", "authentication", "pkce"]
+categories = ["authentication", "web-programming"]
+exclude = ["/tests/**"]
 
 [dependencies]
 # OAuth
