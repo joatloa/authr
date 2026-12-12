@@ -1,69 +1,58 @@
-mod authentication;
 mod base_url;
-mod integrations;
-mod security;
+mod rate_limit;
 mod trusted_origin;
 
-pub use authentication::*;
-pub use base_url::*;
-pub use integrations::*;
-pub use security::*;
-pub use trusted_origin::*;
+use std::collections::HashSet;
 
-// -------------------- Authr Config --------------------
+pub use base_url::BaseUrl;
+use chrono::Duration;
+pub use rate_limit::{RateLimitConfig, RateLimitRule};
+pub use trusted_origin::TrustedOrigins;
 
-use authr_oauth::SocialProviders;
+use crate::AuthrError;
 
-use crate::error::AuthrCoreError;
-
+#[derive(Debug, Clone)]
 pub struct AuthrConfig {
     // ----- General
     pub app_name: String,
+
     pub base_url: BaseUrl,
     pub base_path: String,
-    pub trusted_origins: TrustedOrigins,
 
     // ----- Cryptography
     pub secret: String,
 
-    // ----- Authentication
-    pub authentication: AuthenticationConfig,
-    pub social_providers: SocialProviders,
-
     // ----- Security
-    pub security: SecurityConfig,
+    pub rate_limit: RateLimitConfig,
+    pub trusted_origins: TrustedOrigins,
 }
 
 impl AuthrConfig {
-    pub fn new(
-        app_name: impl Into<String>,
-        base_url: impl Into<BaseUrl>,
-        secret: impl Into<String>,
-    ) -> Self {
-        Self {
-            app_name: app_name.into(),
-            base_url: base_url.into(),
-            base_path: "/api/auth".into(),
-            trusted_origins: TrustedOrigins::default(),
-
-            secret: secret.into(),
-
-            authentication: AuthenticationConfig::default(),
-            social_providers: SocialProviders::default(),
-
-            security: SecurityConfig::default(),
-        }
+    /// Checks whether an HTTP(S) origin is trusted by the configured base URL
+    /// or the additional trusted-origin list.
+    pub fn is_origin_allowed(&self, origin: &str) -> bool {
+        self.base_url.is_origin_allowed(origin) || self.trusted_origins.is_origin_allowed(origin)
     }
-    pub fn validate(&self) -> Result<(), AuthrCoreError> {
-        let invalid = |message| AuthrCoreError::InvalidConfiguration(message);
+
+    /// Checks whether a callback URL is trusted.
+    pub fn is_callback_allowed(&self, callback: &str) -> bool {
+        if callback.starts_with('/') {
+            return self.trusted_origins.is_callback_allowed(callback);
+        }
+
+        self.base_url.is_allowed(callback) || self.trusted_origins.is_callback_allowed(callback)
+    }
+
+    pub fn validate(&self) -> Result<(), AuthrError> {
+        let invalid = |message| AuthrError::InvalidConfiguration(message);
 
         // ----- General
         if self.app_name.trim().is_empty() {
             return Err(invalid("application name cannot be empty"));
         }
 
-        if self.secret.len() < 32 {
-            return Err(invalid("secret must contain at least 32 bytes"));
+        if self.secret.as_bytes().len() < 32 {
+            return Err(invalid("secret must be at least 32 bytes long"));
         }
 
         if !self.base_path.starts_with('/')
@@ -82,37 +71,52 @@ impl AuthrConfig {
         // ----- Trusted Origins
         self.trusted_origins.validate().map_err(invalid)?;
 
-        // ----- Authentication
-        self.authentication.validate()?;
+        // ----- Rate limiting
+        let rate_limit = &self.rate_limit;
 
-        // ----- General
-        self.security.validate()?;
+        if rate_limit.enabled {
+            if rate_limit.window <= Duration::zero() {
+                return Err(invalid("rate limit window must be positive"));
+            }
 
-        // ----- Trusted providers
-        if self
-            .security
-            .account
-            .trusted_providers
-            .iter()
-            .any(|id| id.trim().is_empty())
-        {
-            return Err(invalid("trusted provider identifiers cannot be empty"));
+            if rate_limit.max == 0 {
+                return Err(invalid("rate limit maximum must be greater than zero"));
+            }
+        }
+
+        // Custom rate limits
+        let mut normalized_paths = HashSet::new();
+
+        for (path, rule) in &rate_limit.custom_rules {
+            if !path.starts_with('/')
+                || path.contains('?')
+                || path.contains('#')
+                || path.contains("//")
+            {
+                return Err(invalid(
+                    "custom rate-limit paths must be absolute URL paths without query strings or fragments",
+                ));
+            }
+
+            let normalized_path = path.trim_end_matches('/');
+
+            if normalized_path.is_empty() || !normalized_paths.insert(normalized_path) {
+                return Err(invalid(
+                    "custom rate-limit paths must be unique after normalization",
+                ));
+            }
+
+            if rule.window <= Duration::zero() {
+                return Err(invalid("custom rate-limit windows must be positive"));
+            }
+
+            if rule.max == 0 {
+                return Err(invalid(
+                    "custom rate-limit maximums must be greater than zero",
+                ));
+            }
         }
 
         Ok(())
-    }
-
-    /// Checks whether an HTTP(S) origin is trusted.
-    pub fn is_origin_allowed(&self, origin: &str) -> bool {
-        self.base_url.is_origin_allowed(origin) || self.trusted_origins.is_origin_allowed(origin)
-    }
-
-    /// Checks whether a callback URL is trusted.
-    pub fn is_callback_allowed(&self, callback: &str) -> bool {
-        if callback.starts_with('/') {
-            return self.trusted_origins.is_callback_allowed(callback);
-        }
-
-        self.base_url.is_allowed(callback) || self.trusted_origins.is_callback_allowed(callback)
     }
 }

@@ -2,12 +2,9 @@
 resolver = "2"
 members = [
     "crates/authr",
-    "crates/authr_common",
     "crates/authr_core",
-    "crates/authr_database",
-    "crates/authr_http",
     "crates/authr_oauth",
-    "examples/mysql",
+    "crates/authr_plugins",
 ]
 
 [workspace.package]
@@ -18,22 +15,34 @@ license = "MIT"
 repository = "https://github.com/joatloa/authr"
 
 [workspace.dependencies]
-# Internal crates
+
+# Internal Crates
 authr_core = { path = "crates/authr_core", version = "0.3.1" }
-authr_common = { path = "crates/authr_common", version = "0.1.1" }
-authr_database = { path = "crates/authr_database", version = "0.1.2", default-features = false }
-authr_http = { path = "crates/authr_http", version = "0.3.1" }
 authr_oauth = { path = "crates/authr_oauth", version = "0.1.2" }
+authr_plugins = { path = "crates/authr_plugins", version = "0.1.0" }
 
-# Database
-diesel = { version = "2.4.0", default-features = false, features = ["chrono"] }
-diesel_async = { package = "diesel-async", version = "0.10.0", default-features = false }
-diesel_migrations = "2.4.0"
-redb = "4.5"
-
-# Async
+# Async Runtime
 tokio = { version = "1", features = ["sync"] }
 async-trait = "0.1"
+
+# HTTP
+uniroute = "0.2.8"
+actix-web = "4"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+
+# Database
+sqlx = { version = "0.8", default-features = false, features = [
+    "runtime-tokio",
+    "tls-rustls",
+    "chrono",
+    "uuid",
+    "derive",
+    "migrate",
+    "macros",
+    "postgres",
+    "mysql",
+    "sqlite",
+] }
 
 # Serialization
 serde = { version = "1", features = ["derive"] }
@@ -41,36 +50,39 @@ serde_json = "1"
 
 # Cryptography
 argon2 = "0.5"
-rand = "0.8"
+chacha20poly1305 = "0.10"
 hmac = "0.13"
+hkdf = "0.13"
+rand = "0.8"
 sha2 = "0.11.1"
 base64 = "0.22"
-hkdf = "0.13"
-chacha20poly1305 = "0.10"
 
-# HTTP client
-uniroute = "0.2.5"
-actix-web = "4"
-
-# Database client
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
-mockito = "1"
-
-# OAuth / OIDC
+# OAuth / OpenID Connect
 oauth2 = "5"
 openidconnect = "~4.0.1"
 
 # Identifiers
 uuid = { version = "1", features = ["v4", "serde"] }
 
-# Utilities
+# API Documentation
+utoipa = { version = "6", features = ["chrono", "uuid"] }
+
+# Date, Time & URLs
 chrono = { version = "0.4", features = ["serde"] }
 url = { version = "2.5", features = ["serde"] }
-email_address = "0.2.9"
-thiserror = "2"
-tracing = "0.1.44"
-dotenvy = "0.15"
 
-# Development
-tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-criterion = { version = "0.7", features = ["async_tokio"] }
+# Validation
+email_address = "0.2.9"
+
+# Error Handling
+thiserror = "2"
+
+# Logging & Diagnostics
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+
+# Macros
+paste = "1.0.15"
+
+# Testing
+mockito = "1"

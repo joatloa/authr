@@ -1,19 +1,16 @@
 # authr
 
-**A modular authentication library for Rust applications.**
-
-`authr` is a Rust authentication library designed to provide the building blocks for authentication without tying the core authentication logic to a web framework or a specific database.
+**A plugin-based authentication library for Rust applications.**
 
 The project is split into focused crates:
 
-| Crate              | Responsibility                                                                           |
-| ------------------ | ---------------------------------------------------------------------------------------- |
-| `authr`            | Convenience facade                                                                       |
-| `authr_common`     | Shared domain types                                                                      |
-| `authr_core`       | Configuration, runtime context, cryptography, storage abstraction, and database contract |
-| `authr_oauth`      | OAuth 2.0 and OpenID Connect clients and provider abstractions                           |
-| `authr_database`   | Database implementations                                                                 |
-| `authr_http`       | Uniroute handlers, routes, cookies, and middleware                                      |
+| Crate | Responsibility |
+| --- | --- |
+| `authr` | Public facade |
+| `authr_common` | Shared domain types |
+| `authr_core` | Global configuration, database wrapper, plugin architecture, and cryptography |
+| `authr_plugins` | Authentication plugin and Diesel database adapter |
+| `authr_oauth` | OAuth 2.0 and OpenID Connect clients and provider abstractions |
 
 The HTTP API is backend-independent through Uniroute. Choose a Uniroute server adapter in your application; Authr does not start or configure the host server.
 
@@ -55,7 +52,6 @@ The HTTP API is backend-independent through Uniroute. Choose a Uniroute server a
 
 ### Database support
 
-- In-memory `redb` backend for development and testing.
 - Diesel-backed MySQL, PostgreSQL, and SQLite backends.
 - Database migrations for the SQL backends.
 
@@ -63,7 +59,7 @@ The HTTP API is backend-independent through Uniroute. Choose a Uniroute server a
 
 Add the facade crate to your `Cargo.toml`.
 
-The default features enable the backend-independent HTTP API and the in-memory `redb` backend:
+The default features enable the authentication plugin and SQLite Diesel backend:
 
 ```toml
 [dependencies]
@@ -72,7 +68,7 @@ authr = "0.3"
 
 ### Choosing a database backend
 
-Disable default features when selecting a Diesel backend. Enable `http` for Authr's HTTP API and the database feature you want:
+Disable default features when selecting a database backend:
 
 ```toml
 # MySQL
@@ -85,31 +81,35 @@ authr = { version = "0.3", default-features = false, features = ["http", "postgr
 authr = { version = "0.3", default-features = false, features = ["http", "sqlite"] }
 ```
 
-The `redb` backend is enabled by default. It is an in-memory backend and is best suited to development, tests, and benchmarks rather than durable application data.
-
 ## Quick start
 
 This example hosts Authr's Uniroute router with Actix Web. The host framework and its Uniroute adapter are application dependencies:
 
 ```rust
-use std::{error::Error, sync::Arc};
+use std::error::Error;
 
 use actix_web::{web, App, HttpServer};
 use uniroute::adapters::actix_adapter;
 use authr::{
+    Authr,
     core::config::AuthrConfig,
-    core::context::AuthrContext,
-    database::redb::RedbDatabase,
-    http::router,
+    core::database::AuthrDatabase,
+    plugins::auth::{AuthPlugin, AuthPluginConfig, database::diesel::DieselDatabase},
 };
 
 #[actix_web::main]
 async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
     let secret = std::env::var("AUTHR_SECRET")?;
     let config = AuthrConfig::new("My Application", "http://127.0.0.1:6767", secret);
-    let database = Arc::new(RedbDatabase::new()?);
-    let context = AuthrContext::new(database, config).await?;
-    let authr_router = web::Data::new(router::create_router(context));
+    let diesel = DieselDatabase::from_url("sqlite://authr.db").await?;
+    let database = AuthrDatabase::from_database(diesel, &secret);
+    let authr = Authr::builder()
+        .config(config)
+        .database(database)
+        .plugin(AuthPlugin::new(AuthPluginConfig::default()))
+        .build()
+        .await?;
+    let authr_router = web::Data::new(authr.into_router());
 
     HttpServer::new(move || {
         App::new()
@@ -126,22 +126,23 @@ async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
 
 Add `actix-web` and `uniroute` with its `actix` feature to your application's dependencies for this example. Set `AUTHR_SECRET` to a secret containing at least 32 bytes. For production deployments, use a securely generated secret and a persistent database backend.
 
-The example above uses `redb`. For a SQL backend, initialize the selected adapter and pass it to `AuthrContext::new` in the same way:
+For other database URLs, initialize the selected Diesel feature and wrap it in `AuthrDatabase`:
 
 ```rust
-use std::sync::Arc;
-
 use authr::{
     core::config::AuthrConfig,
-    core::context::AuthrContext,
-    database::diesel::DieselDatabase,
+    core::database::AuthrDatabase,
+    plugins::auth::{
+        AuthPlugin, AuthPluginConfig,
+        database::diesel::DieselDatabase,
+    },
 };
 
 // Inside an async function:
 let config = AuthrConfig::new("My Application", base_url, secret);
-let database = Arc::new(DieselDatabase::from_url(&database_url).await?);
-let context = AuthrContext::new(database, config).await?;
-let authr_router = authr::http::router::create_router(context);
+let diesel = DieselDatabase::from_url(&database_url).await?;
+let database = AuthrDatabase::from_database(diesel, &secret);
+let plugin = AuthPlugin::new(AuthPluginConfig::default());
 ```
 
 Mount the returned router using the Uniroute adapter for your chosen server. The adapter's available request metadata determines what client connection details can be used by middleware; do not trust forwarded client-IP headers unless your host validates them.
@@ -150,26 +151,24 @@ For more examples, see the [examples directory](./examples).
 
 ## Configuration
 
-Create an `AuthrConfig` with:
+Global settings belong to `AuthrConfig`; authentication-specific settings belong to `AuthPluginConfig`:
 
 ```rust
-let config = AuthrConfig::new(
-    "My Application",
-    "https://example.com",
-    secret,
-);
+let global_config = AuthrConfig::new("My Application", "https://example.com", secret);
+let auth_config = AuthPluginConfig::default();
 ```
 
-The default authentication route prefix is `/api/auth`. The configuration exposes settings for:
+The default authentication route prefix is `/api/auth`. `AuthPluginConfig` exposes settings for:
 
 - Email and password authentication, including password length limits, sign-up behavior, email-verification requirements, and password-reset token lifetime.
 - Email verification, including token lifetime, automatic sign-in after verification, and whether verification messages are sent on sign-up or sign-in.
 - Email changes, including whether unverified users can update their email without verification.
 - Sessions, including expiration, refresh age, and freshness requirements.
-- Account linking, including implicit linking, trusted providers, unlinking policy, and OAuth token encryption.
 - User account deletion and its verification-token lifetime.
 - Global and custom HTTP rate limits.
 - Social authentication providers.
+
+Global settings (`app_name`, `base_url`, `base_path`, `trusted_origins`, and `secret`) belong to `AuthrConfig`. Authentication-specific settings (authentication flows, social providers, and security policies) belong to `AuthPluginConfig`. OAuth tokens and verification values are persisted without Authr-managed encryption; session tokens and verification identifiers are hashed before persistence.
 
 Email delivery is application-integrated. Implement the relevant sender trait and configure it for the feature you enable; Authr does not require a particular email provider.
 
@@ -213,11 +212,10 @@ Routes that operate on an existing user account require an authenticated session
 
 ## Using the crates independently
 
-The facade is optional. Applications can depend on individual crates when they need more control over integration:
+The facade is optional. Applications can depend on individual crates when they need more control:
 
-- Use `authr_core` for configuration, runtime context, cryptography, storage, and the `AuthDatabase` contract.
-- Use `authr_database` for the supplied database adapters.
-- Use `authr_http` when integrating the handlers and middleware into an existing Actix Web application.
+- Use `authr_core` for global configuration, `AuthrDatabase`, plugin registration, and cryptography.
+- Use `authr_plugins::auth` for the authentication plugin, Diesel adapter, handlers, and middleware.
 - Use `authr_oauth` to work directly with the OAuth 2.0 and OpenID Connect abstractions.
 
 ## Future features

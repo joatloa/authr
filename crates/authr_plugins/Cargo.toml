@@ -1,0 +1,101 @@
+[package]
+name = "authr_plugins"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Authentication plugins for authr."
+
+[dependencies]
+
+# Internal Crates
+authr_core = { workspace = true }
+authr_oauth = { workspace = true }
+
+# Async Runtime
+async-trait = { workspace = true }
+tokio = { workspace = true }
+
+# HTTP
+uniroute = { workspace = true }
+
+# Database
+sqlx = { workspace = true }
+
+# Serialization
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+# Cryptography
+argon2 = { workspace = true }
+rand = { workspace = true }
+
+# OAuth / Identifiers
+uuid = { workspace = true }
+url = { workspace = true }
+
+# Date & Time
+chrono = { workspace = true }
+
+# Validation
+email_address = { workspace = true }
+
+# API Documentation
+utoipa = { workspace = true }
+
+# Error Handling
+thiserror = { workspace = true }
+
+# Logging & Diagnostics
+tracing = { workspace = true }
+
+# Macros
+paste = { workspace = true }
+
+[dev-dependencies]
+
+# Async Runtime
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+
+# HTTP Client
+reqwest = { workspace = true }
+
+# Logging & Diagnostics
+tracing-subscriber = { workspace = true }
+
+# Testing
+mockito = { workspace = true }
+
+[features]
+default = ["sqlite"]
+mysql = ["sqlx/mysql"]
+postgres = ["sqlx/postgres"]
+sqlite = ["sqlx/sqlite"]
+
+# ----- Auth Tests
+
+[[test]]
+name = "auth_plugin_account"
+path = "tests/auth_plugin/account.rs"
+
+[[test]]
+name = "auth_plugin_auth"
+path = "tests/auth_plugin/auth.rs"
+
+[[test]]
+name = "auth_plugin_email"
+path = "tests/auth_plugin/email.rs"
+
+[[test]]
+name = "auth_plugin_password"
+path = "tests/auth_plugin/password.rs"
+
+[[test]]
+name = "auth_plugin_session"
+path = "tests/auth_plugin/session.rs"
+
+[[test]]
+name = "auth_plugin_user"
+path = "tests/auth_plugin/user.rs"

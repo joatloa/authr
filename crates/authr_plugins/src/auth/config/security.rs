@@ -1,0 +1,152 @@
+use std::{collections::HashSet, sync::Arc};
+
+use chrono::Duration;
+
+use authr_core::AuthrError;
+
+use crate::auth::config::DeleteAccountVerificationSender;
+
+#[derive(Debug, Clone)]
+pub struct SecurityConfig {
+    pub account: AccountConfig,
+    pub delete_user: DeleteUserConfig,
+    pub session: SessionConfig,
+}
+
+impl Default for SecurityConfig {
+    fn default() -> Self {
+        Self {
+            account: AccountConfig::default(),
+            delete_user: DeleteUserConfig::default(),
+            session: SessionConfig::default(),
+        }
+    }
+}
+
+impl SecurityConfig {
+    pub fn validate(&self) -> Result<(), AuthrError> {
+        let invalid = |message| AuthrError::InvalidConfiguration(message);
+
+        // ----- Account deletion
+        let delete_user = &self.delete_user;
+
+        if delete_user.token_expires_in <= Duration::zero() {
+            return Err(invalid("account deletion token lifetime must be positive"));
+        }
+
+        // ----- Sessions
+        let session = &self.session;
+
+        if session.expires_in < Duration::zero() {
+            return Err(invalid("session lifetime cannot be negative"));
+        }
+
+        if session.update_age < Duration::zero() {
+            return Err(invalid("session update age cannot be negative"));
+        }
+
+        if session.fresh_age < Duration::zero() {
+            return Err(invalid("session fresh age cannot be negative"));
+        }
+
+        Ok(())
+    }
+}
+
+// -------------------- AccountConfig --------------------
+
+#[derive(Debug, Clone)]
+pub struct AccountConfig {
+    /// Whether account linking is enabled.
+    pub linking_enabled: bool,
+
+    /// Whether accounts can be linked implicitly during sign-in.
+    pub disable_implicit_linking: bool,
+
+    /// Whether the existing local user's email must be verified
+    /// before implicit linking can use a provider's verified email.
+    pub require_local_email_verified: bool,
+
+    /// Whether accounts with different email addresses can be linked.
+    pub allow_different_emails: bool,
+
+    /// Whether users can unlink their last authentication account.
+    pub allow_unlinking_all: bool,
+
+    /// Whether provider account information is refreshed during sign-in.
+    pub update_account_on_sign_in: bool,
+
+    /// Whether provider profile information is copied to the local user
+    /// when linking an account.
+    pub update_user_info_on_link: bool,
+
+    /// Providers trusted for implicit account linking.
+    pub trusted_providers: HashSet<String>,
+}
+
+impl Default for AccountConfig {
+    fn default() -> Self {
+        Self {
+            linking_enabled: true,
+            disable_implicit_linking: true,
+            require_local_email_verified: true,
+            allow_different_emails: false,
+            allow_unlinking_all: false,
+            update_account_on_sign_in: true,
+            update_user_info_on_link: false,
+            trusted_providers: HashSet::new(),
+        }
+    }
+}
+
+// -------------------- DeleteUserConfig --------------------
+
+#[derive(Debug, Clone)]
+pub struct DeleteUserConfig {
+    /// Whether users can delete their accounts.
+    pub enabled: bool,
+
+    /// Integration for sending account deletion verification emails.
+    pub sender: Option<Arc<dyn DeleteAccountVerificationSender>>,
+
+    /// Lifetime of account deletion verification tokens.
+    pub token_expires_in: Duration,
+}
+
+impl Default for DeleteUserConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            sender: None,
+            token_expires_in: Duration::days(1),
+        }
+    }
+}
+
+// -------------------- SessionConfig --------------------
+
+#[derive(Debug, Clone)]
+pub struct SessionConfig {
+    /// Default session lifetime.
+    pub expires_in: Duration,
+
+    /// How often a session can be refreshed.
+    pub update_age: Duration,
+
+    /// Whether session refresh is disabled.
+    pub disable_refresh: bool,
+
+    /// Age at which a session is considered fresh.
+    pub fresh_age: Duration,
+}
+
+impl Default for SessionConfig {
+    fn default() -> Self {
+        Self {
+            expires_in: Duration::days(7),
+            update_age: Duration::days(1),
+            disable_refresh: false,
+            fresh_age: Duration::minutes(5),
+        }
+    }
+}

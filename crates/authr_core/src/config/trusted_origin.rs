@@ -10,23 +10,14 @@ pub struct TrustedOrigins {
 }
 
 impl TrustedOrigins {
-    /// Validates all configured trusted origins.
-    pub fn validate(&self) -> Result<(), &'static str> {
-        for origin in &self.origins {
-            let Ok(url) = Url::parse(origin) else {
-                return Err("trusted origin is invalid");
-            };
-
-            if !Self::is_valid_http_url(&url)
-                || url.path() != "/"
-                || url.query().is_some()
-                || url.fragment().is_some()
-            {
-                return Err("trusted origin must be an HTTP or HTTPS origin without a path");
-            }
+    pub fn new<I, S>(origins: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        Self {
+            origins: origins.into_iter().map(Into::into).collect(),
         }
-
-        Ok(())
     }
 
     /// Checks whether an HTTP(S) origin matches a configured trusted origin.
@@ -62,6 +53,25 @@ impl TrustedOrigins {
         };
 
         Self::is_valid_http_url(&url) && self.is_origin_allowed(&url.origin().ascii_serialization())
+    }
+
+    /// Validates all configured trusted origins.
+    pub fn validate(&self) -> Result<(), &'static str> {
+        for origin in &self.origins {
+            let Ok(url) = Url::parse(origin) else {
+                return Err("trusted origin is invalid");
+            };
+
+            if !Self::is_valid_http_url(&url)
+                || url.path() != "/"
+                || url.query().is_some()
+                || url.fragment().is_some()
+            {
+                return Err("trusted origin must be an HTTP or HTTPS origin without a path");
+            }
+        }
+
+        Ok(())
     }
 
     // ----- Internal Helpers
