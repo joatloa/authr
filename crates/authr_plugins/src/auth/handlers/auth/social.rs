@@ -5,7 +5,7 @@ use uniroute::{HttpRequest, HttpResponse, extract, header, types::BoxBody};
 use url::Url;
 
 use authr_core::{
-    AuthrDatabase, GlobalContext, crypto::generate_random_token, middleware::get_request_origin,
+    AuthrConfig, AuthrPool, crypto::generate_random_token, middleware::get_request_origin,
 };
 use authr_oauth::{
     OAuthTransaction, PkceCodeVerifier, ProviderUser, TokenResponse, generate_pkce_pair,
@@ -79,35 +79,29 @@ pub struct SignInSocialResponse {
     ),
     err
 )]
-pub async fn sign_in_social<D>(
+pub async fn sign_in_social<P>(
     req: HttpRequest,
-    global_ctx: extract::Data<GlobalContext<D>>,
+    store: extract::Data<AuthrPool<P>>,
+    authr_cfg: extract::Data<AuthrConfig>,
     plugin_ctx: extract::Data<AuthPluginContext>,
     body: extract::Json<SignInSocialRequest>,
 ) -> Result<HttpResponse, ServerError>
 where
-    D: Send + Sync + 'static,
-    AuthrDatabase<D>: AuthDatabaseOperations,
+    P: Send + Sync + 'static,
+    AuthrPool<P>: AuthDatabaseOperations,
 {
     // ----- Parse request
     let body = body.into_inner();
 
     // ----- Get context
-    let store = &global_ctx.database;
     let config = &plugin_ctx.config;
 
     // ----- Resolve callback URLs
     let request_origin = get_request_origin(&req).ok_or(ServerError::InvalidRequestOrigin)?;
-    let callback_url = resolve_callback_url(
-        &global_ctx.config,
-        &request_origin,
-        body.callback_url.as_deref(),
-    )?;
-    let provider_callback_url = get_provider_callback_url(
-        &request_origin,
-        &global_ctx.config.base_path,
-        &body.provider,
-    )?;
+    let callback_url =
+        resolve_callback_url(&authr_cfg, &request_origin, body.callback_url.as_deref())?;
+    let provider_callback_url =
+        get_provider_callback_url(&request_origin, &authr_cfg.base_path, &body.provider)?;
 
     // ----- Initialize provider
     let provider = config
@@ -124,9 +118,7 @@ where
     let state = generate_random_token();
 
     let browser_binding_token = generate_random_token();
-    let browser_binding_hash = global_ctx
-        .database
-        .hash_session_token(&browser_binding_token);
+    let browser_binding_hash = store.hash_session_token(&browser_binding_token);
 
     let authorization_url = oauth
         .authorization_url_with_scopes(
@@ -247,16 +239,17 @@ pub struct OAuthLinkCallbackResponse {
     ),
     err
 )]
-pub async fn callback<D>(
+pub async fn callback<P>(
     req: HttpRequest,
     query: extract::Query<OAuthCallbackQuery>,
-    global_ctx: extract::Data<GlobalContext<D>>,
+    store: extract::Data<AuthrPool<P>>,
+    authr_cfg: extract::Data<AuthrConfig>,
     plugin_ctx: extract::Data<AuthPluginContext>,
     path: extract::Path<OAuthCallbackPath>,
 ) -> Result<HttpResponse, ServerError>
 where
-    D: Send + Sync + 'static,
-    AuthrDatabase<D>: AuthDatabaseOperations,
+    P: Send + Sync + 'static,
+    AuthrPool<P>: AuthDatabaseOperations,
 {
     // ----- Extract callback parameters
     let provider_id = path.into_inner().provider;
@@ -272,10 +265,10 @@ where
     let (ip_address, user_agent) = request_metadata(&req);
 
     let provider_callback_url =
-        get_provider_callback_url(&request_origin, &global_ctx.config.base_path, &provider_id)?;
+        get_provider_callback_url(&request_origin, &authr_cfg.base_path, &provider_id)?;
 
     // ----- Identify callback flow
-    let flow = identify_oauth_callback(&global_ctx, state).await?;
+    let flow = identify_oauth_callback(&store, state).await?;
 
     // ----- Extract browser-binding token
     let binding_cookie_name = oauth_binding_cookie_name(state);
@@ -288,7 +281,7 @@ where
     match flow {
         OAuthCallbackFlow::SignIn => {
             handle_oauth_callback(
-                &global_ctx,
+                &store,
                 &plugin_ctx,
                 &provider_id,
                 browser_binding_token.as_deref(),
@@ -301,7 +294,7 @@ where
         }
         OAuthCallbackFlow::LinkAccount => {
             handle_account_link_callback(
-                &global_ctx,
+                &store,
                 &plugin_ctx,
                 &provider_id,
                 browser_binding_token.as_deref(),
@@ -313,8 +306,8 @@ where
     }
 }
 
-async fn handle_oauth_callback<D>(
-    global_ctx: &GlobalContext<D>,
+async fn handle_oauth_callback<P>(
+    store: &AuthrPool<P>,
     plugin_ctx: &AuthPluginContext,
     provider_id: &str,
     browser_binding_token: Option<&str>,
@@ -324,15 +317,13 @@ async fn handle_oauth_callback<D>(
     user_agent: Option<String>,
 ) -> Result<HttpResponse<BoxBody>, ServerError>
 where
-    D: Send + Sync + 'static,
-    AuthrDatabase<D>: AuthDatabaseOperations,
+    P: Send + Sync + 'static,
+    AuthrPool<P>: AuthDatabaseOperations,
 {
     let state = query
         .state
         .as_deref()
         .ok_or(ServerError::InvalidCallbackUrl)?;
-
-    let store = &global_ctx.database;
 
     // ----- Load transaction
     let identifier = format!("{VERIFICATION_PREFIX_OAUTH}{state}");
@@ -357,11 +348,7 @@ where
     // ----- Validate browser binding
     let browser_binding_token =
         browser_binding_token.ok_or(ServerError::InvalidAccountLinkTransaction)?;
-    if global_ctx
-        .database
-        .hash_session_token(browser_binding_token)
-        != transaction.browser_binding_hash
-    {
+    if store.hash_session_token(browser_binding_token) != transaction.browser_binding_hash {
         return Err(ServerError::InvalidVerificationToken.into());
     }
 
@@ -568,7 +555,7 @@ where
     let session = store
         .create_session(
             Session::new(user.id, ip_address, user_agent),
-            session_lifetime(plugin_ctx.config.security.session.expires_in, true),
+            session_lifetime(&plugin_ctx.config, true),
         )
         .await?;
 
@@ -592,8 +579,8 @@ where
         }))
 }
 
-async fn handle_account_link_callback<D>(
-    global_ctx: &GlobalContext<D>,
+async fn handle_account_link_callback<P>(
+    store: &AuthrPool<P>,
     plugin_ctx: &AuthPluginContext,
     provider_id: &str,
     browser_binding_token: Option<&str>,
@@ -601,20 +588,17 @@ async fn handle_account_link_callback<D>(
     provider_callback_url: &Url,
 ) -> Result<HttpResponse<BoxBody>, ServerError>
 where
-    D: Send + Sync + 'static,
-    AuthrDatabase<D>: AuthDatabaseOperations,
+    P: Send + Sync + 'static,
+    AuthrPool<P>: AuthDatabaseOperations,
 {
+    let plugin_cfg = &plugin_ctx.config;
     let state = query
         .state
         .as_deref()
         .ok_or(ServerError::InvalidCallbackUrl)?;
 
-    // ----- Validate account-link transaction
-    let store = &global_ctx.database;
-    let config = &plugin_ctx.config;
-
     // ----- Check account-linking configuration
-    if !config.security.account.linking_enabled {
+    if !plugin_cfg.security.account.linking_enabled {
         return Err(ServerError::FeatureDisabled("Account linking").into());
     }
 
@@ -648,11 +632,7 @@ where
     // ----- Validate browser binding
     let browser_binding_token =
         browser_binding_token.ok_or(ServerError::InvalidAccountLinkTransaction)?;
-    if global_ctx
-        .database
-        .hash_session_token(browser_binding_token)
-        != transaction.browser_binding_hash
-    {
+    if store.hash_session_token(browser_binding_token) != transaction.browser_binding_hash {
         return Err(ServerError::InvalidAccountLinkTransaction.into());
     }
 
@@ -695,7 +675,7 @@ where
         .ok_or(ServerError::InvalidAccountLinkTransaction)?;
 
     // ----- Validate session and load user
-    validate_link_session(store, config, user_id, session_id).await?;
+    validate_link_session(store, plugin_cfg, user_id, session_id).await?;
 
     let user = store
         .find_user_by_id(&user_id.to_string())
@@ -787,7 +767,7 @@ where
     }
 
     if let Some(provider_email) = provider_user.email.as_deref()
-        && !config.security.account.allow_different_emails
+        && !plugin_cfg.security.account.allow_different_emails
         && !user
             .email
             .trim()
@@ -844,7 +824,7 @@ where
     };
 
     // ----- Update profile for newly linked accounts
-    if !is_existing && config.security.account.update_user_info_on_link {
+    if !is_existing && plugin_cfg.security.account.update_user_info_on_link {
         let mut updated_user = user;
 
         if let Some(name) = provider_user.name {
@@ -897,18 +877,17 @@ pub enum OAuthCallbackFlow {
     LinkAccount,
 }
 
-pub async fn identify_oauth_callback<D>(
-    global_ctx: &GlobalContext<D>,
+pub async fn identify_oauth_callback<P>(
+    store: &AuthrPool<P>,
     state: &str,
 ) -> Result<OAuthCallbackFlow, ServerError>
 where
-    D: Send + Sync + 'static,
-    AuthrDatabase<D>: AuthDatabaseOperations,
+    P: Send + Sync + 'static,
+    AuthrPool<P>: AuthDatabaseOperations,
 {
     let identifier = format!("oauth:{state}");
 
-    let verification = global_ctx
-        .database
+    let verification = store
         .find_verification_by_identifier(&identifier)
         .await?
         .ok_or(ServerError::InvalidVerificationToken)?;

@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use uniroute::{HttpRequest, HttpResponse, extract};
 use utoipa::ToSchema;
 
-use authr_core::{AuthrDatabase, GlobalContext};
+use authr_core::AuthrPool;
 
 use crate::auth::{
     AuthPluginContext, cookies::build_removal_session_cookie,
@@ -40,15 +40,15 @@ pub struct RevokeSessionRequest {
     skip_all,
     fields(has_token = !body.token.is_empty())
 )]
-pub async fn revoke_session<D>(
+pub async fn revoke_session<P>(
     req: HttpRequest,
-    global_ctx: extract::Data<GlobalContext<D>>,
+    store: extract::Data<AuthrPool<P>>,
     plugin_ctx: extract::Data<AuthPluginContext>,
     body: extract::Json<RevokeSessionRequest>,
 ) -> Result<HttpResponse, ServerError>
 where
-    D: Send + Sync + 'static,
-    AuthrDatabase<D>: AuthDatabaseOperations,
+    P: Send + Sync + 'static,
+    AuthrPool<P>: AuthDatabaseOperations,
 {
     // ----- Retrieve Authenticated Session
     let (user_id, session_token) = {
@@ -62,7 +62,6 @@ where
     };
 
     // ----- Validate Current Session
-    let store = &global_ctx.database;
     let current_session = store
         .find_session_by_token(&session_token)
         .await?
@@ -113,14 +112,14 @@ where
     )
 )]
 #[tracing::instrument(name = "auth.revoke_sessions", skip_all)]
-pub async fn revoke_sessions<D>(
+pub async fn revoke_sessions<P>(
     req: HttpRequest,
-    global_ctx: extract::Data<GlobalContext<D>>,
+    store: extract::Data<AuthrPool<P>>,
     plugin_ctx: extract::Data<AuthPluginContext>,
 ) -> Result<HttpResponse, ServerError>
 where
-    D: Send + Sync + 'static,
-    AuthrDatabase<D>: AuthDatabaseOperations,
+    P: Send + Sync + 'static,
+    AuthrPool<P>: AuthDatabaseOperations,
 {
     // ----- Retrieve Authenticated Session
     let (user_id, session_token) = {
@@ -134,7 +133,6 @@ where
     };
 
     // ----- Validate Current Session
-    let store = &global_ctx.database;
     let current_session = store
         .find_session_by_token(&session_token)
         .await?
@@ -168,14 +166,14 @@ where
     )
 )]
 #[tracing::instrument(name = "auth.revoke_other_sessions", skip_all)]
-pub async fn revoke_other_sessions<D>(
+pub async fn revoke_other_sessions<P>(
     req: HttpRequest,
-    global_ctx: extract::Data<GlobalContext<D>>,
+    store: extract::Data<AuthrPool<P>>,
     plugin_ctx: extract::Data<AuthPluginContext>,
 ) -> Result<HttpResponse, ServerError>
 where
-    D: Send + Sync + 'static,
-    AuthrDatabase<D>: AuthDatabaseOperations,
+    P: Send + Sync + 'static,
+    AuthrPool<P>: AuthDatabaseOperations,
 {
     // ----- Retrieve Authenticated Session
     let (user_id, session_token) = {
@@ -189,7 +187,6 @@ where
     };
 
     // ----- Validate Current Session
-    let store = &global_ctx.database;
     let current_session = store
         .find_session_by_token(&session_token)
         .await?

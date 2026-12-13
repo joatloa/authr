@@ -1,7 +1,6 @@
+use authr_core::AuthrPool;
 use chrono::{Duration, Utc};
 use uuid::Uuid;
-
-use authr_core::AuthrDatabase;
 
 use crate::{
     auth::{
@@ -16,11 +15,15 @@ use crate::{
 /// Returns the lifetime for a newly created session.
 ///
 /// When `remember_me` is disabled, the lifetime is capped at one day.
-pub fn session_lifetime(expires_in: Duration, remember_me: bool) -> Duration {
+pub fn session_lifetime(plugin_cfg: &AuthPluginConfig, remember_me: bool) -> Duration {
     if remember_me {
-        expires_in
+        plugin_cfg.security.session.expires_in
     } else {
-        expires_in.min(Duration::days(1))
+        plugin_cfg
+            .security
+            .session
+            .expires_in
+            .min(Duration::days(1))
     }
 }
 
@@ -29,15 +32,16 @@ pub fn session_lifetime(expires_in: Duration, remember_me: bool) -> Duration {
 /// Refreshes a session when its update age has elapsed.
 ///
 /// Returns `None` if the session no longer exists or has expired.
-pub async fn refresh_session<D>(
-    database: &D,
+pub async fn refresh_session<P>(
+    store: &AuthrPool<P>,
     mut session: Session,
     disable_refresh: bool,
     update_age: Duration,
     expires_in: Duration,
 ) -> Result<Option<(Session, bool)>, DatabaseOperationsError>
 where
-    D: AuthDatabaseOperations,
+    P: Send + Sync + 'static,
+    AuthrPool<P>: AuthDatabaseOperations,
 {
     let now = Utc::now();
 
@@ -58,7 +62,7 @@ where
     // ----- Update Session
     session.expires_at = now + expires_in;
 
-    let Some(updated) = database.update_session(session).await? else {
+    let Some(updated) = store.update_session(session).await? else {
         return Ok(None);
     };
 
@@ -73,8 +77,11 @@ pub fn is_session_fresh(session: &Session, fresh_age: Duration) -> bool {
 }
 
 /// A zero `fresh_age` disables freshness validation.
-pub fn ensure_fresh_session(cfg: &AuthPluginConfig, session: &Session) -> Result<(), ServerError> {
-    let fresh_age = cfg.security.session.fresh_age;
+pub fn ensure_fresh_session(
+    plugin_cfg: &AuthPluginConfig,
+    session: &Session,
+) -> Result<(), ServerError> {
+    let fresh_age = plugin_cfg.security.session.fresh_age;
 
     if fresh_age == Duration::zero() {
         return Ok(());
@@ -98,15 +105,15 @@ pub fn ensure_fresh_session(cfg: &AuthPluginConfig, session: &Session) -> Result
 /// - Match the specified session ID.
 /// - Not be expired.
 /// - Be within the configured session freshness window.
-pub async fn validate_link_session<D>(
-    store: &AuthrDatabase<D>,
-    config: &AuthPluginConfig,
+pub async fn validate_link_session<P>(
+    store: &AuthrPool<P>,
+    plugin_cfg: &AuthPluginConfig,
     user_id: Uuid,
     session_id: Uuid,
 ) -> Result<Session, ServerError>
 where
-    D: Send + Sync + 'static,
-    AuthrDatabase<D>: AuthDatabaseOperations,
+    P: Send + Sync + 'static,
+    AuthrPool<P>: AuthDatabaseOperations,
 {
     let now = Utc::now();
 
@@ -121,7 +128,7 @@ where
         return Err(ServerError::AccountLinkSessionInvalid.into());
     }
 
-    if session.created_at < now - config.security.session.fresh_age {
+    if session.created_at < now - plugin_cfg.security.session.fresh_age {
         return Err(ServerError::SessionNotFresh.into());
     }
 

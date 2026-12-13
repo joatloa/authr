@@ -4,7 +4,7 @@ use uniroute::{HttpRequest, HttpResponse, extract, header};
 use utoipa::ToSchema;
 
 use authr_core::{
-    AuthrDatabase, GlobalContext, crypto::generate_random_token, middleware::get_request_origin,
+    AuthrConfig, AuthrPool, crypto::generate_random_token, middleware::get_request_origin,
 };
 use authr_oauth::{OAuthLinkTransaction, OAuthTransaction, generate_pkce_pair};
 
@@ -69,18 +69,18 @@ pub struct LinkSocialAccountResponse {
     ),
     err
 )]
-pub async fn link_social_account<D>(
+pub async fn link_social_account<P>(
     req: HttpRequest,
-    global_ctx: extract::Data<GlobalContext<D>>,
+    store: extract::Data<AuthrPool<P>>,
+    authr_cfg: extract::Data<AuthrConfig>,
     plugin_ctx: extract::Data<AuthPluginContext>,
     body: extract::Json<LinkSocialAccountRequest>,
 ) -> Result<HttpResponse, ServerError>
 where
-    D: Send + Sync + 'static,
-    AuthrDatabase<D>: AuthDatabaseOperations,
+    P: Send + Sync + 'static,
+    AuthrPool<P>: AuthDatabaseOperations,
 {
     let config = &plugin_ctx.config;
-    let store = &global_ctx.database;
 
     // ----- Get authenticated user and session token
     let (user_id, session_id) = {
@@ -95,21 +95,15 @@ where
         return Err(ServerError::FeatureDisabled("Account linking").into());
     }
 
-    validate_link_session(store, &plugin_ctx.config, user_id, session_id).await?;
+    validate_link_session(&store, &plugin_ctx.config, user_id, session_id).await?;
 
     // ----- Resolve Callback URLs
     let request_origin = get_request_origin(&req).ok_or(ServerError::InvalidRequestOrigin)?;
-    let callback_url = resolve_callback_url(
-        &global_ctx.config,
-        &request_origin,
-        body.callback_url.as_deref(),
-    )?;
+    let callback_url =
+        resolve_callback_url(&authr_cfg, &request_origin, body.callback_url.as_deref())?;
 
-    let provider_callback_url = get_provider_callback_url(
-        &request_origin,
-        &global_ctx.config.base_path,
-        &body.provider,
-    )?;
+    let provider_callback_url =
+        get_provider_callback_url(&request_origin, &authr_cfg.base_path, &body.provider)?;
 
     // ----- Retrieve OAuth Provider
     let provider = config
@@ -130,9 +124,7 @@ where
     let nonce = provider.oidc_config().map(|_| generate_random_token());
 
     let browser_binding_token = generate_random_token();
-    let browser_binding_hash = global_ctx
-        .database
-        .hash_session_token(&browser_binding_token);
+    let browser_binding_hash = store.hash_session_token(&browser_binding_token);
 
     // ----- Build Authorization URL
     let authorization_url = if let Some(nonce) = nonce.as_deref() {
@@ -224,17 +216,16 @@ pub struct UnlinkAccountResponse {
     )
 )]
 #[tracing::instrument(name = "auth.unlink_account", skip_all, err)]
-pub async fn unlink_account<D>(
+pub async fn unlink_account<P>(
     req: HttpRequest,
-    global_ctx: extract::Data<GlobalContext<D>>,
+    store: extract::Data<AuthrPool<P>>,
     plugin_ctx: extract::Data<AuthPluginContext>,
     body: extract::Json<UnlinkAccountRequest>,
 ) -> Result<HttpResponse, ServerError>
 where
-    D: Send + Sync + 'static,
-    AuthrDatabase<D>: AuthDatabaseOperations,
+    P: Send + Sync + 'static,
+    AuthrPool<P>: AuthDatabaseOperations,
 {
-    let store = &global_ctx.database;
     let config = &plugin_ctx.config;
 
     // ----- Get authenticated user

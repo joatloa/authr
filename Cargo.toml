@@ -34,9 +34,6 @@ actix-web = "4"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 
 # Database
-# No driver is enabled here on purpose: workspace-level features are always
-# on, which would compile MySQL, PostgreSQL and SQLite for everyone.
-# `authr_plugins` enables `sqlx/<driver>` through its own features.
 sqlx = { version = "0.8", default-features = false, features = [
     "runtime-tokio",
     "tls-rustls",

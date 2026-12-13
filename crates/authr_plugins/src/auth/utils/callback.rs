@@ -3,7 +3,7 @@ use std::{collections::HashSet, str::FromStr};
 use url::Url;
 use uuid::Uuid;
 
-use authr_core::{AuthrDatabase, config::AuthrConfig};
+use authr_core::{AuthrPool, config::AuthrConfig};
 use authr_oauth::CoreIdToken;
 
 use crate::auth::{
@@ -17,7 +17,7 @@ use crate::auth::{
 ///
 /// Returns `None` when no callback URL is provided.
 pub fn resolve_callback_url(
-    cfg: &AuthrConfig,
+    authr_cfg: &AuthrConfig,
     request_origin: &str,
     callback_url: Option<&str>,
 ) -> Result<Option<String>, ServerError> {
@@ -26,7 +26,7 @@ pub fn resolve_callback_url(
     };
 
     // ----- Validate Callback URL
-    if !cfg.is_callback_allowed(callback_url) {
+    if !authr_cfg.is_callback_allowed(callback_url) {
         return Err(ServerError::InvalidCallbackUrl.into());
     }
 
@@ -34,7 +34,7 @@ pub fn resolve_callback_url(
     if callback_url.starts_with('/') {
         let origin = Url::parse(request_origin).map_err(|_| ServerError::InvalidRequestOrigin)?;
 
-        if !cfg.is_origin_allowed(&origin.origin().ascii_serialization()) {
+        if !authr_cfg.is_origin_allowed(&origin.origin().ascii_serialization()) {
             return Err(ServerError::InvalidRequestOrigin.into());
         }
 
@@ -191,16 +191,16 @@ pub fn get_provider_callback_url(
 /// Returns `None` when no linked provider supports RP-initiated logout,
 /// when no provider can generate a logout URL, or when linked accounts
 /// cannot be retrieved.
-pub async fn create_provider_logout_url<D>(
-    store: &AuthrDatabase<D>,
-    ctx: &AuthPluginContext,
+pub async fn create_provider_logout_url<P>(
+    store: &AuthrPool<P>,
+    plugin_ctx: &AuthPluginContext,
     user_id: Uuid,
     post_logout_redirect_uri: Option<&Url>,
     state: Option<&str>,
 ) -> Option<Url>
 where
-    D: Send + Sync + 'static,
-    AuthrDatabase<D>: AuthDatabaseOperations,
+    P: Send + Sync + 'static,
+    AuthrPool<P>: AuthDatabaseOperations,
 {
     // ----- Retrieve linked accounts
     let accounts = match store.find_accounts_by_user_id(&user_id.to_string()).await {
@@ -224,7 +224,7 @@ where
     // ----- Filter and sort OIDC accounts
     let mut accounts: Vec<_> = accounts
         .into_iter()
-        .filter(|account| ctx.oidc_client(&account.provider_id).is_some())
+        .filter(|account| plugin_ctx.oidc_client(&account.provider_id).is_some())
         .collect();
 
     accounts.sort_by_key(|account| std::cmp::Reverse(account.updated_at));
@@ -237,7 +237,7 @@ where
             continue;
         }
 
-        let Some(oidc_client) = ctx.oidc_client(&account.provider_id) else {
+        let Some(oidc_client) = plugin_ctx.oidc_client(&account.provider_id) else {
             continue;
         };
 

@@ -5,7 +5,7 @@ use uniroute::{HttpRequest, HttpResponse, extract, header};
 use url::Url;
 
 use authr_core::{
-    AuthrDatabase, GlobalContext, crypto::generate_random_token, middleware::get_request_origin,
+    AuthrConfig, AuthrPool, crypto::generate_random_token, middleware::get_request_origin,
 };
 use utoipa::ToSchema;
 
@@ -49,23 +49,23 @@ pub struct SendVerificationEmailResponse {
     )
 )]
 #[tracing::instrument(name = "auth.send_verification_email", skip_all)]
-pub async fn send_verification_email<D>(
+pub async fn send_verification_email<P>(
     req: HttpRequest,
-    global_ctx: extract::Data<GlobalContext<D>>,
+    store: extract::Data<AuthrPool<P>>,
+    authr_cfg: extract::Data<AuthrConfig>,
     plugin_ctx: extract::Data<AuthPluginContext>,
     body: extract::Json<SendVerificationEmailRequest>,
 ) -> Result<HttpResponse, ServerError>
 where
-    D: Send + Sync + 'static,
-    AuthrDatabase<D>: AuthDatabaseOperations,
+    P: Send + Sync + 'static,
+    AuthrPool<P>: AuthDatabaseOperations,
 {
-    let store = &global_ctx.database;
-    let config = &plugin_ctx.config;
+    let plugin_cfg = &plugin_ctx.config;
 
     let body = body.into_inner();
 
     // ----- Validate Feature Configuration
-    let email_verification_cfg = &config.authentication.email_verification;
+    let email_verification_cfg = &plugin_cfg.authentication.email_verification;
     if !email_verification_cfg.enabled {
         return Err(ServerError::FeatureDisabled("Email verification").into());
     }
@@ -77,11 +77,8 @@ where
 
     // ----- Resolve Callback URL
     let request_origin = get_request_origin(&req).ok_or(ServerError::InvalidRequestOrigin)?;
-    let callback_url = resolve_callback_url(
-        &global_ctx.config,
-        &request_origin,
-        body.callback_url.as_deref(),
-    )?;
+    let callback_url =
+        resolve_callback_url(&authr_cfg, &request_origin, body.callback_url.as_deref())?;
 
     // ----- Validate Email
     let email = body.email.trim().to_lowercase();
@@ -110,7 +107,7 @@ where
 
     let verification_url = build_verify_email_url(
         &request_origin,
-        &global_ctx.config.base_path,
+        &authr_cfg.base_path,
         &token,
         callback_url.as_deref(),
     )?;
@@ -169,18 +166,18 @@ pub struct VerifyEmailQuery {
     )
 )]
 #[tracing::instrument(name = "auth.verify_email", skip_all)]
-pub async fn verify_email<D>(
+pub async fn verify_email<P>(
     req: HttpRequest,
-    global_ctx: extract::Data<GlobalContext<D>>,
+    store: extract::Data<AuthrPool<P>>,
+    authr_cfg: extract::Data<AuthrConfig>,
     plugin_ctx: extract::Data<AuthPluginContext>,
     query: extract::Query<VerifyEmailQuery>,
 ) -> Result<HttpResponse, ServerError>
 where
-    D: Send + Sync + 'static,
-    AuthrDatabase<D>: AuthDatabaseOperations,
+    P: Send + Sync + 'static,
+    AuthrPool<P>: AuthDatabaseOperations,
 {
-    let store = &global_ctx.database;
-    let config = &plugin_ctx.config;
+    let plugin_cfg = &plugin_ctx.config;
 
     let query = query.into_inner();
 
@@ -188,18 +185,15 @@ where
     let (ip_address, user_agent) = request_metadata(&req);
 
     // ----- Validate Feature Configuration
-    let email_verification_cfg = &config.authentication.email_verification;
+    let email_verification_cfg = &plugin_cfg.authentication.email_verification;
     if !email_verification_cfg.enabled {
         return Err(ServerError::FeatureDisabled("Email verification").into());
     }
 
     // ----- Resolve Callback URL
     let request_origin = get_request_origin(&req).ok_or(ServerError::InvalidRequestOrigin)?;
-    let callback_url = resolve_callback_url(
-        &global_ctx.config,
-        &request_origin,
-        query.callback_url.as_deref(),
-    )?;
+    let callback_url =
+        resolve_callback_url(&authr_cfg, &request_origin, query.callback_url.as_deref())?;
 
     // ----- Consume and Validate Verification
     let result: Result<(User, bool), ServerError> = async {
@@ -254,7 +248,7 @@ where
 
                 let url = build_verify_email_url(
                     &request_origin,
-                    &global_ctx.config.base_path,
+                    &authr_cfg.base_path,
                     &token,
                     callback_url.as_deref(),
                 )?;
@@ -361,7 +355,7 @@ where
                     store
                         .create_session(
                             Session::new(user.id, ip_address, user_agent),
-                            session_lifetime(plugin_ctx.config.security.session.expires_in, true),
+                            session_lifetime(plugin_cfg, true),
                         )
                         .await?,
                 )
@@ -371,7 +365,7 @@ where
                 store
                     .create_session(
                         Session::new(user.id, ip_address, user_agent),
-                        session_lifetime(plugin_ctx.config.security.session.expires_in, true),
+                        session_lifetime(plugin_cfg, true),
                     )
                     .await?,
             )

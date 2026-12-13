@@ -1,299 +1,464 @@
 use async_trait::async_trait;
 use chrono::{DateTime, Duration, Utc};
-use sqlx::QueryBuilder;
 
-#[cfg(feature = "mysql")]
-use sqlx::{MySql, mysql::MySqlRow};
-#[cfg(feature = "postgres")]
-use sqlx::{PgPool, postgres::PgRow};
-#[cfg(feature = "sqlite")]
-use sqlx::{Sqlite, sqlite::SqliteRow};
-
-use authr_core::{
-    AuthrDatabase,
-    crypto::{AuthrCryptoError, AuthrSecrets, ENCRYPTION_PREFIX},
-};
+use authr_core::{AuthrPool, crypto::AuthrSecrets};
 
 use crate::{
     auth::{
-        database::{AuthDatabaseSchema, operations::AuthDatabaseOperations, rows::*},
+        database::{
+            operations::AuthDatabaseOperations,
+            rows::{account_from_row, session_from_row, user_from_row, verification_from_row},
+            schema::{
+                AccountColumns, AuthColumns, SessionColumns, UserColumns, VerificationColumns,
+            },
+        },
         types::{Account, Session, User, Verification},
     },
-    common::{DatabaseOperationsError, SqlxPool},
+    common::{
+        DatabaseOperationsError, Dialect, SqlValue, SqlxPool, Statement, consume, delete_stmt,
+        execute, execute_in_transaction, fetch_all, fetch_optional, insert_additional, insert_stmt,
+        select_stmt, update_additional, update_stmt,
+    },
 };
 
-// -------------------- Encryption & Token Hashing --------------------
+// -------------------- Entity Statements --------------------
 
-pub(crate) fn encrypt_optional(
+// ----- Users
+fn user_select(dialect: Dialect, u: &UserColumns) -> Statement {
+    select_stmt(
+        dialect,
+        &u.table,
+        &[
+            &u.id,
+            &u.name,
+            &u.email,
+            &u.email_verified,
+            &u.image,
+            &u.created_at,
+            &u.updated_at,
+        ],
+        &u.additional_fields,
+    )
+}
+fn user_insert(
+    dialect: Dialect,
+    u: &UserColumns,
+    user: &User,
+) -> Result<Statement, DatabaseOperationsError> {
+    let mut values = vec![
+        (u.id.column(), SqlValue::text(user.id.to_string())),
+        (u.name.column(), SqlValue::text(user.name.as_str())),
+        (u.email.column(), SqlValue::text(user.email.as_str())),
+        (
+            u.email_verified.column(),
+            SqlValue::flag(user.email_verified),
+        ),
+        (u.image.column(), SqlValue::Text(user.image.clone())),
+        (u.created_at.column(), SqlValue::timestamp(user.created_at)),
+        (u.updated_at.column(), SqlValue::timestamp(user.updated_at)),
+    ];
+    values.extend(insert_additional(
+        &u.additional_fields,
+        &user.additional_fields,
+    )?);
+
+    Ok(insert_stmt(dialect, &u.table, values))
+}
+fn user_update(
+    dialect: Dialect,
+    u: &UserColumns,
+    user: &User,
+) -> Result<Statement, DatabaseOperationsError> {
+    let mut sets = vec![
+        (u.name.column(), SqlValue::text(user.name.as_str())),
+        (u.email.column(), SqlValue::text(user.email.as_str())),
+        (
+            u.email_verified.column(),
+            SqlValue::flag(user.email_verified),
+        ),
+        (u.image.column(), SqlValue::Text(user.image.clone())),
+        (u.updated_at.column(), SqlValue::timestamp(user.updated_at)),
+    ];
+    sets.extend(update_additional(
+        &u.additional_fields,
+        &user.additional_fields,
+    )?);
+
+    Ok(update_stmt(
+        dialect,
+        &u.table,
+        sets,
+        u.id.column(),
+        user.id.to_string(),
+    ))
+}
+
+// ----- Sessions
+fn session_select(dialect: Dialect, s: &SessionColumns) -> Statement {
+    // `token_hash` is not read by the row mapper, so it is never selected.
+    select_stmt(
+        dialect,
+        &s.table,
+        &[
+            &s.id,
+            &s.user_id,
+            &s.expires_at,
+            &s.ip_address,
+            &s.user_agent,
+            &s.created_at,
+            &s.updated_at,
+        ],
+        &s.additional_fields,
+    )
+}
+/// `session.token` must already hold the token hash.
+fn session_insert(
+    dialect: Dialect,
+    s: &SessionColumns,
+    session: &Session,
+) -> Result<Statement, DatabaseOperationsError> {
+    let mut values = vec![
+        (s.id.column(), SqlValue::text(session.id.to_string())),
+        (
+            s.user_id.column(),
+            SqlValue::text(session.user_id.to_string()),
+        ),
+        (
+            s.token_hash.column(),
+            SqlValue::text(session.token.as_str()),
+        ),
+        (
+            s.expires_at.column(),
+            SqlValue::timestamp(session.expires_at),
+        ),
+        (
+            s.ip_address.column(),
+            SqlValue::Text(session.ip_address.clone()),
+        ),
+        (
+            s.user_agent.column(),
+            SqlValue::Text(session.user_agent.clone()),
+        ),
+        (
+            s.created_at.column(),
+            SqlValue::timestamp(session.created_at),
+        ),
+        (
+            s.updated_at.column(),
+            SqlValue::timestamp(session.updated_at),
+        ),
+    ];
+    values.extend(insert_additional(
+        &s.additional_fields,
+        &session.additional_fields,
+    )?);
+
+    Ok(insert_stmt(dialect, &s.table, values))
+}
+fn session_update(
+    dialect: Dialect,
+    s: &SessionColumns,
+    session: &Session,
+) -> Result<Statement, DatabaseOperationsError> {
+    let mut sets = vec![
+        (
+            s.expires_at.column(),
+            SqlValue::timestamp(session.expires_at),
+        ),
+        (
+            s.ip_address.column(),
+            SqlValue::Text(session.ip_address.clone()),
+        ),
+        (
+            s.user_agent.column(),
+            SqlValue::Text(session.user_agent.clone()),
+        ),
+        (
+            s.updated_at.column(),
+            SqlValue::timestamp(session.updated_at),
+        ),
+    ];
+    sets.extend(update_additional(
+        &s.additional_fields,
+        &session.additional_fields,
+    )?);
+
+    Ok(update_stmt(
+        dialect,
+        &s.table,
+        sets,
+        s.id.column(),
+        session.id.to_string(),
+    ))
+}
+
+// ----- Accounts
+/// Encrypted forms of the sensitive account columns.
+struct EncryptedTokens {
+    access_token: Option<String>,
+    refresh_token: Option<String>,
+    id_token: Option<String>,
+}
+fn encrypt_tokens(
     secrets: &AuthrSecrets,
-    value: Option<&str>,
-) -> Result<Option<String>, DatabaseOperationsError> {
-    value
-        .map(|value| secrets.encrypt(value))
-        .transpose()
-        .map_err(Into::into)
+    account: &Account,
+) -> Result<EncryptedTokens, DatabaseOperationsError> {
+    Ok(EncryptedTokens {
+        access_token: secrets.encrypt_optional(account.access_token.as_deref())?,
+        refresh_token: secrets.encrypt_optional(account.refresh_token.as_deref())?,
+        id_token: secrets.encrypt_optional(account.id_token.as_deref())?,
+    })
+}
+fn account_select(dialect: Dialect, a: &AccountColumns) -> Statement {
+    select_stmt(
+        dialect,
+        &a.table,
+        &[
+            &a.id,
+            &a.user_id,
+            &a.account_id,
+            &a.provider_id,
+            &a.access_token,
+            &a.refresh_token,
+            &a.access_token_expires_at,
+            &a.refresh_token_expires_at,
+            &a.scope,
+            &a.id_token,
+            &a.password_hash,
+            &a.created_at,
+            &a.updated_at,
+        ],
+        &a.additional_fields,
+    )
+}
+fn account_insert(
+    dialect: Dialect,
+    a: &AccountColumns,
+    account: &Account,
+    tokens: &EncryptedTokens,
+) -> Result<Statement, DatabaseOperationsError> {
+    let mut values = vec![
+        (a.id.column(), SqlValue::text(account.id.to_string())),
+        (
+            a.user_id.column(),
+            SqlValue::text(account.user_id.to_string()),
+        ),
+        (
+            a.account_id.column(),
+            SqlValue::text(account.account_id.as_str()),
+        ),
+        (
+            a.provider_id.column(),
+            SqlValue::text(account.provider_id.as_str()),
+        ),
+        (
+            a.access_token.column(),
+            SqlValue::Text(tokens.access_token.clone()),
+        ),
+        (
+            a.refresh_token.column(),
+            SqlValue::Text(tokens.refresh_token.clone()),
+        ),
+        (
+            a.access_token_expires_at.column(),
+            SqlValue::optional_timestamp(account.access_token_expires_at),
+        ),
+        (
+            a.refresh_token_expires_at.column(),
+            SqlValue::optional_timestamp(account.refresh_token_expires_at),
+        ),
+        (a.scope.column(), SqlValue::Text(account.scope.clone())),
+        (a.id_token.column(), SqlValue::Text(tokens.id_token.clone())),
+        (
+            a.password_hash.column(),
+            SqlValue::Text(account.password_hash.clone()),
+        ),
+        (
+            a.created_at.column(),
+            SqlValue::timestamp(account.created_at),
+        ),
+        (
+            a.updated_at.column(),
+            SqlValue::timestamp(account.updated_at),
+        ),
+    ];
+    values.extend(insert_additional(
+        &a.additional_fields,
+        &account.additional_fields,
+    )?);
+
+    Ok(insert_stmt(dialect, &a.table, values))
+}
+fn account_update(
+    dialect: Dialect,
+    a: &AccountColumns,
+    account: &Account,
+    tokens: &EncryptedTokens,
+) -> Result<Statement, DatabaseOperationsError> {
+    let mut sets = vec![
+        (
+            a.user_id.column(),
+            SqlValue::text(account.user_id.to_string()),
+        ),
+        (
+            a.account_id.column(),
+            SqlValue::text(account.account_id.as_str()),
+        ),
+        (
+            a.provider_id.column(),
+            SqlValue::text(account.provider_id.as_str()),
+        ),
+        (
+            a.access_token.column(),
+            SqlValue::Text(tokens.access_token.clone()),
+        ),
+        (
+            a.refresh_token.column(),
+            SqlValue::Text(tokens.refresh_token.clone()),
+        ),
+        (
+            a.access_token_expires_at.column(),
+            SqlValue::optional_timestamp(account.access_token_expires_at),
+        ),
+        (
+            a.refresh_token_expires_at.column(),
+            SqlValue::optional_timestamp(account.refresh_token_expires_at),
+        ),
+        (a.scope.column(), SqlValue::Text(account.scope.clone())),
+        (a.id_token.column(), SqlValue::Text(tokens.id_token.clone())),
+        (
+            a.password_hash.column(),
+            SqlValue::Text(account.password_hash.clone()),
+        ),
+        (
+            a.updated_at.column(),
+            SqlValue::timestamp(account.updated_at),
+        ),
+    ];
+    sets.extend(update_additional(
+        &a.additional_fields,
+        &account.additional_fields,
+    )?);
+
+    Ok(update_stmt(
+        dialect,
+        &a.table,
+        sets,
+        a.id.column(),
+        account.id.to_string(),
+    ))
 }
 
-pub(crate) fn decrypt_optional(
-    secrets: &AuthrSecrets,
-    value: Option<String>,
-) -> Result<Option<String>, DatabaseOperationsError> {
-    value
-        .map(|value| decrypt_value(secrets, &value))
-        .transpose()
-        .map_err(Into::into)
+// ----- Verifications
+fn verification_select(dialect: Dialect, v: &VerificationColumns) -> Statement {
+    select_stmt(
+        dialect,
+        &v.table,
+        &[
+            &v.id,
+            &v.identifier,
+            &v.value,
+            &v.expires_at,
+            &v.created_at,
+            &v.updated_at,
+        ],
+        &v.additional_fields,
+    )
 }
+/// `verification.identifier` must already be hashed and `encrypted_value`
+/// already encrypted.
+fn verification_insert(
+    dialect: Dialect,
+    v: &VerificationColumns,
+    verification: &Verification,
+    encrypted_value: &str,
+) -> Result<Statement, DatabaseOperationsError> {
+    let mut values = vec![
+        (v.id.column(), SqlValue::text(verification.id.to_string())),
+        (
+            v.identifier.column(),
+            SqlValue::text(verification.identifier.as_str()),
+        ),
+        (v.value.column(), SqlValue::text(encrypted_value)),
+        (
+            v.expires_at.column(),
+            SqlValue::timestamp(verification.expires_at),
+        ),
+        (
+            v.created_at.column(),
+            SqlValue::timestamp(verification.created_at),
+        ),
+        (
+            v.updated_at.column(),
+            SqlValue::timestamp(verification.updated_at),
+        ),
+    ];
+    values.extend(insert_additional(
+        &v.additional_fields,
+        &verification.additional_fields,
+    )?);
 
-pub(crate) fn decrypt_value(
-    secrets: &AuthrSecrets,
-    value: &str,
-) -> Result<String, AuthrCryptoError> {
-    if value.starts_with(ENCRYPTION_PREFIX) {
-        secrets.decrypt(value)
-    } else {
-        Ok(value.to_owned())
-    }
+    Ok(insert_stmt(dialect, &v.table, values))
 }
+/// `verification.identifier` must already be hashed and `encrypted_value`
+/// already encrypted.
+fn verification_update(
+    dialect: Dialect,
+    v: &VerificationColumns,
+    verification: &Verification,
+    encrypted_value: &str,
+) -> Result<Statement, DatabaseOperationsError> {
+    let mut sets = vec![
+        (
+            v.identifier.column(),
+            SqlValue::text(verification.identifier.as_str()),
+        ),
+        (v.value.column(), SqlValue::text(encrypted_value)),
+        (
+            v.expires_at.column(),
+            SqlValue::timestamp(verification.expires_at),
+        ),
+        (
+            v.updated_at.column(),
+            SqlValue::timestamp(verification.updated_at),
+        ),
+    ];
+    sets.extend(update_additional(
+        &v.additional_fields,
+        &verification.additional_fields,
+    )?);
 
-const HASHED_IDENTIFIER_PREFIX: &str = "hmac:v1:";
-
-pub(crate) fn hash_verification_identifier<P>(
-    database: &AuthrDatabase<P>,
-    identifier: &str,
-) -> String
-where
-    P: Send + Sync + 'static,
-{
-    if identifier.starts_with(HASHED_IDENTIFIER_PREFIX) {
-        identifier.to_owned()
-    } else {
-        format!(
-            "{HASHED_IDENTIFIER_PREFIX}{}",
-            database.hash_verification_identifier(identifier)
-        )
-    }
-}
-
-// -------------------- Query Builder Macro for Concrete DBs --------------------
-
-fn push_quoted_ident<'a, DB: sqlx::Database>(builder: &mut QueryBuilder<'a, DB>, ident: &str) {
-    builder.push('"');
-    builder.push(ident.replace('"', "\"\""));
-    builder.push('"');
-}
-
-// Dispatch a `QueryBuilder<'_, DB>` closure across enabled concrete pools.
-macro_rules! on_pool_execute {
-    ($pool:expr, |$qb:ident| $build_stmt:expr) => {{
-        match $pool {
-            #[cfg(feature = "mysql")]
-            SqlxPool::Mysql(pool) => {
-                let mut $qb = QueryBuilder::<MySql>::new("");
-                $build_stmt;
-                $qb.build().execute(pool).await?
-            }
-            #[cfg(feature = "postgres")]
-            SqlxPool::Postgres(pool) => {
-                let mut $qb = QueryBuilder::<Postgres>::new("");
-                $build_stmt;
-                $qb.build().execute(pool).await?
-            }
-            #[cfg(feature = "sqlite")]
-            SqlxPool::Sqlite(pool) => {
-                let mut $qb = QueryBuilder::<Sqlite>::new("");
-                $build_stmt;
-                $qb.build().execute(pool).await?
-            }
-        }
-    }};
-}
-
-// Cleaner helper macro that builds + runs SELECT optional / SELECT all per concrete backend.
-macro_rules! run_select_optional {
-    ($pool:expr, $schema:expr, $mapper:expr, |$qb:ident| $build_sql:expr) => {{
-        match $pool {
-            #[cfg(feature = "mysql")]
-            SqlxPool::Mysql(pool) => {
-                let mut $qb = QueryBuilder::<MySql>::new("");
-                $build_sql;
-                let row: Option<MySqlRow> = $qb.build().fetch_optional(pool).await?;
-                row.map(|r| $mapper(&r, $schema)).transpose()?
-            }
-            #[cfg(feature = "postgres")]
-            SqlxPool::Postgres(pool) => {
-                let mut $qb = QueryBuilder::<Postgres>::new("");
-                $build_sql;
-                let row: Option<PgRow> = $qb.build().fetch_optional(pool).await?;
-                row.map(|r| $mapper(&r, $schema)).transpose()?
-            }
-            #[cfg(feature = "sqlite")]
-            SqlxPool::Sqlite(pool) => {
-                let mut $qb = QueryBuilder::<Sqlite>::new("");
-                $build_sql;
-                let row: Option<SqliteRow> = $qb.build().fetch_optional(pool).await?;
-                row.map(|r| $mapper(&r, $schema)).transpose()?
-            }
-        }
-    }};
-}
-
-macro_rules! run_select_all {
-    ($pool:expr, $schema:expr, $mapper:expr, |$qb:ident| $build_sql:expr) => {{
-        match $pool {
-            #[cfg(feature = "mysql")]
-            SqlxPool::Mysql(pool) => {
-                let mut $qb = QueryBuilder::<MySql>::new("");
-                $build_sql;
-                let rows: Vec<MySqlRow> = $qb.build().fetch_all(pool).await?;
-                rows.into_iter()
-                    .map(|r| $mapper(&r, $schema))
-                    .collect::<Result<Vec<_>, _>>()?
-            }
-            #[cfg(feature = "postgres")]
-            SqlxPool::Postgres(pool) => {
-                let mut $qb = QueryBuilder::<Postgres>::new("");
-                $build_sql;
-                let rows: Vec<PgRow> = $qb.build().fetch_all(pool).await?;
-                rows.into_iter()
-                    .map(|r| $mapper(&r, $schema))
-                    .collect::<Result<Vec<_>, _>>()?
-            }
-            #[cfg(feature = "sqlite")]
-            SqlxPool::Sqlite(pool) => {
-                let mut $qb = QueryBuilder::<Sqlite>::new("");
-                $build_sql;
-                let rows: Vec<SqliteRow> = $qb.build().fetch_all(pool).await?;
-                rows.into_iter()
-                    .map(|r| $mapper(&r, $schema))
-                    .collect::<Result<Vec<_>, _>>()?
-            }
-        }
-    }};
-}
-
-macro_rules! run_consume_tx {
-    (
-        pool: $pool:expr,
-        table: $table:expr,
-        cols: [$($col:expr),+ $(,)?],
-        where_col: $where_col:expr,
-        where_val: $where_val:expr,
-        id_col: $id_col:expr,
-        map_row: |$row:ident| $map_expr:expr
-    ) => {{
-        macro_rules! exec_for_db {
-            ($db:ty, $row_ty:ty, $pool_ref:expr) => {{
-                let mut tx = $pool_ref.begin().await?;
-
-                let mut qb = QueryBuilder::<$db>::new("SELECT ");
-                let cols_slice: &[&str] = &[$($col),+];
-                for (idx, col) in cols_slice.iter().enumerate() {
-                    if idx > 0 {
-                        qb.push(", ");
-                    }
-                    push_quoted_ident(&mut qb, col);
-                }
-                qb.push(" FROM ");
-                push_quoted_ident(&mut qb, $table);
-                qb.push(" WHERE ");
-                push_quoted_ident(&mut qb, $where_col);
-                qb.push(" = ");
-                qb.push_bind($where_val);
-
-                let Some($row): Option<$row_ty> = qb.build().fetch_optional(&mut *tx).await? else {
-                    tx.rollback().await?;
-                    return Ok(None);
-                };
-
-                let mapped = match (|| -> Result<_, DatabaseOperationsError> { $map_expr })() {
-                    Ok(val) => val,
-                    Err(err) => {
-                        let _ = tx.rollback().await;
-                        return Err(err);
-                    }
-                };
-
-                let record_id = mapped.id.to_string();
-
-                let mut del = QueryBuilder::<$db>::new("DELETE FROM ");
-                push_quoted_ident(&mut del, $table);
-                del.push(" WHERE ");
-                push_quoted_ident(&mut del, $id_col);
-                del.push(" = ");
-                del.push_bind(record_id);
-                del.build().execute(&mut *tx).await?;
-
-                tx.commit().await?;
-                Ok(Some(mapped))
-            }};
-        }
-
-        match $pool {
-            #[cfg(feature = "mysql")]
-            SqlxPool::Mysql(pool) => exec_for_db!(MySql, MySqlRow, pool),
-            #[cfg(feature = "postgres")]
-            SqlxPool::Postgres(pool) => exec_for_db!(Postgres, PgRow, pool),
-            #[cfg(feature = "sqlite")]
-            SqlxPool::Sqlite(pool) => exec_for_db!(Sqlite, SqliteRow, pool),
-        }
-    }};
+    Ok(update_stmt(
+        dialect,
+        &v.table,
+        sets,
+        v.id.column(),
+        verification.id.to_string(),
+    ))
 }
 
 // -------------------- AuthDatabaseOperations --------------------
 
 #[async_trait]
-impl AuthDatabaseOperations for AuthrDatabase<SqlxPool> {
+impl AuthDatabaseOperations for AuthrPool<SqlxPool> {
     // -------------------- Users --------------------
-
     async fn create_user(&self, mut user_data: User) -> Result<User, DatabaseOperationsError> {
+        let schema = self.extension::<AuthColumns>().ok_or_else(|| {
+            DatabaseOperationsError::InvalidSchema(
+                "Authentication schema has not been initialized".into(),
+            )
+        })?;
+        let dialect = Dialect::of(self.pool());
+
         let now = Utc::now();
         user_data.created_at = now;
         user_data.updated_at = now;
 
-        let schema = AuthDatabaseSchema::new();
-        let u = &schema.user;
-
-        on_pool_execute!(self.pool(), |qb| {
-            qb.push("INSERT INTO ");
-            push_quoted_ident(&mut qb, &u.table);
-            qb.push(" (");
-            for (idx, col) in [
-                &u.id,
-                &u.name,
-                &u.email,
-                &u.email_verified,
-                &u.image,
-                &u.created_at,
-                &u.updated_at,
-            ]
-            .iter()
-            .enumerate()
-            {
-                if idx > 0 {
-                    qb.push(", ");
-                }
-                push_quoted_ident(&mut qb, col);
-            }
-            qb.push(") VALUES (");
-            qb.push_bind(user_data.id.to_string());
-            qb.push(", ");
-            qb.push_bind(&user_data.name);
-            qb.push(", ");
-            qb.push_bind(&user_data.email);
-            qb.push(", ");
-            qb.push_bind(bool_to_flag(user_data.email_verified));
-            qb.push(", ");
-            qb.push_bind(&user_data.image);
-            qb.push(", ");
-            qb.push_bind(to_naive(user_data.created_at));
-            qb.push(", ");
-            qb.push_bind(to_naive(user_data.updated_at));
-            qb.push(")");
-        });
+        let insert = user_insert(dialect, &schema.user, &user_data)?;
+        execute(self.pool(), &insert).await?;
 
         Ok(user_data)
     }
-
     async fn create_user_with_credential(
         &self,
         user_data: User,
@@ -302,7 +467,6 @@ impl AuthDatabaseOperations for AuthrDatabase<SqlxPool> {
         let account_data = Account::new_credential(user_data.id, password_hash);
         self.create_user_with_account(user_data, account_data).await
     }
-
     async fn create_user_with_social_account(
         &self,
         user_data: User,
@@ -328,12 +492,18 @@ impl AuthDatabaseOperations for AuthrDatabase<SqlxPool> {
         );
         self.create_user_with_account(user_data, account_data).await
     }
-
     async fn create_user_with_account(
         &self,
         mut user_data: User,
         mut account_data: Account,
     ) -> Result<User, DatabaseOperationsError> {
+        let schema = self.extension::<AuthColumns>().ok_or_else(|| {
+            DatabaseOperationsError::InvalidSchema(
+                "Authentication schema has not been initialized".into(),
+            )
+        })?;
+        let dialect = Dialect::of(self.pool());
+
         if user_data.id != account_data.user_id {
             return Err(DatabaseOperationsError::InvalidData(
                 "account.user_id must match user.id".to_owned(),
@@ -346,301 +516,135 @@ impl AuthDatabaseOperations for AuthrDatabase<SqlxPool> {
         account_data.created_at = now;
         account_data.updated_at = now;
 
-        let access_token = encrypt_optional(self.secrets(), account_data.access_token.as_deref())?;
-        let refresh_token =
-            encrypt_optional(self.secrets(), account_data.refresh_token.as_deref())?;
-        let id_token = encrypt_optional(self.secrets(), account_data.id_token.as_deref())?;
+        let tokens = encrypt_tokens(self.secrets(), &account_data)?;
 
-        let schema = AuthDatabaseSchema::new();
-        let u = &schema.user;
-        let a = &schema.account;
-
-        macro_rules! insert_both_in_tx {
-            ($tx:ident, $db_ty:ty) => {{
-                let mut user_qb = QueryBuilder::<$db_ty>::new("INSERT INTO ");
-                push_quoted_ident(&mut user_qb, &u.table);
-                user_qb.push(" (");
-                for (idx, col) in [
-                    &u.id,
-                    &u.name,
-                    &u.email,
-                    &u.email_verified,
-                    &u.image,
-                    &u.created_at,
-                    &u.updated_at,
-                ]
-                .iter()
-                .enumerate()
-                {
-                    if idx > 0 {
-                        user_qb.push(", ");
-                    }
-                    push_quoted_ident(&mut user_qb, col);
-                }
-                user_qb.push(") VALUES (");
-                user_qb.push_bind(user_data.id.to_string());
-                user_qb.push(", ");
-                user_qb.push_bind(&user_data.name);
-                user_qb.push(", ");
-                user_qb.push_bind(&user_data.email);
-                user_qb.push(", ");
-                user_qb.push_bind(bool_to_flag(user_data.email_verified));
-                user_qb.push(", ");
-                user_qb.push_bind(&user_data.image);
-                user_qb.push(", ");
-                user_qb.push_bind(to_naive(user_data.created_at));
-                user_qb.push(", ");
-                user_qb.push_bind(to_naive(user_data.updated_at));
-                user_qb.push(")");
-                user_qb.build().execute(&mut *$tx).await?;
-
-                let mut acc_qb = QueryBuilder::<$db_ty>::new("INSERT INTO ");
-                push_quoted_ident(&mut acc_qb, &a.table);
-                acc_qb.push(" (");
-                for (idx, col) in [
-                    &a.id,
-                    &a.user_id,
-                    &a.account_id,
-                    &a.provider_id,
-                    &a.access_token,
-                    &a.refresh_token,
-                    &a.access_token_expires_at,
-                    &a.refresh_token_expires_at,
-                    &a.scope,
-                    &a.id_token,
-                    &a.password_hash,
-                    &a.created_at,
-                    &a.updated_at,
-                ]
-                .iter()
-                .enumerate()
-                {
-                    if idx > 0 {
-                        acc_qb.push(", ");
-                    }
-                    push_quoted_ident(&mut acc_qb, col);
-                }
-                acc_qb.push(") VALUES (");
-                acc_qb.push_bind(account_data.id.to_string());
-                acc_qb.push(", ");
-                acc_qb.push_bind(account_data.user_id.to_string());
-                acc_qb.push(", ");
-                acc_qb.push_bind(&account_data.account_id);
-                acc_qb.push(", ");
-                acc_qb.push_bind(&account_data.provider_id);
-                acc_qb.push(", ");
-                acc_qb.push_bind(&access_token);
-                acc_qb.push(", ");
-                acc_qb.push_bind(&refresh_token);
-                acc_qb.push(", ");
-                acc_qb.push_bind(account_data.access_token_expires_at.map(to_naive));
-                acc_qb.push(", ");
-                acc_qb.push_bind(account_data.refresh_token_expires_at.map(to_naive));
-                acc_qb.push(", ");
-                acc_qb.push_bind(&account_data.scope);
-                acc_qb.push(", ");
-                acc_qb.push_bind(&id_token);
-                acc_qb.push(", ");
-                acc_qb.push_bind(&account_data.password_hash);
-                acc_qb.push(", ");
-                acc_qb.push_bind(to_naive(account_data.created_at));
-                acc_qb.push(", ");
-                acc_qb.push_bind(to_naive(account_data.updated_at));
-                acc_qb.push(")");
-                acc_qb.build().execute(&mut *$tx).await?;
-            }};
-        }
-
-        match self.pool() {
-            #[cfg(feature = "mysql")]
-            SqlxPool::Mysql(pool) => {
-                let mut tx = pool.begin().await?;
-                insert_both_in_tx!(tx, MySql);
-                tx.commit().await?;
-            }
-            #[cfg(feature = "postgres")]
-            SqlxPool::Postgres(pool) => {
-                let mut tx = pool.begin().await?;
-                insert_both_in_tx!(tx, Postgres);
-                tx.commit().await?;
-            }
-            #[cfg(feature = "sqlite")]
-            SqlxPool::Sqlite(pool) => {
-                let mut tx = pool.begin().await?;
-                insert_both_in_tx!(tx, Sqlite);
-                tx.commit().await?;
-            }
-        }
+        // Both statements are built (and their fields validated) before the
+        // transaction opens, then written atomically.
+        let statements = [
+            user_insert(dialect, &schema.user, &user_data)?,
+            account_insert(dialect, &schema.account, &account_data, &tokens)?,
+        ];
+        execute_in_transaction(self.pool(), &statements).await?;
 
         Ok(user_data)
     }
-
     async fn find_user_by_id(
         &self,
         user_id: &str,
     ) -> Result<Option<User>, DatabaseOperationsError> {
-        let schema = AuthDatabaseSchema::new();
-        let u = &schema.user;
+        let schema = self.extension::<AuthColumns>().ok_or_else(|| {
+            DatabaseOperationsError::InvalidSchema(
+                "Authentication schema has not been initialized".into(),
+            )
+        })?;
+        let dialect = Dialect::of(self.pool());
 
-        let row = run_select_optional!(
-            self.pool(),
-            &schema,
-            |r, s| { user_row_from_row(r, s).and_then(map_user) },
-            |qb| {
-                qb.push("SELECT ");
-                for (idx, col) in [
-                    &u.id,
-                    &u.name,
-                    &u.email,
-                    &u.email_verified,
-                    &u.image,
-                    &u.created_at,
-                    &u.updated_at,
-                ]
-                .iter()
-                .enumerate()
-                {
-                    if idx > 0 {
-                        qb.push(", ");
-                    }
-                    push_quoted_ident(&mut qb, col);
-                }
-                qb.push(" FROM ");
-                push_quoted_ident(&mut qb, &u.table);
-                qb.push(" WHERE ");
-                push_quoted_ident(&mut qb, &u.id);
-                qb.push(" = ");
-                qb.push_bind(user_id);
-            }
-        );
+        let mut select = user_select(dialect, &schema.user);
+        select.filter(vec![(
+            &schema.user.id.column(),
+            "=",
+            SqlValue::text(user_id),
+        )]);
 
-        Ok(row)
+        fetch_optional(self.pool(), &select)
+            .await?
+            .map(|row| user_from_row(&row, &schema.user))
+            .transpose()
     }
-
     async fn find_user_by_email(
         &self,
         email_value: &str,
     ) -> Result<Option<User>, DatabaseOperationsError> {
-        let schema = AuthDatabaseSchema::new();
-        let u = &schema.user;
+        let schema = self.extension::<AuthColumns>().ok_or_else(|| {
+            DatabaseOperationsError::InvalidSchema(
+                "Authentication schema has not been initialized".into(),
+            )
+        })?;
+        let dialect = Dialect::of(self.pool());
 
-        let row = run_select_optional!(
-            self.pool(),
-            &schema,
-            |r, s| { user_row_from_row(r, s).and_then(map_user) },
-            |qb| {
-                qb.push("SELECT ");
-                for (idx, col) in [
-                    &u.id,
-                    &u.name,
-                    &u.email,
-                    &u.email_verified,
-                    &u.image,
-                    &u.created_at,
-                    &u.updated_at,
-                ]
-                .iter()
-                .enumerate()
-                {
-                    if idx > 0 {
-                        qb.push(", ");
-                    }
-                    push_quoted_ident(&mut qb, col);
-                }
-                qb.push(" FROM ");
-                push_quoted_ident(&mut qb, &u.table);
-                qb.push(" WHERE ");
-                push_quoted_ident(&mut qb, &u.email);
-                qb.push(" = ");
-                qb.push_bind(email_value);
-            }
-        );
+        let mut select = user_select(dialect, &schema.user);
+        select.filter(vec![(
+            &schema.user.email.column(),
+            "=",
+            SqlValue::text(email_value),
+        )]);
 
-        Ok(row)
+        fetch_optional(self.pool(), &select)
+            .await?
+            .map(|row| user_from_row(&row, &schema.user))
+            .transpose()
     }
-
     async fn update_user(
         &self,
         mut user_data: User,
     ) -> Result<Option<User>, DatabaseOperationsError> {
+        let schema = self.extension::<AuthColumns>().ok_or_else(|| {
+            DatabaseOperationsError::InvalidSchema(
+                "Authentication schema has not been initialized".into(),
+            )
+        })?;
+        let dialect = Dialect::of(self.pool());
+
         user_data.updated_at = Utc::now();
-        let schema = AuthDatabaseSchema::new();
-        let u = &schema.user;
 
-        let res = on_pool_execute!(self.pool(), |qb| {
-            qb.push("UPDATE ");
-            push_quoted_ident(&mut qb, &u.table);
-            qb.push(" SET ");
-            push_quoted_ident(&mut qb, &u.name);
-            qb.push(" = ");
-            qb.push_bind(&user_data.name);
-            qb.push(", ");
-            push_quoted_ident(&mut qb, &u.email);
-            qb.push(" = ");
-            qb.push_bind(&user_data.email);
-            qb.push(", ");
-            push_quoted_ident(&mut qb, &u.email_verified);
-            qb.push(" = ");
-            qb.push_bind(bool_to_flag(user_data.email_verified));
-            qb.push(", ");
-            push_quoted_ident(&mut qb, &u.image);
-            qb.push(" = ");
-            qb.push_bind(&user_data.image);
-            qb.push(", ");
-            push_quoted_ident(&mut qb, &u.updated_at);
-            qb.push(" = ");
-            qb.push_bind(to_naive(user_data.updated_at));
-            qb.push(" WHERE ");
-            push_quoted_ident(&mut qb, &u.id);
-            qb.push(" = ");
-            qb.push_bind(user_data.id.to_string());
-        });
+        let update = user_update(dialect, &schema.user, &user_data)?;
+        let affected = execute(self.pool(), &update).await?;
 
-        Ok((res.rows_affected() > 0).then_some(user_data))
+        Ok((affected > 0).then_some(user_data))
     }
-
     async fn delete_user_by_id(&self, user_id: &str) -> Result<bool, DatabaseOperationsError> {
-        let schema = AuthDatabaseSchema::new();
-        let u = &schema.user;
+        let schema = self.extension::<AuthColumns>().ok_or_else(|| {
+            DatabaseOperationsError::InvalidSchema(
+                "Authentication schema has not been initialized".into(),
+            )
+        })?;
+        let dialect = Dialect::of(self.pool());
 
-        let res = on_pool_execute!(self.pool(), |qb| {
-            qb.push("DELETE FROM ");
-            push_quoted_ident(&mut qb, &u.table);
-            qb.push(" WHERE ");
-            push_quoted_ident(&mut qb, &u.id);
-            qb.push(" = ");
-            qb.push_bind(user_id);
-        });
+        let delete = delete_stmt(
+            dialect,
+            &schema.user.table,
+            vec![(&schema.user.id.column(), "=", SqlValue::text(user_id))],
+        );
 
-        Ok(res.rows_affected() > 0)
+        Ok(execute(self.pool(), &delete).await? > 0)
     }
-
     async fn delete_user_by_email(
         &self,
         email_value: &str,
     ) -> Result<bool, DatabaseOperationsError> {
-        let schema = AuthDatabaseSchema::new();
-        let u = &schema.user;
+        let schema = self.extension::<AuthColumns>().ok_or_else(|| {
+            DatabaseOperationsError::InvalidSchema(
+                "Authentication schema has not been initialized".into(),
+            )
+        })?;
+        let dialect = Dialect::of(self.pool());
 
-        let res = on_pool_execute!(self.pool(), |qb| {
-            qb.push("DELETE FROM ");
-            push_quoted_ident(&mut qb, &u.table);
-            qb.push(" WHERE ");
-            push_quoted_ident(&mut qb, &u.email);
-            qb.push(" = ");
-            qb.push_bind(email_value);
-        });
+        let delete = delete_stmt(
+            dialect,
+            &schema.user.table,
+            vec![(
+                &schema.user.email.column(),
+                "=",
+                SqlValue::text(email_value),
+            )],
+        );
 
-        Ok(res.rows_affected() > 0)
+        Ok(execute(self.pool(), &delete).await? > 0)
     }
 
     // -------------------- Sessions --------------------
-
     async fn create_session(
         &self,
         mut session_data: Session,
         lifetime: Duration,
     ) -> Result<Session, DatabaseOperationsError> {
+        let schema = self.extension::<AuthColumns>().ok_or_else(|| {
+            DatabaseOperationsError::InvalidSchema(
+                "Authentication schema has not been initialized".into(),
+            )
+        })?;
+        let dialect = Dialect::of(self.pool());
+
         let raw_token = session_data.token.clone();
         session_data.token = self.hash_session_token(&raw_token);
 
@@ -649,904 +653,577 @@ impl AuthDatabaseOperations for AuthrDatabase<SqlxPool> {
         session_data.updated_at = now;
         session_data.expires_at = now + lifetime;
 
-        let schema = AuthDatabaseSchema::new();
-        let s = &schema.session;
-
-        on_pool_execute!(self.pool(), |qb| {
-            qb.push("INSERT INTO ");
-            push_quoted_ident(&mut qb, &s.table);
-            qb.push(" (");
-            for (idx, col) in [
-                &s.id,
-                &s.user_id,
-                &s.token_hash,
-                &s.expires_at,
-                &s.ip_address,
-                &s.user_agent,
-                &s.created_at,
-                &s.updated_at,
-            ]
-            .iter()
-            .enumerate()
-            {
-                if idx > 0 {
-                    qb.push(", ");
-                }
-                push_quoted_ident(&mut qb, col);
-            }
-            qb.push(") VALUES (");
-            qb.push_bind(session_data.id.to_string());
-            qb.push(", ");
-            qb.push_bind(session_data.user_id.to_string());
-            qb.push(", ");
-            qb.push_bind(&session_data.token);
-            qb.push(", ");
-            qb.push_bind(to_naive(session_data.expires_at));
-            qb.push(", ");
-            qb.push_bind(&session_data.ip_address);
-            qb.push(", ");
-            qb.push_bind(&session_data.user_agent);
-            qb.push(", ");
-            qb.push_bind(to_naive(session_data.created_at));
-            qb.push(", ");
-            qb.push_bind(to_naive(session_data.updated_at));
-            qb.push(")");
-        });
+        let insert = session_insert(dialect, &schema.session, &session_data)?;
+        execute(self.pool(), &insert).await?;
 
         session_data.token = raw_token;
         Ok(session_data)
     }
-
     async fn find_session_by_token(
         &self,
         raw_token: &str,
     ) -> Result<Option<Session>, DatabaseOperationsError> {
-        let token_hash = self.hash_session_token(raw_token);
-        let schema = AuthDatabaseSchema::new();
-        let s = &schema.session;
+        let schema = self.extension::<AuthColumns>().ok_or_else(|| {
+            DatabaseOperationsError::InvalidSchema(
+                "Authentication schema has not been initialized".into(),
+            )
+        })?;
+        let dialect = Dialect::of(self.pool());
 
-        let row = run_select_optional!(
-            self.pool(),
-            &schema,
-            |r, sch| {
-                session_row_from_row(r, sch).and_then(|row| map_session(row, Some(raw_token)))
-            },
-            |qb| {
-                qb.push("SELECT ");
-                for (idx, col) in [
-                    &s.id,
-                    &s.user_id,
-                    &s.token_hash,
-                    &s.expires_at,
-                    &s.ip_address,
-                    &s.user_agent,
-                    &s.created_at,
-                    &s.updated_at,
-                ]
-                .iter()
-                .enumerate()
-                {
-                    if idx > 0 {
-                        qb.push(", ");
-                    }
-                    push_quoted_ident(&mut qb, col);
-                }
-                qb.push(" FROM ");
-                push_quoted_ident(&mut qb, &s.table);
-                qb.push(" WHERE ");
-                push_quoted_ident(&mut qb, &s.token_hash);
-                qb.push(" = ");
-                qb.push_bind(&token_hash);
-            }
-        );
+        let mut select = session_select(dialect, &schema.session);
+        select.filter(vec![(
+            &schema.session.token_hash.column(),
+            "=",
+            SqlValue::text(self.hash_session_token(raw_token)),
+        )]);
 
-        Ok(row)
+        fetch_optional(self.pool(), &select)
+            .await?
+            .map(|row| session_from_row(&row, &schema.session, raw_token))
+            .transpose()
     }
-
     async fn find_sessions_by_user_id(
         &self,
         user_id_value: &str,
     ) -> Result<Vec<Session>, DatabaseOperationsError> {
-        let schema = AuthDatabaseSchema::new();
-        let s = &schema.session;
+        let schema = self.extension::<AuthColumns>().ok_or_else(|| {
+            DatabaseOperationsError::InvalidSchema(
+                "Authentication schema has not been initialized".into(),
+            )
+        })?;
+        let dialect = Dialect::of(self.pool());
 
-        let rows = run_select_all!(
-            self.pool(),
-            &schema,
-            |r, sch| { session_row_from_row(r, sch).and_then(|row| map_session(row, None)) },
-            |qb| {
-                qb.push("SELECT ");
-                for (idx, col) in [
-                    &s.id,
-                    &s.user_id,
-                    &s.token_hash,
-                    &s.expires_at,
-                    &s.ip_address,
-                    &s.user_agent,
-                    &s.created_at,
-                    &s.updated_at,
-                ]
-                .iter()
-                .enumerate()
-                {
-                    if idx > 0 {
-                        qb.push(", ");
-                    }
-                    push_quoted_ident(&mut qb, col);
-                }
-                qb.push(" FROM ");
-                push_quoted_ident(&mut qb, &s.table);
-                qb.push(" WHERE ");
-                push_quoted_ident(&mut qb, &s.user_id);
-                qb.push(" = ");
-                qb.push_bind(user_id_value);
-            }
-        );
+        let mut select = session_select(dialect, &schema.session);
+        select.filter(vec![(
+            &schema.session.user_id.column(),
+            "=",
+            SqlValue::text(user_id_value),
+        )]);
 
-        Ok(rows)
+        // Only hashes are stored, so listed sessions carry no raw token.
+        fetch_all(self.pool(), &select)
+            .await?
+            .iter()
+            .map(|row| session_from_row(row, &schema.session, ""))
+            .collect()
     }
-
     async fn find_other_sessions(
         &self,
         user_id_value: &str,
         session_id_value: &str,
     ) -> Result<Vec<Session>, DatabaseOperationsError> {
-        let schema = AuthDatabaseSchema::new();
-        let s = &schema.session;
+        let schema = self.extension::<AuthColumns>().ok_or_else(|| {
+            DatabaseOperationsError::InvalidSchema(
+                "Authentication schema has not been initialized".into(),
+            )
+        })?;
+        let dialect = Dialect::of(self.pool());
 
-        let rows = run_select_all!(
-            self.pool(),
-            &schema,
-            |r, sch| { session_row_from_row(r, sch).and_then(|row| map_session(row, None)) },
-            |qb| {
-                qb.push("SELECT ");
-                for (idx, col) in [
-                    &s.id,
-                    &s.user_id,
-                    &s.token_hash,
-                    &s.expires_at,
-                    &s.ip_address,
-                    &s.user_agent,
-                    &s.created_at,
-                    &s.updated_at,
-                ]
-                .iter()
-                .enumerate()
-                {
-                    if idx > 0 {
-                        qb.push(", ");
-                    }
-                    push_quoted_ident(&mut qb, col);
-                }
-                qb.push(" FROM ");
-                push_quoted_ident(&mut qb, &s.table);
-                qb.push(" WHERE ");
-                push_quoted_ident(&mut qb, &s.user_id);
-                qb.push(" = ");
-                qb.push_bind(user_id_value);
-                qb.push(" AND ");
-                push_quoted_ident(&mut qb, &s.id);
-                qb.push(" <> ");
-                qb.push_bind(session_id_value);
-            }
-        );
+        let mut select = session_select(dialect, &schema.session);
+        select.filter(vec![
+            (
+                &schema.session.user_id.column(),
+                "=",
+                SqlValue::text(user_id_value),
+            ),
+            (
+                &schema.session.id.column(),
+                "<>",
+                SqlValue::text(session_id_value),
+            ),
+        ]);
 
-        Ok(rows)
+        fetch_all(self.pool(), &select)
+            .await?
+            .iter()
+            .map(|row| session_from_row(row, &schema.session, ""))
+            .collect()
     }
-
     async fn update_session(
         &self,
         mut session_data: Session,
     ) -> Result<Option<Session>, DatabaseOperationsError> {
+        let schema = self.extension::<AuthColumns>().ok_or_else(|| {
+            DatabaseOperationsError::InvalidSchema(
+                "Authentication schema has not been initialized".into(),
+            )
+        })?;
+        let dialect = Dialect::of(self.pool());
+
         session_data.updated_at = Utc::now();
-        let schema = AuthDatabaseSchema::new();
-        let s = &schema.session;
 
-        let res = on_pool_execute!(self.pool(), |qb| {
-            qb.push("UPDATE ");
-            push_quoted_ident(&mut qb, &s.table);
-            qb.push(" SET ");
-            push_quoted_ident(&mut qb, &s.expires_at);
-            qb.push(" = ");
-            qb.push_bind(to_naive(session_data.expires_at));
-            qb.push(", ");
-            push_quoted_ident(&mut qb, &s.ip_address);
-            qb.push(" = ");
-            qb.push_bind(&session_data.ip_address);
-            qb.push(", ");
-            push_quoted_ident(&mut qb, &s.user_agent);
-            qb.push(" = ");
-            qb.push_bind(&session_data.user_agent);
-            qb.push(", ");
-            push_quoted_ident(&mut qb, &s.updated_at);
-            qb.push(" = ");
-            qb.push_bind(to_naive(session_data.updated_at));
-            qb.push(" WHERE ");
-            push_quoted_ident(&mut qb, &s.id);
-            qb.push(" = ");
-            qb.push_bind(session_data.id.to_string());
-        });
+        let update = session_update(dialect, &schema.session, &session_data)?;
+        let affected = execute(self.pool(), &update).await?;
 
-        Ok((res.rows_affected() > 0).then_some(session_data))
+        Ok((affected > 0).then_some(session_data))
     }
-
     async fn delete_session_by_token(
         &self,
         raw_token: &str,
     ) -> Result<bool, DatabaseOperationsError> {
+        let schema = self.extension::<AuthColumns>().ok_or_else(|| {
+            DatabaseOperationsError::InvalidSchema(
+                "Authentication schema has not been initialized".into(),
+            )
+        })?;
+        let dialect = Dialect::of(self.pool());
+
         let token_hash = self.hash_session_token(raw_token);
-        let schema = AuthDatabaseSchema::new();
-        let s = &schema.session;
 
-        let res = on_pool_execute!(self.pool(), |qb| {
-            qb.push("DELETE FROM ");
-            push_quoted_ident(&mut qb, &s.table);
-            qb.push(" WHERE ");
-            push_quoted_ident(&mut qb, &s.token_hash);
-            qb.push(" = ");
-            qb.push_bind(&token_hash);
-        });
+        let delete = delete_stmt(
+            dialect,
+            &schema.session.table,
+            vec![(
+                &schema.session.token_hash.column(),
+                "=",
+                SqlValue::text(token_hash),
+            )],
+        );
 
-        Ok(res.rows_affected() > 0)
+        Ok(execute(self.pool(), &delete).await? > 0)
     }
-
     async fn delete_user_sessions(
         &self,
         user_id_value: &str,
     ) -> Result<bool, DatabaseOperationsError> {
-        let schema = AuthDatabaseSchema::new();
-        let s = &schema.session;
+        let schema = self.extension::<AuthColumns>().ok_or_else(|| {
+            DatabaseOperationsError::InvalidSchema(
+                "Authentication schema has not been initialized".into(),
+            )
+        })?;
+        let dialect = Dialect::of(self.pool());
 
-        let res = on_pool_execute!(self.pool(), |qb| {
-            qb.push("DELETE FROM ");
-            push_quoted_ident(&mut qb, &s.table);
-            qb.push(" WHERE ");
-            push_quoted_ident(&mut qb, &s.user_id);
-            qb.push(" = ");
-            qb.push_bind(user_id_value);
-        });
+        let delete = delete_stmt(
+            dialect,
+            &schema.session.table,
+            vec![(
+                &schema.session.user_id.column(),
+                "=",
+                SqlValue::text(user_id_value),
+            )],
+        );
 
-        Ok(res.rows_affected() > 0)
+        Ok(execute(self.pool(), &delete).await? > 0)
     }
-
     async fn delete_other_sessions(
         &self,
         user_id_value: &str,
         session_id_value: &str,
     ) -> Result<bool, DatabaseOperationsError> {
-        let schema = AuthDatabaseSchema::new();
-        let s = &schema.session;
+        let schema = self.extension::<AuthColumns>().ok_or_else(|| {
+            DatabaseOperationsError::InvalidSchema(
+                "Authentication schema has not been initialized".into(),
+            )
+        })?;
+        let dialect = Dialect::of(self.pool());
 
-        let res = on_pool_execute!(self.pool(), |qb| {
-            qb.push("DELETE FROM ");
-            push_quoted_ident(&mut qb, &s.table);
-            qb.push(" WHERE ");
-            push_quoted_ident(&mut qb, &s.user_id);
-            qb.push(" = ");
-            qb.push_bind(user_id_value);
-            qb.push(" AND ");
-            push_quoted_ident(&mut qb, &s.id);
-            qb.push(" <> ");
-            qb.push_bind(session_id_value);
-        });
+        let delete = delete_stmt(
+            dialect,
+            &schema.session.table,
+            vec![
+                (
+                    &schema.session.user_id.column(),
+                    "=",
+                    SqlValue::text(user_id_value),
+                ),
+                (
+                    &schema.session.id.column(),
+                    "<>",
+                    SqlValue::text(session_id_value),
+                ),
+            ],
+        );
 
-        Ok(res.rows_affected() > 0)
+        Ok(execute(self.pool(), &delete).await? > 0)
     }
-
     async fn consume_session_by_token(
         &self,
         raw_token: &str,
     ) -> Result<Option<Session>, DatabaseOperationsError> {
-        let token_hash = self.hash_session_token(raw_token);
-        let schema = AuthDatabaseSchema::new();
-        let s = &schema.session;
+        let schema = self.extension::<AuthColumns>().ok_or_else(|| {
+            DatabaseOperationsError::InvalidSchema(
+                "Authentication schema has not been initialized".into(),
+            )
+        })?;
+        let dialect = Dialect::of(self.pool());
 
-        run_consume_tx! {
-            pool: self.pool(),
-            table: &s.table,
-            cols: [
-                &s.id,
-                &s.user_id,
-                &s.token_hash,
-                &s.expires_at,
-                &s.ip_address,
-                &s.user_agent,
-                &s.created_at,
-                &s.updated_at,
-            ],
-            where_col: &s.token_hash,
-            where_val: &token_hash,
-            id_col: &s.id,
-            map_row: |row| session_row_from_row(&row, &schema).and_then(|r| map_session(r, Some(raw_token)))
-        }
+        let token_hash = self.hash_session_token(raw_token);
+
+        let mut select = session_select(dialect, &schema.session);
+        select.filter(vec![(
+            &schema.session.token_hash.column(),
+            "=",
+            SqlValue::text(token_hash),
+        )]);
+
+        consume(
+            self.pool(),
+            &select,
+            |row| session_from_row(row, &schema.session, raw_token),
+            |session: &Session| session.id.to_string(),
+            |id| {
+                delete_stmt(
+                    dialect,
+                    &schema.session.table,
+                    vec![(&schema.session.id.column(), "=", SqlValue::text(id))],
+                )
+            },
+        )
+        .await
     }
 
     // -------------------- Accounts --------------------
-
     async fn create_account(
         &self,
         mut account_data: Account,
     ) -> Result<Account, DatabaseOperationsError> {
+        let schema = self.extension::<AuthColumns>().ok_or_else(|| {
+            DatabaseOperationsError::InvalidSchema(
+                "Authentication schema has not been initialized".into(),
+            )
+        })?;
+        let dialect = Dialect::of(self.pool());
+
         let now = Utc::now();
         account_data.created_at = now;
         account_data.updated_at = now;
 
-        let access_token = encrypt_optional(self.secrets(), account_data.access_token.as_deref())?;
-        let refresh_token =
-            encrypt_optional(self.secrets(), account_data.refresh_token.as_deref())?;
-        let id_token = encrypt_optional(self.secrets(), account_data.id_token.as_deref())?;
+        let tokens = encrypt_tokens(self.secrets(), &account_data)?;
 
-        let schema = AuthDatabaseSchema::new();
-        let a = &schema.account;
-
-        on_pool_execute!(self.pool(), |qb| {
-            qb.push("INSERT INTO ");
-            push_quoted_ident(&mut qb, &a.table);
-            qb.push(" (");
-            for (idx, col) in [
-                &a.id,
-                &a.user_id,
-                &a.account_id,
-                &a.provider_id,
-                &a.access_token,
-                &a.refresh_token,
-                &a.access_token_expires_at,
-                &a.refresh_token_expires_at,
-                &a.scope,
-                &a.id_token,
-                &a.password_hash,
-                &a.created_at,
-                &a.updated_at,
-            ]
-            .iter()
-            .enumerate()
-            {
-                if idx > 0 {
-                    qb.push(", ");
-                }
-                push_quoted_ident(&mut qb, col);
-            }
-            qb.push(") VALUES (");
-            qb.push_bind(account_data.id.to_string());
-            qb.push(", ");
-            qb.push_bind(account_data.user_id.to_string());
-            qb.push(", ");
-            qb.push_bind(&account_data.account_id);
-            qb.push(", ");
-            qb.push_bind(&account_data.provider_id);
-            qb.push(", ");
-            qb.push_bind(&access_token);
-            qb.push(", ");
-            qb.push_bind(&refresh_token);
-            qb.push(", ");
-            qb.push_bind(account_data.access_token_expires_at.map(to_naive));
-            qb.push(", ");
-            qb.push_bind(account_data.refresh_token_expires_at.map(to_naive));
-            qb.push(", ");
-            qb.push_bind(&account_data.scope);
-            qb.push(", ");
-            qb.push_bind(&id_token);
-            qb.push(", ");
-            qb.push_bind(&account_data.password_hash);
-            qb.push(", ");
-            qb.push_bind(to_naive(account_data.created_at));
-            qb.push(", ");
-            qb.push_bind(to_naive(account_data.updated_at));
-            qb.push(")");
-        });
+        let insert = account_insert(dialect, &schema.account, &account_data, &tokens)?;
+        execute(self.pool(), &insert).await?;
 
         Ok(account_data)
     }
-
     async fn find_account_by_id(
         &self,
         account_id_value: &str,
     ) -> Result<Option<Account>, DatabaseOperationsError> {
-        let schema = AuthDatabaseSchema::new();
-        let a = &schema.account;
+        let schema = self.extension::<AuthColumns>().ok_or_else(|| {
+            DatabaseOperationsError::InvalidSchema(
+                "Authentication schema has not been initialized".into(),
+            )
+        })?;
+        let dialect = Dialect::of(self.pool());
 
-        let row = run_select_optional!(
-            self.pool(),
-            &schema,
-            |r, sch| {
-                account_row_from_row(r, sch).and_then(|row| map_account(row, self.secrets()))
-            },
-            |qb| {
-                qb.push("SELECT ");
-                for (idx, col) in [
-                    &a.id,
-                    &a.user_id,
-                    &a.account_id,
-                    &a.provider_id,
-                    &a.access_token,
-                    &a.refresh_token,
-                    &a.access_token_expires_at,
-                    &a.refresh_token_expires_at,
-                    &a.scope,
-                    &a.id_token,
-                    &a.password_hash,
-                    &a.created_at,
-                    &a.updated_at,
-                ]
-                .iter()
-                .enumerate()
-                {
-                    if idx > 0 {
-                        qb.push(", ");
-                    }
-                    push_quoted_ident(&mut qb, col);
-                }
-                qb.push(" FROM ");
-                push_quoted_ident(&mut qb, &a.table);
-                qb.push(" WHERE ");
-                push_quoted_ident(&mut qb, &a.id);
-                qb.push(" = ");
-                qb.push_bind(account_id_value);
-            }
-        );
+        let mut select = account_select(dialect, &schema.account);
+        select.filter(vec![(
+            &schema.account.id.column(),
+            "=",
+            SqlValue::text(account_id_value),
+        )]);
 
-        Ok(row)
+        fetch_optional(self.pool(), &select)
+            .await?
+            .map(|row| account_from_row(&row, &schema.account, self.secrets()))
+            .transpose()
     }
-
     async fn find_account_by_provider(
         &self,
         provider_id_value: &str,
         account_id_value: &str,
     ) -> Result<Option<Account>, DatabaseOperationsError> {
-        let schema = AuthDatabaseSchema::new();
-        let a = &schema.account;
+        let schema = self.extension::<AuthColumns>().ok_or_else(|| {
+            DatabaseOperationsError::InvalidSchema(
+                "Authentication schema has not been initialized".into(),
+            )
+        })?;
+        let dialect = Dialect::of(self.pool());
 
-        let row = run_select_optional!(
-            self.pool(),
-            &schema,
-            |r, sch| {
-                account_row_from_row(r, sch).and_then(|row| map_account(row, self.secrets()))
-            },
-            |qb| {
-                qb.push("SELECT ");
-                for (idx, col) in [
-                    &a.id,
-                    &a.user_id,
-                    &a.account_id,
-                    &a.provider_id,
-                    &a.access_token,
-                    &a.refresh_token,
-                    &a.access_token_expires_at,
-                    &a.refresh_token_expires_at,
-                    &a.scope,
-                    &a.id_token,
-                    &a.password_hash,
-                    &a.created_at,
-                    &a.updated_at,
-                ]
-                .iter()
-                .enumerate()
-                {
-                    if idx > 0 {
-                        qb.push(", ");
-                    }
-                    push_quoted_ident(&mut qb, col);
-                }
-                qb.push(" FROM ");
-                push_quoted_ident(&mut qb, &a.table);
-                qb.push(" WHERE ");
-                push_quoted_ident(&mut qb, &a.provider_id);
-                qb.push(" = ");
-                qb.push_bind(provider_id_value);
-                qb.push(" AND ");
-                push_quoted_ident(&mut qb, &a.account_id);
-                qb.push(" = ");
-                qb.push_bind(account_id_value);
-            }
-        );
+        let mut select = account_select(dialect, &schema.account);
+        select.filter(vec![
+            (
+                &schema.account.provider_id.column(),
+                "=",
+                SqlValue::text(provider_id_value),
+            ),
+            (
+                &schema.account.account_id.column(),
+                "=",
+                SqlValue::text(account_id_value),
+            ),
+        ]);
 
-        Ok(row)
+        fetch_optional(self.pool(), &select)
+            .await?
+            .map(|row| account_from_row(&row, &schema.account, self.secrets()))
+            .transpose()
     }
-
     async fn find_accounts_by_user_id(
         &self,
         user_id_value: &str,
     ) -> Result<Vec<Account>, DatabaseOperationsError> {
-        let schema = AuthDatabaseSchema::new();
-        let a = &schema.account;
+        let schema = self.extension::<AuthColumns>().ok_or_else(|| {
+            DatabaseOperationsError::InvalidSchema(
+                "Authentication schema has not been initialized".into(),
+            )
+        })?;
+        let dialect = Dialect::of(self.pool());
 
-        let rows = run_select_all!(
-            self.pool(),
-            &schema,
-            |r, sch| {
-                account_row_from_row(r, sch).and_then(|row| map_account(row, self.secrets()))
-            },
-            |qb| {
-                qb.push("SELECT ");
-                for (idx, col) in [
-                    &a.id,
-                    &a.user_id,
-                    &a.account_id,
-                    &a.provider_id,
-                    &a.access_token,
-                    &a.refresh_token,
-                    &a.access_token_expires_at,
-                    &a.refresh_token_expires_at,
-                    &a.scope,
-                    &a.id_token,
-                    &a.password_hash,
-                    &a.created_at,
-                    &a.updated_at,
-                ]
-                .iter()
-                .enumerate()
-                {
-                    if idx > 0 {
-                        qb.push(", ");
-                    }
-                    push_quoted_ident(&mut qb, col);
-                }
-                qb.push(" FROM ");
-                push_quoted_ident(&mut qb, &a.table);
-                qb.push(" WHERE ");
-                push_quoted_ident(&mut qb, &a.user_id);
-                qb.push(" = ");
-                qb.push_bind(user_id_value);
-            }
-        );
+        let mut select = account_select(dialect, &schema.account);
+        select.filter(vec![(
+            &schema.account.user_id.column(),
+            "=",
+            SqlValue::text(user_id_value),
+        )]);
 
-        Ok(rows)
+        fetch_all(self.pool(), &select)
+            .await?
+            .iter()
+            .map(|row| account_from_row(row, &schema.account, self.secrets()))
+            .collect()
     }
-
     async fn update_account(
         &self,
         mut account_data: Account,
     ) -> Result<Option<Account>, DatabaseOperationsError> {
+        let schema = self.extension::<AuthColumns>().ok_or_else(|| {
+            DatabaseOperationsError::InvalidSchema(
+                "Authentication schema has not been initialized".into(),
+            )
+        })?;
+        let dialect = Dialect::of(self.pool());
+
         account_data.updated_at = Utc::now();
 
-        let access_token = encrypt_optional(self.secrets(), account_data.access_token.as_deref())?;
-        let refresh_token =
-            encrypt_optional(self.secrets(), account_data.refresh_token.as_deref())?;
-        let id_token = encrypt_optional(self.secrets(), account_data.id_token.as_deref())?;
+        let tokens = encrypt_tokens(self.secrets(), &account_data)?;
 
-        let schema = AuthDatabaseSchema::new();
-        let a = &schema.account;
+        let update = account_update(dialect, &schema.account, &account_data, &tokens)?;
+        let affected = execute(self.pool(), &update).await?;
 
-        let res = on_pool_execute!(self.pool(), |qb| {
-            qb.push("UPDATE ");
-            push_quoted_ident(&mut qb, &a.table);
-            qb.push(" SET ");
-            push_quoted_ident(&mut qb, &a.user_id);
-            qb.push(" = ");
-            qb.push_bind(account_data.user_id.to_string());
-            qb.push(", ");
-            push_quoted_ident(&mut qb, &a.account_id);
-            qb.push(" = ");
-            qb.push_bind(&account_data.account_id);
-            qb.push(", ");
-            push_quoted_ident(&mut qb, &a.provider_id);
-            qb.push(" = ");
-            qb.push_bind(&account_data.provider_id);
-            qb.push(", ");
-            push_quoted_ident(&mut qb, &a.access_token);
-            qb.push(" = ");
-            qb.push_bind(&access_token);
-            qb.push(", ");
-            push_quoted_ident(&mut qb, &a.refresh_token);
-            qb.push(" = ");
-            qb.push_bind(&refresh_token);
-            qb.push(", ");
-            push_quoted_ident(&mut qb, &a.access_token_expires_at);
-            qb.push(" = ");
-            qb.push_bind(account_data.access_token_expires_at.map(to_naive));
-            qb.push(", ");
-            push_quoted_ident(&mut qb, &a.refresh_token_expires_at);
-            qb.push(" = ");
-            qb.push_bind(account_data.refresh_token_expires_at.map(to_naive));
-            qb.push(", ");
-            push_quoted_ident(&mut qb, &a.scope);
-            qb.push(" = ");
-            qb.push_bind(&account_data.scope);
-            qb.push(", ");
-            push_quoted_ident(&mut qb, &a.id_token);
-            qb.push(" = ");
-            qb.push_bind(&id_token);
-            qb.push(", ");
-            push_quoted_ident(&mut qb, &a.password_hash);
-            qb.push(" = ");
-            qb.push_bind(&account_data.password_hash);
-            qb.push(", ");
-            push_quoted_ident(&mut qb, &a.updated_at);
-            qb.push(" = ");
-            qb.push_bind(to_naive(account_data.updated_at));
-            qb.push(" WHERE ");
-            push_quoted_ident(&mut qb, &a.id);
-            qb.push(" = ");
-            qb.push_bind(account_data.id.to_string());
-        });
-
-        Ok((res.rows_affected() > 0).then_some(account_data))
+        Ok((affected > 0).then_some(account_data))
     }
-
     async fn delete_account_by_id(
         &self,
         account_id_value: &str,
     ) -> Result<bool, DatabaseOperationsError> {
-        let schema = AuthDatabaseSchema::new();
-        let a = &schema.account;
+        let schema = self.extension::<AuthColumns>().ok_or_else(|| {
+            DatabaseOperationsError::InvalidSchema(
+                "Authentication schema has not been initialized".into(),
+            )
+        })?;
+        let dialect = Dialect::of(self.pool());
 
-        let res = on_pool_execute!(self.pool(), |qb| {
-            qb.push("DELETE FROM ");
-            push_quoted_ident(&mut qb, &a.table);
-            qb.push(" WHERE ");
-            push_quoted_ident(&mut qb, &a.id);
-            qb.push(" = ");
-            qb.push_bind(account_id_value);
-        });
+        let delete = delete_stmt(
+            dialect,
+            &schema.account.table,
+            vec![(
+                &schema.account.id.column(),
+                "=",
+                SqlValue::text(account_id_value),
+            )],
+        );
 
-        Ok(res.rows_affected() > 0)
+        Ok(execute(self.pool(), &delete).await? > 0)
     }
-
     async fn delete_accounts_by_user_id(
         &self,
         user_id_value: &str,
     ) -> Result<bool, DatabaseOperationsError> {
-        let schema = AuthDatabaseSchema::new();
-        let a = &schema.account;
+        let schema = self.extension::<AuthColumns>().ok_or_else(|| {
+            DatabaseOperationsError::InvalidSchema(
+                "Authentication schema has not been initialized".into(),
+            )
+        })?;
+        let dialect = Dialect::of(self.pool());
 
-        let res = on_pool_execute!(self.pool(), |qb| {
-            qb.push("DELETE FROM ");
-            push_quoted_ident(&mut qb, &a.table);
-            qb.push(" WHERE ");
-            push_quoted_ident(&mut qb, &a.user_id);
-            qb.push(" = ");
-            qb.push_bind(user_id_value);
-        });
+        let delete = delete_stmt(
+            dialect,
+            &schema.account.table,
+            vec![(
+                &schema.account.user_id.column(),
+                "=",
+                SqlValue::text(user_id_value),
+            )],
+        );
 
-        Ok(res.rows_affected() > 0)
+        Ok(execute(self.pool(), &delete).await? > 0)
     }
 
     // -------------------- Verifications --------------------
-
     async fn create_verification(
         &self,
         mut verification_data: Verification,
     ) -> Result<Verification, DatabaseOperationsError> {
+        let schema = self.extension::<AuthColumns>().ok_or_else(|| {
+            DatabaseOperationsError::InvalidSchema(
+                "Authentication schema has not been initialized".into(),
+            )
+        })?;
+        let dialect = Dialect::of(self.pool());
+
         verification_data.identifier =
-            hash_verification_identifier(self, &verification_data.identifier);
+            self.hash_verification_identifier(&verification_data.identifier);
         let encrypted_value = self.encrypt(&verification_data.value)?;
 
         let now = Utc::now();
         verification_data.created_at = now;
         verification_data.updated_at = now;
 
-        let schema = AuthDatabaseSchema::new();
-        let v = &schema.verification;
-
-        on_pool_execute!(self.pool(), |qb| {
-            qb.push("INSERT INTO ");
-            push_quoted_ident(&mut qb, &v.table);
-            qb.push(" (");
-            for (idx, col) in [
-                &v.id,
-                &v.identifier,
-                &v.value,
-                &v.expires_at,
-                &v.created_at,
-                &v.updated_at,
-            ]
-            .iter()
-            .enumerate()
-            {
-                if idx > 0 {
-                    qb.push(", ");
-                }
-                push_quoted_ident(&mut qb, col);
-            }
-            qb.push(") VALUES (");
-            qb.push_bind(verification_data.id.to_string());
-            qb.push(", ");
-            qb.push_bind(&verification_data.identifier);
-            qb.push(", ");
-            qb.push_bind(&encrypted_value);
-            qb.push(", ");
-            qb.push_bind(to_naive(verification_data.expires_at));
-            qb.push(", ");
-            qb.push_bind(to_naive(verification_data.created_at));
-            qb.push(", ");
-            qb.push_bind(to_naive(verification_data.updated_at));
-            qb.push(")");
-        });
+        let insert = verification_insert(
+            dialect,
+            &schema.verification,
+            &verification_data,
+            &encrypted_value,
+        )?;
+        execute(self.pool(), &insert).await?;
 
         Ok(verification_data)
     }
-
     async fn find_verification_by_id(
         &self,
         verification_id: &str,
     ) -> Result<Option<Verification>, DatabaseOperationsError> {
-        let schema = AuthDatabaseSchema::new();
-        let v = &schema.verification;
+        let schema = self.extension::<AuthColumns>().ok_or_else(|| {
+            DatabaseOperationsError::InvalidSchema(
+                "Authentication schema has not been initialized".into(),
+            )
+        })?;
+        let dialect = Dialect::of(self.pool());
 
-        let row = run_select_optional!(
-            self.pool(),
-            &schema,
-            |r, sch| {
-                verification_row_from_row(r, sch)
-                    .and_then(|row| map_verification(row, self.secrets()))
-            },
-            |qb| {
-                qb.push("SELECT ");
-                for (idx, col) in [
-                    &v.id,
-                    &v.identifier,
-                    &v.value,
-                    &v.expires_at,
-                    &v.created_at,
-                    &v.updated_at,
-                ]
-                .iter()
-                .enumerate()
-                {
-                    if idx > 0 {
-                        qb.push(", ");
-                    }
-                    push_quoted_ident(&mut qb, col);
-                }
-                qb.push(" FROM ");
-                push_quoted_ident(&mut qb, &v.table);
-                qb.push(" WHERE ");
-                push_quoted_ident(&mut qb, &v.id);
-                qb.push(" = ");
-                qb.push_bind(verification_id);
-            }
-        );
+        let mut select = verification_select(dialect, &schema.verification);
+        select.filter(vec![(
+            &schema.verification.id.column(),
+            "=",
+            SqlValue::text(verification_id),
+        )]);
 
-        Ok(row)
+        fetch_optional(self.pool(), &select)
+            .await?
+            .map(|row| verification_from_row(&row, &schema.verification, self.secrets()))
+            .transpose()
     }
-
     async fn find_verification_by_identifier(
         &self,
         identifier_value: &str,
     ) -> Result<Option<Verification>, DatabaseOperationsError> {
-        let identifier_hash = hash_verification_identifier(self, identifier_value);
-        let schema = AuthDatabaseSchema::new();
-        let v = &schema.verification;
+        let schema = self.extension::<AuthColumns>().ok_or_else(|| {
+            DatabaseOperationsError::InvalidSchema(
+                "Authentication schema has not been initialized".into(),
+            )
+        })?;
+        let dialect = Dialect::of(self.pool());
 
-        let row = run_select_optional!(
-            self.pool(),
-            &schema,
-            |r, sch| {
-                verification_row_from_row(r, sch)
-                    .and_then(|row| map_verification(row, self.secrets()))
-            },
-            |qb| {
-                qb.push("SELECT ");
-                for (idx, col) in [
-                    &v.id,
-                    &v.identifier,
-                    &v.value,
-                    &v.expires_at,
-                    &v.created_at,
-                    &v.updated_at,
-                ]
-                .iter()
-                .enumerate()
-                {
-                    if idx > 0 {
-                        qb.push(", ");
-                    }
-                    push_quoted_ident(&mut qb, col);
-                }
-                qb.push(" FROM ");
-                push_quoted_ident(&mut qb, &v.table);
-                qb.push(" WHERE ");
-                push_quoted_ident(&mut qb, &v.identifier);
-                qb.push(" = ");
-                qb.push_bind(&identifier_hash);
-            }
-        );
+        let identifier_hash = self.hash_verification_identifier(identifier_value);
 
-        Ok(row)
+        let mut select = verification_select(dialect, &schema.verification);
+        select.filter(vec![(
+            &schema.verification.identifier.column(),
+            "=",
+            SqlValue::text(identifier_hash),
+        )]);
+
+        fetch_optional(self.pool(), &select)
+            .await?
+            .map(|row| verification_from_row(&row, &schema.verification, self.secrets()))
+            .transpose()
     }
-
     async fn update_verification(
         &self,
         mut verification_data: Verification,
     ) -> Result<Option<Verification>, DatabaseOperationsError> {
-        verification_data.identifier =
-            hash_verification_identifier(self, &verification_data.identifier);
+        let schema = self.extension::<AuthColumns>().ok_or_else(|| {
+            DatabaseOperationsError::InvalidSchema(
+                "Authentication schema has not been initialized".into(),
+            )
+        })?;
+        let dialect = Dialect::of(self.pool());
+
+        // The identifier is already hashed; it is stored as given.
         let encrypted_value = self.encrypt(&verification_data.value)?;
         verification_data.updated_at = Utc::now();
 
-        let schema = AuthDatabaseSchema::new();
-        let v = &schema.verification;
+        let update = verification_update(
+            dialect,
+            &schema.verification,
+            &verification_data,
+            &encrypted_value,
+        )?;
+        let affected = execute(self.pool(), &update).await?;
 
-        let res = on_pool_execute!(self.pool(), |qb| {
-            qb.push("UPDATE ");
-            push_quoted_ident(&mut qb, &v.table);
-            qb.push(" SET ");
-            push_quoted_ident(&mut qb, &v.identifier);
-            qb.push(" = ");
-            qb.push_bind(&verification_data.identifier);
-            qb.push(", ");
-            push_quoted_ident(&mut qb, &v.value);
-            qb.push(" = ");
-            qb.push_bind(&encrypted_value);
-            qb.push(", ");
-            push_quoted_ident(&mut qb, &v.expires_at);
-            qb.push(" = ");
-            qb.push_bind(to_naive(verification_data.expires_at));
-            qb.push(", ");
-            push_quoted_ident(&mut qb, &v.updated_at);
-            qb.push(" = ");
-            qb.push_bind(to_naive(verification_data.updated_at));
-            qb.push(" WHERE ");
-            push_quoted_ident(&mut qb, &v.id);
-            qb.push(" = ");
-            qb.push_bind(verification_data.id.to_string());
-        });
-
-        Ok((res.rows_affected() > 0).then_some(verification_data))
+        Ok((affected > 0).then_some(verification_data))
     }
-
     async fn delete_verification_by_id(
         &self,
         verification_id: &str,
     ) -> Result<bool, DatabaseOperationsError> {
-        let schema = AuthDatabaseSchema::new();
-        let v = &schema.verification;
+        let schema = self.extension::<AuthColumns>().ok_or_else(|| {
+            DatabaseOperationsError::InvalidSchema(
+                "Authentication schema has not been initialized".into(),
+            )
+        })?;
+        let dialect = Dialect::of(self.pool());
 
-        let res = on_pool_execute!(self.pool(), |qb| {
-            qb.push("DELETE FROM ");
-            push_quoted_ident(&mut qb, &v.table);
-            qb.push(" WHERE ");
-            push_quoted_ident(&mut qb, &v.id);
-            qb.push(" = ");
-            qb.push_bind(verification_id);
-        });
+        let delete = delete_stmt(
+            dialect,
+            &schema.verification.table,
+            vec![(
+                &schema.verification.id.column(),
+                "=",
+                SqlValue::text(verification_id),
+            )],
+        );
 
-        Ok(res.rows_affected() > 0)
+        Ok(execute(self.pool(), &delete).await? > 0)
     }
-
     async fn delete_verifications_by_identifier(
         &self,
         identifier_value: &str,
     ) -> Result<bool, DatabaseOperationsError> {
-        let identifier_hash = hash_verification_identifier(self, identifier_value);
-        let schema = AuthDatabaseSchema::new();
-        let v = &schema.verification;
+        let schema = self.extension::<AuthColumns>().ok_or_else(|| {
+            DatabaseOperationsError::InvalidSchema(
+                "Authentication schema has not been initialized".into(),
+            )
+        })?;
+        let dialect = Dialect::of(self.pool());
 
-        let res = on_pool_execute!(self.pool(), |qb| {
-            qb.push("DELETE FROM ");
-            push_quoted_ident(&mut qb, &v.table);
-            qb.push(" WHERE ");
-            push_quoted_ident(&mut qb, &v.identifier);
-            qb.push(" = ");
-            qb.push_bind(&identifier_hash);
-        });
+        let identifier_hash = self.hash_verification_identifier(identifier_value);
 
-        Ok(res.rows_affected() > 0)
+        let delete = delete_stmt(
+            dialect,
+            &schema.verification.table,
+            vec![(
+                &schema.verification.identifier.column(),
+                "=",
+                SqlValue::text(identifier_hash),
+            )],
+        );
+
+        Ok(execute(self.pool(), &delete).await? > 0)
     }
-
     async fn consume_verification(
         &self,
         identifier_value: &str,
     ) -> Result<Option<Verification>, DatabaseOperationsError> {
-        let identifier_hash = hash_verification_identifier(self, identifier_value);
-        let schema = AuthDatabaseSchema::new();
-        let v = &schema.verification;
+        let schema = self.extension::<AuthColumns>().ok_or_else(|| {
+            DatabaseOperationsError::InvalidSchema(
+                "Authentication schema has not been initialized".into(),
+            )
+        })?;
+        let dialect = Dialect::of(self.pool());
 
-        run_consume_tx! {
-            pool: self.pool(),
-            table: &v.table,
-            cols: [
-                &v.id,
-                &v.identifier,
-                &v.value,
-                &v.expires_at,
-                &v.created_at,
-                &v.updated_at,
-            ],
-            where_col: &v.identifier,
-            where_val: &identifier_hash,
-            id_col: &v.id,
-            map_row: |row| verification_row_from_row(&row, &schema).and_then(|row| map_verification(row, self.secrets()))
-        }
+        let identifier_hash = self.hash_verification_identifier(identifier_value);
+
+        let mut select = verification_select(dialect, &schema.verification);
+        select.filter(vec![(
+            &schema.verification.identifier.column(),
+            "=",
+            SqlValue::text(identifier_hash),
+        )]);
+
+        consume(
+            self.pool(),
+            &select,
+            |row| verification_from_row(row, &schema.verification, self.secrets()),
+            |verification: &Verification| verification.id.to_string(),
+            |id| {
+                delete_stmt(
+                    dialect,
+                    &schema.verification.table,
+                    vec![(&schema.verification.id.column(), "=", SqlValue::text(id))],
+                )
+            },
+        )
+        .await
     }
 }

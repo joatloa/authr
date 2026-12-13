@@ -1,7 +1,7 @@
 use crate::auth::database::operations::AuthDatabaseOperations;
 use crate::auth::error::ServerError;
 
-use authr_core::{AuthrDatabase, GlobalContext, middleware::get_request_origin};
+use authr_core::{AuthrConfig, AuthrPool, middleware::get_request_origin};
 use serde::{Deserialize, Serialize};
 use uniroute::{HttpRequest, HttpResponse, extract, header};
 use url::Url;
@@ -56,32 +56,30 @@ pub struct SignOutResponse {
     ),
     err
 )]
-pub async fn sign_out<D>(
+pub async fn sign_out<P>(
     req: HttpRequest,
-    global_ctx: extract::Data<GlobalContext<D>>,
+    store: extract::Data<AuthrPool<P>>,
+    authr_cfg: extract::Data<AuthrConfig>,
     plugin_ctx: extract::Data<AuthPluginContext>,
     body: extract::Json<SignOutRequest>,
 ) -> Result<HttpResponse, ServerError>
 where
-    D: Send + Sync + 'static,
-    AuthrDatabase<D>: AuthDatabaseOperations,
+    P: Send + Sync + 'static,
+    AuthrPool<P>: AuthDatabaseOperations,
 {
     let body = body.into_inner();
 
     // ----- Resolve callback URL
     let request_origin = get_request_origin(&req).ok_or(ServerError::InvalidRequestOrigin)?;
-    let callback_url = resolve_callback_url(
-        &global_ctx.config,
-        &request_origin,
-        body.callback_url.as_deref(),
-    )?
-    .map(|url| Url::parse(&url))
-    .transpose()
-    .map_err(|_| ServerError::InvalidCallbackUrl)?;
+    let callback_url =
+        resolve_callback_url(&authr_cfg, &request_origin, body.callback_url.as_deref())?
+            .map(|url| Url::parse(&url))
+            .transpose()
+            .map_err(|_| ServerError::InvalidCallbackUrl)?;
 
     // ----- Consume session
     let session = if let Some(token) = extract_session_token(&req).as_deref() {
-        match global_ctx.database.consume_session_by_token(token).await {
+        match store.consume_session_by_token(token).await {
             Ok(Some(session)) => {
                 tracing::info!(session_id = %session.id, user_id = %session.user_id, "Session consumed successfully");
                 Some(session)
@@ -105,7 +103,7 @@ where
         tracing::debug!(user_id = %session.user_id, "Attempting provider logout");
 
         create_provider_logout_url(
-            &global_ctx.database,
+            &store,
             &plugin_ctx,
             session.user_id,
             callback_url.as_ref(),

@@ -1,10 +1,13 @@
+use argon2::Argon2;
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use uniroute::{HttpRequest, HttpResponse, extract, header};
 use url::Url;
 
 use authr_core::{
-    AuthrDatabase, GlobalContext, crypto::generate_random_token, middleware::get_request_origin,
+    AuthrConfig, AuthrPool,
+    crypto::{self, generate_random_token},
+    middleware::get_request_origin,
 };
 use utoipa::ToSchema;
 
@@ -53,24 +56,24 @@ pub struct RequestPasswordResetResponse {
     )
 )]
 #[tracing::instrument(name = "auth.request_password_reset", skip_all)]
-pub async fn request_password_reset<D>(
+pub async fn request_password_reset<P>(
     req: HttpRequest,
-    global_ctx: extract::Data<GlobalContext<D>>,
+    store: extract::Data<AuthrPool<P>>,
+    authr_cfg: extract::Data<AuthrConfig>,
     plugin_ctx: extract::Data<AuthPluginContext>,
     body: extract::Json<RequestPasswordReset>,
 ) -> Result<HttpResponse, ServerError>
 where
-    D: Send + Sync + 'static,
-    AuthrDatabase<D>: AuthDatabaseOperations,
+    P: Send + Sync + 'static,
+    AuthrPool<P>: AuthDatabaseOperations,
 {
-    let store = &global_ctx.database;
-    let config = &plugin_ctx.config;
+    let plugin_cfg = &plugin_ctx.config;
 
     let body = body.into_inner();
 
     // ----- Check feature availability
-    let email_and_password_cfg = &config.authentication.email_and_password;
-    let password_reset_cfg = &config.authentication.password_reset;
+    let email_and_password_cfg = &plugin_cfg.authentication.email_and_password;
+    let password_reset_cfg = &plugin_cfg.authentication.password_reset;
     if !email_and_password_cfg.enabled || !password_reset_cfg.enabled {
         return Err(ServerError::FeatureDisabled("Reset password").into());
     }
@@ -88,11 +91,8 @@ where
 
     // ----- Resolve redirect URL
     let request_origin = get_request_origin(&req).ok_or(ServerError::InvalidRequestOrigin)?;
-    let redirect_to = resolve_callback_url(
-        &global_ctx.config,
-        &request_origin,
-        body.redirect_to.as_deref(),
-    )?;
+    let redirect_to =
+        resolve_callback_url(&authr_cfg, &request_origin, body.redirect_to.as_deref())?;
 
     // ----- Find user
     let Some(user) = store.find_user_by_email(&email).await? else {
@@ -116,7 +116,7 @@ where
 
     let reset_url = build_password_reset_url(
         &request_origin,
-        &global_ctx.config.base_path,
+        &authr_cfg.base_path,
         &token,
         redirect_to.as_deref(),
     )?;
@@ -178,15 +178,16 @@ pub struct CallbackQuery {
     )
 )]
 #[tracing::instrument(name = "auth.reset_password_callback", skip_all)]
-pub async fn reset_password_callback<D>(
+pub async fn reset_password_callback<P>(
     req: HttpRequest,
-    global_ctx: extract::Data<GlobalContext<D>>,
+    store: extract::Data<AuthrPool<P>>,
+    authr_cfg: extract::Data<AuthrConfig>,
     path: extract::Path<ResetPasswordPath>,
     query: extract::Query<CallbackQuery>,
 ) -> Result<HttpResponse, ServerError>
 where
-    D: Send + Sync + 'static,
-    AuthrDatabase<D>: AuthDatabaseOperations,
+    P: Send + Sync + 'static,
+    AuthrPool<P>: AuthDatabaseOperations,
 {
     // ----- Extract request parameters
     let verification_token = path.into_inner().token;
@@ -194,20 +195,16 @@ where
 
     // ----- Resolve callback URL
     let request_origin = get_request_origin(&req).ok_or(ServerError::InvalidRequestOrigin)?;
-    let callback_url = resolve_callback_url(
-        &global_ctx.config,
-        &request_origin,
-        Some(&query.callback_url),
-    )?
-    .ok_or(ServerError::InvalidCallbackUrl)?;
+    let callback_url =
+        resolve_callback_url(&authr_cfg, &request_origin, Some(&query.callback_url))?
+            .ok_or(ServerError::InvalidCallbackUrl)?;
 
     let mut redirect_url =
         Url::parse(&callback_url).map_err(|_| ServerError::InvalidCallbackUrl)?;
 
     // ----- Validate reset token
     let identifier = format!("{VERIFICATION_PREFIX_RESET_PASSWORD}{verification_token}");
-    let valid = global_ctx
-        .database
+    let valid = store
         .find_verification_by_identifier(&identifier)
         .await?
         .is_some_and(|verification| verification.expires_at > Utc::now());
@@ -270,17 +267,17 @@ pub struct ResetPasswordResponse {
     )
 )]
 #[tracing::instrument(name = "auth.reset_password", skip_all)]
-pub async fn reset_password<D>(
-    global_ctx: extract::Data<GlobalContext<D>>,
+pub async fn reset_password<P>(
+    store: extract::Data<AuthrPool<P>>,
+    argon2: extract::Data<Argon2<'static>>,
     plugin_ctx: extract::Data<AuthPluginContext>,
     query: Option<extract::Query<ResetPasswordQuery>>,
     body: extract::Json<ResetPasswordRequest>,
 ) -> Result<HttpResponse, ServerError>
 where
-    D: Send + Sync + 'static,
-    AuthrDatabase<D>: AuthDatabaseOperations,
+    P: Send + Sync + 'static,
+    AuthrPool<P>: AuthDatabaseOperations,
 {
-    let store = &global_ctx.database;
     let config = &plugin_ctx.config;
 
     let body = body.into_inner();
@@ -323,8 +320,7 @@ where
         .ok_or(ServerError::CredentialAccountNotFound)?;
 
     // ----- Hash new password
-    let password_hash = global_ctx
-        .hash_password(body.new_password)
+    let password_hash = crypto::hash_password(argon2.into_inner(), body.new_password)
         .await
         .map_err(|_| ServerError::PasswordHashingFailed)?;
 

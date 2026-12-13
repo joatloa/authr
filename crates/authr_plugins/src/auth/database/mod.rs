@@ -5,7 +5,4 @@ pub mod schema;
 pub mod sqlx;
 
 pub use operations::AuthDatabaseOperations;
-pub use schema::{
-    AccountTableSchema, AuthDatabaseSchema, SessionTableSchema, UserTableSchema,
-    VerificationTableSchema,
-};
+pub use schema::register_auth_schema;

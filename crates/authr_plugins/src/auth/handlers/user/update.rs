@@ -2,7 +2,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use uniroute::{HttpRequest, HttpResponse, extract};
 use utoipa::ToSchema;
 
-use authr_core::{AuthrDatabase, GlobalContext};
+use authr_core::AuthrPool;
 
 use crate::auth::{
     AuthPluginContext, database::operations::AuthDatabaseOperations, error::ServerError,
@@ -45,15 +45,15 @@ pub struct UpdateUserResponse {
     )
 )]
 #[tracing::instrument(name = "auth.update_user", skip_all)]
-pub async fn update_user<D>(
+pub async fn update_user<P>(
     req: HttpRequest,
-    global_ctx: extract::Data<GlobalContext<D>>,
+    store: extract::Data<AuthrPool<P>>,
     plugin_ctx: extract::Data<AuthPluginContext>,
     body: extract::Json<UpdateUserRequest>,
 ) -> Result<HttpResponse, ServerError>
 where
-    D: Send + Sync + 'static,
-    AuthrDatabase<D>: AuthDatabaseOperations,
+    P: Send + Sync + 'static,
+    AuthrPool<P>: AuthDatabaseOperations,
 {
     // ----- Get authenticated user
     let user_id = {
@@ -74,7 +74,6 @@ where
     }
 
     // ----- Load user
-    let store = &global_ctx.database;
     let mut user = store
         .find_user_by_id(&user_id)
         .await?

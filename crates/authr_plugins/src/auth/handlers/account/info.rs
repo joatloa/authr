@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use uniroute::{HttpRequest, HttpResponse, extract};
 use utoipa::ToSchema;
 
-use authr_core::{AuthrDatabase, GlobalContext};
+use authr_core::AuthrPool;
 
 use crate::auth::{
     AuthPluginContext,
@@ -44,13 +44,13 @@ pub struct ListAccountsResponse {
     )
 )]
 #[tracing::instrument(name = "auth.list_accounts", skip_all, err)]
-pub async fn list_accounts<D>(
+pub async fn list_accounts<P>(
     req: HttpRequest,
-    global_ctx: extract::Data<GlobalContext<D>>,
+    store: extract::Data<AuthrPool<P>>,
 ) -> Result<HttpResponse, ServerError>
 where
-    D: Send + Sync + 'static,
-    AuthrDatabase<D>: AuthDatabaseOperations,
+    P: Send + Sync + 'static,
+    AuthrPool<P>: AuthDatabaseOperations,
 {
     // ----- Get authenticated user
     let user_id = {
@@ -61,10 +61,7 @@ where
     };
 
     // ----- Retrieve Linked Accounts
-    let accounts = global_ctx
-        .database
-        .find_accounts_by_user_id(&user_id.to_string())
-        .await?;
+    let accounts = store.find_accounts_by_user_id(&user_id.to_string()).await?;
 
     tracing::debug!(account_count = accounts.len(), "Retrieved linked accounts");
 
@@ -116,18 +113,16 @@ pub struct AccountInfoResponse {
     )
 )]
 #[tracing::instrument(name = "auth.account_info", skip_all, err)]
-pub async fn account_info<D>(
+pub async fn account_info<P>(
     req: HttpRequest,
-    global_ctx: extract::Data<GlobalContext<D>>,
+    store: extract::Data<AuthrPool<P>>,
     plugin_ctx: extract::Data<AuthPluginContext>,
     query: extract::Query<AccountInfoQuery>,
 ) -> Result<HttpResponse, ServerError>
 where
-    D: Send + Sync + 'static,
-    AuthrDatabase<D>: AuthDatabaseOperations,
+    P: Send + Sync + 'static,
+    AuthrPool<P>: AuthDatabaseOperations,
 {
-    let store = &global_ctx.database;
-
     // ----- Get authenticated user
     let user_id = {
         let extensions = req.extensions();
@@ -137,8 +132,7 @@ where
     };
 
     // ----- Retrieve Account
-    let mut account = global_ctx
-        .database
+    let mut account = store
         .find_account_by_id(&query.account_id)
         .await?
         .filter(|account| account.user_id == user_id)
@@ -146,7 +140,7 @@ where
 
     // ----- Refresh Access Token if Needed
     if needs_token_refresh(&account) {
-        refresh_account(store, &plugin_ctx, &mut account, false).await?;
+        refresh_account(&store, &plugin_ctx, &mut account, false).await?;
     }
 
     // ----- Retrieve Provider User Information

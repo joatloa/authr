@@ -1,9 +1,10 @@
+use argon2::Argon2;
 use serde::{Deserialize, Serialize};
 use uniroute::{HttpRequest, HttpResponse, extract};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use authr_core::{AuthrDatabase, GlobalContext};
+use authr_core::{AuthrPool, crypto};
 
 use crate::auth::{
     AuthPluginContext, database::operations::AuthDatabaseOperations, error::ServerError,
@@ -36,20 +37,21 @@ pub struct VerifyPasswordRequest {
     )
 )]
 #[tracing::instrument(name = "auth.verify_password", skip_all)]
-pub async fn verify_password<D>(
+pub async fn verify_password<P>(
     req: HttpRequest,
-    global_ctx: extract::Data<GlobalContext<D>>,
+    store: extract::Data<AuthrPool<P>>,
+    argon2: extract::Data<Argon2<'static>>,
     plugin_ctx: extract::Data<AuthPluginContext>,
     body: extract::Json<VerifyPasswordRequest>,
 ) -> Result<HttpResponse, ServerError>
 where
-    D: Send + Sync + 'static,
-    AuthrDatabase<D>: AuthDatabaseOperations,
+    P: Send + Sync + 'static,
+    AuthrPool<P>: AuthDatabaseOperations,
 {
-    let config = &plugin_ctx.config;
+    let plugin_cfg = &plugin_ctx.config;
 
     // ----- Check feature availability
-    let email_and_password_cfg = &config.authentication.email_and_password;
+    let email_and_password_cfg = &plugin_cfg.authentication.email_and_password;
     if !email_and_password_cfg.enabled {
         return Err(ServerError::FeatureDisabled("Verify password").into());
     }
@@ -64,23 +66,22 @@ where
     let body = body.into_inner();
 
     // ----- Find credential account
-    let account = global_ctx
-        .database
+    let account = store
         .find_account_by_provider("credential", &user_id)
         .await?
         .ok_or(ServerError::InvalidCredentials)?;
+
+    // ----- Verify password
     let password_hash = account
         .password_hash
         .ok_or(ServerError::InvalidCredentials)?;
-
-    // ----- Verify password
-    if !global_ctx
-        .verify_password(body.password, password_hash)
+    if !crypto::verify_password(argon2.into_inner(), body.password, password_hash)
         .await
         .map_err(|_| ServerError::PasswordVerificationFailed)?
     {
         return Err(ServerError::InvalidPassword.into());
     }
+
     tracing::debug!("Password verified successfully");
 
     // ----- Build response
@@ -115,21 +116,22 @@ pub struct ChangePasswordRequest {
     )
 )]
 #[tracing::instrument(name = "auth.change_password", skip_all)]
-pub async fn change_password<D>(
+pub async fn change_password<P>(
     req: HttpRequest,
-    global_ctx: extract::Data<GlobalContext<D>>,
+    store: extract::Data<AuthrPool<P>>,
+    argon2: extract::Data<Argon2<'static>>,
     plugin_ctx: extract::Data<AuthPluginContext>,
     body: extract::Json<ChangePasswordRequest>,
 ) -> Result<HttpResponse, ServerError>
 where
-    D: Send + Sync + 'static,
-    AuthrDatabase<D>: AuthDatabaseOperations,
+    P: Send + Sync + 'static,
+    AuthrPool<P>: AuthDatabaseOperations,
 {
-    let store = &global_ctx.database;
-    let config = &plugin_ctx.config;
+    let argon2 = argon2.into_inner();
+    let plugin_cfg = &plugin_ctx.config;
 
     // ----- Check feature availability
-    let email_and_password_cfg = &config.authentication.email_and_password;
+    let email_and_password_cfg = &plugin_cfg.authentication.email_and_password;
     if !email_and_password_cfg.enabled {
         return Err(ServerError::FeatureDisabled("Change password").into());
     }
@@ -156,24 +158,26 @@ where
         .find_account_by_provider("credential", &user_id)
         .await?
         .ok_or(ServerError::CredentialAccountNotFound)?;
+
+    // ----- Verify current password
     let password_hash = account
         .password_hash
         .as_deref()
         .ok_or(ServerError::CredentialAccountNotFound)?;
-
-    // ----- Verify current password
-    if !global_ctx
-        .verify_password(body.current_password, password_hash.to_owned())
-        .await
-        .map_err(|_| ServerError::PasswordVerificationFailed)?
+    if !crypto::verify_password(
+        argon2.clone(),
+        body.current_password,
+        password_hash.to_owned(),
+    )
+    .await
+    .map_err(|_| ServerError::PasswordVerificationFailed)?
     {
         return Err(ServerError::InvalidPassword.into());
     }
 
     // ----- Update password
     account.password_hash = Some(
-        global_ctx
-            .hash_password(body.new_password)
+        crypto::hash_password(argon2, body.new_password)
             .await
             .map_err(|_| ServerError::PasswordHashingFailed)?,
     );
@@ -186,6 +190,7 @@ where
     if body.revoke_other_sessions {
         store.delete_other_sessions(&user_id, &session_id).await?;
     }
+
     tracing::info!(
         revoke_other_sessions = body.revoke_other_sessions,
         "Password changed successfully"
@@ -216,21 +221,21 @@ pub struct SetPasswordRequest {
     )
 )]
 #[tracing::instrument(name = "auth.set_password", skip_all)]
-pub async fn set_password<D>(
+pub async fn set_password<P>(
     req: HttpRequest,
-    global_ctx: extract::Data<GlobalContext<D>>,
+    store: extract::Data<AuthrPool<P>>,
+    argon2: extract::Data<Argon2<'static>>,
     plugin_ctx: extract::Data<AuthPluginContext>,
     body: extract::Json<SetPasswordRequest>,
 ) -> Result<HttpResponse, ServerError>
 where
-    D: Send + Sync + 'static,
-    AuthrDatabase<D>: AuthDatabaseOperations,
+    P: Send + Sync + 'static,
+    AuthrPool<P>: AuthDatabaseOperations,
 {
-    let store = &global_ctx.database;
-    let config = &plugin_ctx.config;
+    let plugin_cfg = &plugin_ctx.config;
 
     // ----- Check feature availability
-    let email_and_password_cfg = &config.authentication.email_and_password;
+    let email_and_password_cfg = &plugin_cfg.authentication.email_and_password;
     if !email_and_password_cfg.enabled {
         return Err(ServerError::FeatureDisabled("Verify password").into());
     }
@@ -262,8 +267,7 @@ where
     }
 
     // ----- Hash new password
-    let password_hash = global_ctx
-        .hash_password(body.new_password)
+    let password_hash = crypto::hash_password(argon2.into_inner(), body.new_password)
         .await
         .map_err(|_| ServerError::PasswordHashingFailed)?;
 

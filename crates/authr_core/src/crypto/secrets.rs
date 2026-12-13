@@ -9,24 +9,13 @@ use hkdf::Hkdf;
 use hmac::{Hmac, KeyInit as HmacKeyInit, Mac};
 use rand::{RngCore, rngs::OsRng};
 use sha2::Sha256;
-use thiserror::Error;
+
+use crate::crypto::AuthrCryptoError;
 
 pub type HmacSha256 = Hmac<Sha256>;
 
 pub const ENCRYPTION_PREFIX: &str = "enc:v1:";
 pub const ENCRYPTION_AAD: &[u8] = b"authr:encryption:v1";
-
-#[derive(Debug, Error)]
-pub enum AuthrCryptoError {
-    #[error("Encryption failed")]
-    Encryption,
-
-    #[error("Decryption failed")]
-    Decryption,
-
-    #[error("Invalid encrypted value")]
-    InvalidCiphertext,
-}
 
 #[derive(Clone)]
 pub struct AuthrSecrets {
@@ -128,6 +117,16 @@ impl AuthrSecrets {
         ))
     }
 
+    /// Encrypts an optional value using ChaCha20-Poly1305.
+    ///
+    /// Returns `None` when the input is `None`.
+    pub fn encrypt_optional(
+        &self,
+        plaintext: Option<&str>,
+    ) -> Result<Option<String>, AuthrCryptoError> {
+        plaintext.map(|value| self.encrypt(value)).transpose()
+    }
+
     /// Decrypts a value previously encrypted with `encrypt`.
     pub fn decrypt(&self, encrypted: &str) -> Result<String, AuthrCryptoError> {
         let encoded = encrypted
@@ -158,5 +157,15 @@ impl AuthrSecrets {
             .map_err(|_| AuthrCryptoError::Decryption)?;
 
         String::from_utf8(plaintext).map_err(|_| AuthrCryptoError::Decryption)
+    }
+
+    /// Decrypts an optional value previously encrypted with `encrypt`.
+    ///
+    /// Returns `None` when the input is `None`.
+    pub fn decrypt_optional(
+        &self,
+        encrypted: Option<&str>,
+    ) -> Result<Option<String>, AuthrCryptoError> {
+        encrypted.map(|value| self.decrypt(value)).transpose()
     }
 }

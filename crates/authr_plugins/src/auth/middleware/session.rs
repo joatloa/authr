@@ -4,7 +4,7 @@ use uniroute::{
     header::{HeaderValue, SET_COOKIE},
 };
 
-use authr_core::{AuthrDatabase, GlobalContext};
+use authr_core::AuthrPool;
 
 use crate::auth::{
     AuthPluginConfig, AuthPluginContext,
@@ -42,10 +42,10 @@ pub async fn require_session<P>(
 ) -> Result<HttpResponse, UnirouteError>
 where
     P: Send + Sync + 'static,
-    AuthrDatabase<P>: AuthDatabaseOperations,
+    AuthrPool<P>: AuthDatabaseOperations,
 {
     // ----- Retrieve Data
-    let Some(global_ctx) = request.app_data::<GlobalContext<P>>() else {
+    let Some(store) = request.app_data::<AuthrPool<P>>() else {
         tracing::error!("AuthContext is missing from router application data");
         return Ok(HttpResponse::InternalServerError().finish());
     };
@@ -62,18 +62,17 @@ where
     };
 
     // ----- Resolve Authenticated Session
-    let authenticated =
-        match resolve_session(&global_ctx.database, &plugin_ctx.config, &session_token).await {
-            Ok(Some(authenticated)) => authenticated,
-            Ok(None) => {
-                tracing::debug!("Authentication failed because the session is invalid");
-                return Ok(unauthorized_response());
-            }
-            Err(error) => {
-                tracing::error!(error = ?error, "Failed to resolve authenticated session");
-                return Ok(HttpResponse::InternalServerError().finish());
-            }
-        };
+    let authenticated = match resolve_session(&store, &plugin_ctx.config, &session_token).await {
+        Ok(Some(authenticated)) => authenticated,
+        Ok(None) => {
+            tracing::debug!("Authentication failed because the session is invalid");
+            return Ok(unauthorized_response());
+        }
+        Err(error) => {
+            tracing::error!(error = ?error, "Failed to resolve authenticated session");
+            return Ok(HttpResponse::InternalServerError().finish());
+        }
+    };
 
     tracing::debug!(
         session_id = %authenticated.session.id,
@@ -117,13 +116,13 @@ where
 /// no longer exists. Expired and orphaned sessions are deleted from storage.
 #[tracing::instrument(target = "middleware::session::resolve_session", skip_all, err)]
 pub async fn resolve_session<P>(
-    store: &AuthrDatabase<P>,
+    store: &AuthrPool<P>,
     cfg: &AuthPluginConfig,
     session_token: &str,
 ) -> Result<Option<AuthenticatedSession>, ServerError>
 where
     P: Send + Sync + 'static,
-    AuthrDatabase<P>: AuthDatabaseOperations,
+    AuthrPool<P>: AuthDatabaseOperations,
 {
     // ----- Find Session
     let Some(session) = store.find_session_by_token(session_token).await? else {

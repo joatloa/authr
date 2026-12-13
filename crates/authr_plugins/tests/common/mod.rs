@@ -42,11 +42,13 @@ pub async fn create_authr(
         base_url: BACKEND_ORIGIN.into(),
         base_path: "/api".to_string(),
         secret: SECRET.to_string(),
-        rate_limit: RateLimitConfig::disabled(),
         trusted_origins: TrustedOrigins::new([FRONTEND_ORIGIN]),
     };
 
     cfg.map(|cfg| cfg(&mut config));
 
-    Ok(Authr::new().config(config).database(pool))
+    Ok(Authr::new()
+        .rate_limit(RateLimitConfig::disabled())
+        .config(config)
+        .database(pool))
 }

@@ -1,16 +1,12 @@
 use std::fmt;
 
+use authr_core::crypto::generate_random_token;
 use chrono::{DateTime, Utc};
-use rand::{RngCore, rngs::OsRng};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-fn generate_random_token() -> String {
-    let mut bytes = [0u8; 32];
-    OsRng.fill_bytes(&mut bytes);
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
-}
+pub type AdditionalFields = serde_json::Map<String, serde_json::Value>;
 
 // -------------------- User -------------------------
 
@@ -24,6 +20,9 @@ pub struct User {
     pub image: Option<String>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
+    #[serde(flatten)]
+    #[schema(value_type = Object)]
+    pub additional_fields: AdditionalFields,
 }
 
 impl User {
@@ -66,6 +65,9 @@ pub struct Account {
 
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
+
+    #[serde(flatten)]
+    pub additional_fields: AdditionalFields,
 }
 impl Account {
     /// Creates a verification (`created_at` and `updated_at` are defaulted)
@@ -148,6 +150,9 @@ pub struct Verification {
     pub expires_at: DateTime<Utc>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
+
+    #[serde(flatten)]
+    pub additional_fields: AdditionalFields,
 }
 impl Verification {
     /// Creates a verification (`created_at` and `updated_at` are defaulted)
@@ -189,6 +194,9 @@ pub struct Session {
     pub user_agent: Option<String>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
+
+    #[serde(flatten)]
+    pub additional_fields: AdditionalFields,
 }
 impl Session {
     /// Creates a session with a new UUID and random raw token. (`created_at`, `updated_at` and `expires_at` are defaulted)

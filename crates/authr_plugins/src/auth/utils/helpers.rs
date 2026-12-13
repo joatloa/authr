@@ -1,6 +1,6 @@
+use authr_core::AuthrPool;
 use chrono::{DateTime, Duration, Utc};
 
-use authr_core::AuthrDatabase;
 use authr_oauth::TokenResponse;
 
 use crate::auth::{
@@ -86,15 +86,15 @@ pub fn serialize_scopes(scopes: &[String]) -> Option<String> {
 /// When `force` is `false`, the token is refreshed only when its recorded
 /// expiration time is within five seconds. When `force` is `true`, a refresh
 /// is attempted regardless of the recorded expiration time.
-pub async fn refresh_account<D>(
-    store: &AuthrDatabase<D>,
-    ctx: &AuthPluginContext,
+pub async fn refresh_account<P>(
+    store: &AuthrPool<P>,
+    plugin_ctx: &AuthPluginContext,
     account: &mut Account,
     force: bool,
 ) -> Result<(), ServerError>
 where
-    D: Send + Sync + 'static,
-    AuthrDatabase<D>: AuthDatabaseOperations,
+    P: Send + Sync + 'static,
+    AuthrPool<P>: AuthDatabaseOperations,
 {
     let now = Utc::now();
 
@@ -112,7 +112,7 @@ where
         .as_deref()
         .ok_or(ServerError::RefreshTokenMissing)?;
 
-    let oauth = ctx
+    let oauth = plugin_ctx
         .oauth2_client(&account.provider_id)
         .ok_or(ServerError::ProviderClientMissing)?;
 

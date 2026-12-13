@@ -1,5 +1,6 @@
 use chrono::{DateTime, NaiveDateTime, Utc};
-use sqlx::prelude::{FromRow, Row};
+use serde_json::{Map, Value};
+use sqlx::Row;
 use uuid::Uuid;
 
 #[cfg(feature = "mysql")]
@@ -9,203 +10,125 @@ use sqlx::postgres::PgRow;
 #[cfg(feature = "sqlite")]
 use sqlx::sqlite::SqliteRow;
 
-use authr_core::crypto::AuthrSecrets;
+use authr_core::{
+    crypto::AuthrSecrets,
+    pool::{FieldSchema, FieldType},
+};
 
 use crate::{
     auth::{
-        database::{
-            AuthDatabaseSchema,
-            sqlx::{decrypt_optional, decrypt_value},
-        },
+        database::schema::{AccountColumns, SessionColumns, UserColumns, VerificationColumns},
         types::{Account, Session, User, Verification},
     },
-    common::DatabaseOperationsError,
+    common::{AnyRow, DatabaseOperationsError, on_row},
 };
 
-// -------------------- Helpers --------------------
+// -------------------- Row Extraction --------------------
 
-pub(crate) fn parse_uuid(
-    value: String,
-    field: &'static str,
-) -> Result<Uuid, DatabaseOperationsError> {
-    Uuid::parse_str(&value).map_err(|error| {
-        DatabaseOperationsError::InvalidData(format!("invalid {field} UUID: {error}"))
-    })
-}
-
-pub(crate) fn from_naive(value: NaiveDateTime) -> DateTime<Utc> {
-    DateTime::from_naive_utc_and_offset(value, Utc)
-}
-
-pub(crate) fn to_naive(value: DateTime<Utc>) -> NaiveDateTime {
-    value.naive_utc()
-}
-
-pub(crate) fn bool_to_flag(value: bool) -> i16 {
-    if value { 1 } else { 0 }
-}
-
-// -------------------- Rows --------------------
-
-#[derive(FromRow)]
-pub(crate) struct UserRow {
-    pub(crate) id: String,
-    pub(crate) name: String,
-    pub(crate) email: String,
-    pub(crate) email_verified: i16,
-    pub(crate) image: Option<String>,
-    pub(crate) created_at: NaiveDateTime,
-    pub(crate) updated_at: NaiveDateTime,
-}
-
-#[allow(unused)]
-#[derive(FromRow)]
-pub(crate) struct SessionRow {
-    pub(crate) id: String,
-    pub(crate) user_id: String,
-    pub(crate) token_hash: String,
-    pub(crate) expires_at: NaiveDateTime,
-    pub(crate) ip_address: Option<String>,
-    pub(crate) user_agent: Option<String>,
-    pub(crate) created_at: NaiveDateTime,
-    pub(crate) updated_at: NaiveDateTime,
-}
-
-#[derive(FromRow)]
-pub(crate) struct AccountRow {
-    pub(crate) id: String,
-    pub(crate) user_id: String,
-    pub(crate) account_id: String,
-    pub(crate) provider_id: String,
-    pub(crate) access_token: Option<String>,
-    pub(crate) refresh_token: Option<String>,
-    pub(crate) access_token_expires_at: Option<NaiveDateTime>,
-    pub(crate) refresh_token_expires_at: Option<NaiveDateTime>,
-    pub(crate) scope: Option<String>,
-    pub(crate) id_token: Option<String>,
-    pub(crate) password_hash: Option<String>,
-    pub(crate) created_at: NaiveDateTime,
-    pub(crate) updated_at: NaiveDateTime,
-}
-
-#[derive(FromRow)]
-pub(crate) struct VerificationRow {
-    pub(crate) id: String,
-    pub(crate) identifier: String,
-    pub(crate) value: String,
-    pub(crate) expires_at: NaiveDateTime,
-    pub(crate) created_at: NaiveDateTime,
-    pub(crate) updated_at: NaiveDateTime,
-}
-
-// ---------- From Row
-
-pub(crate) fn map_user(row: UserRow) -> Result<User, DatabaseOperationsError> {
-    Ok(User {
-        id: parse_uuid(row.id, "user")?,
-        name: row.name,
-        email: row.email,
-        email_verified: row.email_verified != 0,
-        image: row.image,
-        created_at: from_naive(row.created_at),
-        updated_at: from_naive(row.updated_at),
-    })
-}
-
-pub(crate) fn map_session(
-    row: SessionRow,
-    raw_token: Option<&str>,
-) -> Result<Session, DatabaseOperationsError> {
-    Ok(Session {
-        id: parse_uuid(row.id, "session")?,
-        user_id: parse_uuid(row.user_id, "session user")?,
-        token: raw_token.unwrap_or_default().to_owned(),
-        expires_at: from_naive(row.expires_at),
-        ip_address: row.ip_address,
-        user_agent: row.user_agent,
-        created_at: from_naive(row.created_at),
-        updated_at: from_naive(row.updated_at),
-    })
-}
-
-pub(crate) fn map_account(
-    row: AccountRow,
-    secrets: &AuthrSecrets,
-) -> Result<Account, DatabaseOperationsError> {
-    Ok(Account {
-        id: parse_uuid(row.id, "account")?,
-        user_id: parse_uuid(row.user_id, "account user")?,
-        account_id: row.account_id,
-        provider_id: row.provider_id,
-        access_token: decrypt_optional(secrets, row.access_token)?,
-        refresh_token: decrypt_optional(secrets, row.refresh_token)?,
-        access_token_expires_at: row.access_token_expires_at.map(from_naive),
-        refresh_token_expires_at: row.refresh_token_expires_at.map(from_naive),
-        scope: row.scope,
-        id_token: decrypt_optional(secrets, row.id_token)?,
-        password_hash: row.password_hash,
-        created_at: from_naive(row.created_at),
-        updated_at: from_naive(row.updated_at),
-    })
-}
-
-pub(crate) fn map_verification(
-    row: VerificationRow,
-    secrets: &AuthrSecrets,
-) -> Result<Verification, DatabaseOperationsError> {
-    Ok(Verification {
-        id: parse_uuid(row.id, "verification")?,
-        identifier: row.identifier,
-        value: decrypt_value(secrets, &row.value)?,
-        expires_at: from_naive(row.expires_at),
-        created_at: from_naive(row.created_at),
-        updated_at: from_naive(row.updated_at),
-    })
-}
-
-// ---------- Into Row
-
-// Helper to extract columns by dynamic schema column name from any concrete sqlx::Row type.
 pub(crate) trait RowExt {
-    fn col_string(&self, col: &str) -> Result<String, sqlx::Error>;
-    fn col_opt_string(&self, col: &str) -> Result<Option<String>, sqlx::Error>;
-    fn col_bool_flag(&self, col: &str) -> Result<i16, sqlx::Error>;
-    fn col_naive(&self, col: &str) -> Result<NaiveDateTime, sqlx::Error>;
-    fn col_opt_naive(&self, col: &str) -> Result<Option<NaiveDateTime>, sqlx::Error>;
+    fn col_string(&self, column: &str) -> Result<String, sqlx::Error>;
+    fn col_opt_string(&self, column: &str) -> Result<Option<String>, sqlx::Error>;
+    fn col_bool_flag(&self, column: &str) -> Result<i16, sqlx::Error>;
+    fn col_naive(&self, column: &str) -> Result<NaiveDateTime, sqlx::Error>;
+    fn col_opt_naive(&self, column: &str) -> Result<Option<NaiveDateTime>, sqlx::Error>;
+    fn col_field(&self, field: &FieldSchema) -> Result<Value, sqlx::Error>;
 }
 
 macro_rules! impl_row_ext {
-    ($row_ty:ty) => {
-        impl RowExt for $row_ty {
-            fn col_string(&self, col: &str) -> Result<String, sqlx::Error> {
-                self.try_get(col)
+    ($row:ty) => {
+        impl RowExt for $row {
+            fn col_string(&self, column: &str) -> Result<String, sqlx::Error> {
+                self.try_get(column)
             }
 
-            fn col_opt_string(&self, col: &str) -> Result<Option<String>, sqlx::Error> {
-                self.try_get(col)
+            fn col_opt_string(&self, column: &str) -> Result<Option<String>, sqlx::Error> {
+                self.try_get(column)
             }
 
-            fn col_bool_flag(&self, col: &str) -> Result<i16, sqlx::Error> {
-                // Postgres SMALLINT is i16; SQLite/MySQL booleans/ints may decode as i16/i32/i64/bool.
-                if let Ok(v) = self.try_get::<i16, _>(col) {
-                    return Ok(v);
+            fn col_bool_flag(&self, column: &str) -> Result<i16, sqlx::Error> {
+                self.try_get(column)
+            }
+
+            fn col_naive(&self, column: &str) -> Result<NaiveDateTime, sqlx::Error> {
+                self.try_get(column)
+            }
+
+            fn col_opt_naive(&self, column: &str) -> Result<Option<NaiveDateTime>, sqlx::Error> {
+                self.try_get(column)
+            }
+
+            fn col_field(&self, field: &FieldSchema) -> Result<Value, sqlx::Error> {
+                let column = field.column();
+
+                match field.field_type() {
+                    FieldType::String => self
+                        .try_get::<Option<String>, _>(column)
+                        .map(|value| value.map(Value::String).unwrap_or(Value::Null)),
+
+                    FieldType::Integer => self.try_get::<Option<i64>, _>(column).map(|value| {
+                        value
+                            .map(|value| Value::Number(value.into()))
+                            .unwrap_or(Value::Null)
+                    }),
+
+                    FieldType::Float => self
+                        .try_get::<Option<f64>, _>(column)
+                        .map(|value| match value {
+                            Some(value) => serde_json::Number::from_f64(value)
+                                .map(Value::Number)
+                                .ok_or_else(|| sqlx::Error::ColumnDecode {
+                                    index: column.to_owned(),
+                                    source: "non-finite float cannot be represented as JSON".into(),
+                                }),
+                            None => Ok(Value::Null),
+                        })
+                        .and_then(|value| value),
+
+                    FieldType::Boolean => self.try_get::<Option<i16>, _>(column).map(|value| {
+                        value
+                            .map(|value| Value::Bool(value != 0))
+                            .unwrap_or(Value::Null)
+                    }),
+
+                    FieldType::DateTime => {
+                        self.try_get::<Option<NaiveDateTime>, _>(column)
+                            .map(|value| {
+                                value
+                                    .map(|value| {
+                                        Value::String(
+                                            value.format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string(),
+                                        )
+                                    })
+                                    .unwrap_or(Value::Null)
+                            })
+                    }
+
+                    FieldType::Json => {
+                        self.try_get::<Option<String>, _>(column)
+                            .and_then(|value| match value {
+                                Some(value) => serde_json::from_str(&value).map_err(|error| {
+                                    sqlx::Error::ColumnDecode {
+                                        index: column.to_owned(),
+                                        source: Box::new(error),
+                                    }
+                                }),
+                                None => Ok(Value::Null),
+                            })
+                    }
+
+                    FieldType::Bytes => {
+                        self.try_get::<Option<Vec<u8>>, _>(column)
+                            .map(|value| match value {
+                                Some(bytes) => Value::Array(
+                                    bytes
+                                        .into_iter()
+                                        .map(|byte| Value::Number(byte.into()))
+                                        .collect(),
+                                ),
+                                None => Value::Null,
+                            })
+                    }
                 }
-                if let Ok(v) = self.try_get::<i32, _>(col) {
-                    return Ok(v as i16);
-                }
-                if let Ok(v) = self.try_get::<i64, _>(col) {
-                    return Ok(v as i16);
-                }
-                let b: bool = self.try_get(col)?;
-                Ok(if b { 1 } else { 0 })
-            }
-
-            fn col_naive(&self, col: &str) -> Result<NaiveDateTime, sqlx::Error> {
-                self.try_get(col)
-            }
-
-            fn col_opt_naive(&self, col: &str) -> Result<Option<NaiveDateTime>, sqlx::Error> {
-                self.try_get(col)
             }
         }
     };
@@ -213,77 +136,121 @@ macro_rules! impl_row_ext {
 
 #[cfg(feature = "mysql")]
 impl_row_ext!(MySqlRow);
+
 #[cfg(feature = "postgres")]
 impl_row_ext!(PgRow);
+
 #[cfg(feature = "sqlite")]
 impl_row_ext!(SqliteRow);
 
-pub(crate) fn user_row_from_row<R: RowExt>(
+// -------------------- Helpers --------------------
+
+fn parse_uuid(value: String) -> Result<Uuid, DatabaseOperationsError> {
+    Uuid::parse_str(&value).map_err(|error| DatabaseOperationsError::InvalidData(error.to_string()))
+}
+
+fn to_utc(value: NaiveDateTime) -> DateTime<Utc> {
+    DateTime::from_naive_utc_and_offset(value, Utc)
+}
+
+fn additional_fields<R: RowExt>(
     row: &R,
-    schema: &AuthDatabaseSchema,
-) -> Result<UserRow, DatabaseOperationsError> {
-    let u = &schema.user;
-    Ok(UserRow {
-        id: row.col_string(&u.id)?,
-        name: row.col_string(&u.name)?,
-        email: row.col_string(&u.email)?,
-        email_verified: row.col_bool_flag(&u.email_verified)?,
-        image: row.col_opt_string(&u.image)?,
-        created_at: row.col_naive(&u.created_at)?,
-        updated_at: row.col_naive(&u.updated_at)?,
+    fields: &[FieldSchema],
+) -> Result<Map<String, Value>, DatabaseOperationsError> {
+    let mut additional_fields = Map::new();
+
+    for field in fields.iter().filter(|field| field.is_returned()) {
+        additional_fields.insert(field.name().to_owned(), row.col_field(field)?);
+    }
+
+    Ok(additional_fields)
+}
+
+// -------------------- Map Rows --------------------
+
+pub(crate) fn user_from_row(
+    row: &AnyRow,
+    columns: &UserColumns,
+) -> Result<User, DatabaseOperationsError> {
+    on_row!(row, |row| Ok(User {
+        id: parse_uuid(row.col_string(columns.id.column())?)?,
+        name: row.col_string(columns.name.column())?,
+        email: row.col_string(columns.email.column())?,
+        email_verified: row.col_bool_flag(columns.email_verified.column())? != 0,
+        image: row.col_opt_string(columns.image.column())?,
+        created_at: to_utc(row.col_naive(columns.created_at.column())?),
+        updated_at: to_utc(row.col_naive(columns.updated_at.column())?),
+        additional_fields: additional_fields(row, &columns.additional_fields)?,
+    }))
+}
+
+pub(crate) fn session_from_row(
+    row: &AnyRow,
+    columns: &SessionColumns,
+    raw_token: &str,
+) -> Result<Session, DatabaseOperationsError> {
+    on_row!(row, |row| Ok(Session {
+        id: parse_uuid(row.col_string(columns.id.column())?)?,
+        user_id: parse_uuid(row.col_string(columns.user_id.column())?)?,
+        token: raw_token.to_owned(),
+        expires_at: to_utc(row.col_naive(columns.expires_at.column())?),
+        ip_address: row.col_opt_string(columns.ip_address.column())?,
+        user_agent: row.col_opt_string(columns.user_agent.column())?,
+        created_at: to_utc(row.col_naive(columns.created_at.column())?),
+        updated_at: to_utc(row.col_naive(columns.updated_at.column())?),
+        additional_fields: additional_fields(row, &columns.additional_fields)?,
+    }))
+}
+
+pub(crate) fn account_from_row(
+    row: &AnyRow,
+    columns: &AccountColumns,
+    secrets: &AuthrSecrets,
+) -> Result<Account, DatabaseOperationsError> {
+    on_row!(row, |row| {
+        let access_token = row.col_opt_string(columns.access_token.column())?;
+        let refresh_token = row.col_opt_string(columns.refresh_token.column())?;
+        let id_token = row.col_opt_string(columns.id_token.column())?;
+
+        Ok(Account {
+            id: parse_uuid(row.col_string(columns.id.column())?)?,
+            user_id: parse_uuid(row.col_string(columns.user_id.column())?)?,
+            account_id: row.col_string(columns.account_id.column())?,
+            provider_id: row.col_string(columns.provider_id.column())?,
+            access_token: secrets.decrypt_optional(access_token.as_deref())?,
+            refresh_token: secrets.decrypt_optional(refresh_token.as_deref())?,
+            access_token_expires_at: row
+                .col_opt_naive(columns.access_token_expires_at.column())?
+                .map(to_utc),
+            refresh_token_expires_at: row
+                .col_opt_naive(columns.refresh_token_expires_at.column())?
+                .map(to_utc),
+            scope: row.col_opt_string(columns.scope.column())?,
+            id_token: secrets.decrypt_optional(id_token.as_deref())?,
+            password_hash: row.col_opt_string(columns.password_hash.column())?,
+            created_at: to_utc(row.col_naive(columns.created_at.column())?),
+            updated_at: to_utc(row.col_naive(columns.updated_at.column())?),
+            additional_fields: additional_fields(row, &columns.additional_fields)?,
+        })
     })
 }
 
-pub(crate) fn session_row_from_row<R: RowExt>(
-    row: &R,
-    schema: &AuthDatabaseSchema,
-) -> Result<SessionRow, DatabaseOperationsError> {
-    let s = &schema.session;
-    Ok(SessionRow {
-        id: row.col_string(&s.id)?,
-        user_id: row.col_string(&s.user_id)?,
-        token_hash: row.col_string(&s.token_hash)?,
-        expires_at: row.col_naive(&s.expires_at)?,
-        ip_address: row.col_opt_string(&s.ip_address)?,
-        user_agent: row.col_opt_string(&s.user_agent)?,
-        created_at: row.col_naive(&s.created_at)?,
-        updated_at: row.col_naive(&s.updated_at)?,
-    })
-}
+pub(crate) fn verification_from_row(
+    row: &AnyRow,
+    columns: &VerificationColumns,
+    secrets: &AuthrSecrets,
+) -> Result<Verification, DatabaseOperationsError> {
+    on_row!(row, |row| {
+        let value = row.col_string(columns.value.column())?;
 
-pub(crate) fn account_row_from_row<R: RowExt>(
-    row: &R,
-    schema: &AuthDatabaseSchema,
-) -> Result<AccountRow, DatabaseOperationsError> {
-    let a = &schema.account;
-    Ok(AccountRow {
-        id: row.col_string(&a.id)?,
-        user_id: row.col_string(&a.user_id)?,
-        account_id: row.col_string(&a.account_id)?,
-        provider_id: row.col_string(&a.provider_id)?,
-        access_token: row.col_opt_string(&a.access_token)?,
-        refresh_token: row.col_opt_string(&a.refresh_token)?,
-        access_token_expires_at: row.col_opt_naive(&a.access_token_expires_at)?,
-        refresh_token_expires_at: row.col_opt_naive(&a.refresh_token_expires_at)?,
-        scope: row.col_opt_string(&a.scope)?,
-        id_token: row.col_opt_string(&a.id_token)?,
-        password_hash: row.col_opt_string(&a.password_hash)?,
-        created_at: row.col_naive(&a.created_at)?,
-        updated_at: row.col_naive(&a.updated_at)?,
-    })
-}
-
-pub(crate) fn verification_row_from_row<R: RowExt>(
-    row: &R,
-    schema: &AuthDatabaseSchema,
-) -> Result<VerificationRow, DatabaseOperationsError> {
-    let v = &schema.verification;
-    Ok(VerificationRow {
-        id: row.col_string(&v.id)?,
-        identifier: row.col_string(&v.identifier)?,
-        value: row.col_string(&v.value)?,
-        expires_at: row.col_naive(&v.expires_at)?,
-        created_at: row.col_naive(&v.created_at)?,
-        updated_at: row.col_naive(&v.updated_at)?,
+        Ok(Verification {
+            id: parse_uuid(row.col_string(columns.id.column())?)?,
+            identifier: row.col_string(columns.identifier.column())?,
+            value: secrets.decrypt(&value)?,
+            expires_at: to_utc(row.col_naive(columns.expires_at.column())?),
+            created_at: to_utc(row.col_naive(columns.created_at.column())?),
+            updated_at: to_utc(row.col_naive(columns.updated_at.column())?),
+            additional_fields: additional_fields(row, &columns.additional_fields)?,
+        })
     })
 }

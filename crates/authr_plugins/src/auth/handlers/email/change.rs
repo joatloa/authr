@@ -6,7 +6,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use authr_core::{
-    AuthrDatabase, GlobalContext, crypto::generate_random_token, middleware::get_request_origin,
+    AuthrConfig, AuthrPool, crypto::generate_random_token, middleware::get_request_origin,
 };
 
 use crate::auth::{
@@ -57,18 +57,18 @@ pub struct ChangeEmailResponse {
     )
 )]
 #[tracing::instrument(name = "auth.change_email", skip_all)]
-pub async fn change_email<D>(
+pub async fn change_email<P>(
     req: HttpRequest,
-    global_ctx: extract::Data<GlobalContext<D>>,
+    store: extract::Data<AuthrPool<P>>,
+    authr_cfg: extract::Data<AuthrConfig>,
     plugin_ctx: extract::Data<AuthPluginContext>,
     body: extract::Json<ChangeEmailRequest>,
 ) -> Result<HttpResponse, ServerError>
 where
-    D: Send + Sync + 'static,
-    AuthrDatabase<D>: AuthDatabaseOperations,
+    P: Send + Sync + 'static,
+    AuthrPool<P>: AuthDatabaseOperations,
 {
-    let store = &global_ctx.database;
-    let config = &plugin_ctx.config;
+    let plugin_cfg = &plugin_ctx.config;
 
     // ----- Retrieve Authenticated Session
     let (user_id, session_token) = {
@@ -82,19 +82,16 @@ where
     };
 
     // ----- Validate Feature Configuration
-    let email_change_cfg = &config.authentication.email_change;
-    let email_verification_cfg = &config.authentication.email_verification;
+    let email_change_cfg = &plugin_cfg.authentication.email_change;
+    let email_verification_cfg = &plugin_cfg.authentication.email_verification;
     if !email_change_cfg.enabled {
         return Err(ServerError::FeatureDisabled("Changing email").into());
     }
 
     // ----- Resolve Callback URL
     let request_origin = get_request_origin(&req).ok_or(ServerError::InvalidRequestOrigin)?;
-    let callback_url = resolve_callback_url(
-        &global_ctx.config,
-        &request_origin,
-        body.callback_url.as_deref(),
-    )?;
+    let callback_url =
+        resolve_callback_url(&authr_cfg, &request_origin, body.callback_url.as_deref())?;
 
     // ----- Validate Current Session
     let session = store
@@ -107,7 +104,7 @@ where
     }
 
     // ----- Validate Session Freshness
-    let fresh_age = config.security.session.fresh_age;
+    let fresh_age = plugin_cfg.security.session.fresh_age;
     if fresh_age > Duration::zero() && Utc::now() >= session.created_at + fresh_age {
         return Err(ServerError::SessionNotFresh.into());
     }
@@ -182,7 +179,7 @@ where
 
             let url = build_verify_email_url(
                 &request_origin,
-                &global_ctx.config.base_path,
+                &authr_cfg.base_path,
                 &token,
                 callback_url.as_deref(),
             )?;
@@ -241,7 +238,7 @@ where
     // ----- Build Verification URL
     let url = build_verify_email_url(
         &request_origin,
-        &global_ctx.config.base_path,
+        &authr_cfg.base_path,
         &token,
         callback_url.as_deref(),
     )?;

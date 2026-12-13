@@ -2,10 +2,10 @@ use chrono::{DateTime, Duration, Utc};
 use serde::Serialize;
 use serde_json::json;
 use uniroute::{HttpRequest, HttpResponse, extract};
-
-use authr_core::{AuthrDatabase, GlobalContext};
 use utoipa::ToSchema;
 use uuid::Uuid;
+
+use authr_core::AuthrPool;
 
 use crate::auth::{
     AuthPluginContext,
@@ -47,16 +47,17 @@ pub struct GetSessionResponse {
     )
 )]
 #[tracing::instrument(name = "auth.get_session", skip_all)]
-pub async fn get_session<D>(
+pub async fn get_session<P>(
     req: HttpRequest,
-    global_ctx: extract::Data<GlobalContext<D>>,
+    store: extract::Data<AuthrPool<P>>,
     plugin_ctx: extract::Data<AuthPluginContext>,
 ) -> Result<HttpResponse, ServerError>
 where
-    D: Send + Sync + 'static,
-    AuthrDatabase<D>: AuthDatabaseOperations,
+    P: Send + Sync + 'static,
+    AuthrPool<P>: AuthDatabaseOperations,
 {
-    let store = &global_ctx.database;
+    let store = store.into_inner();
+    let store = store.as_ref();
 
     // ----- Extract Session Token
     let Some(token) = extract_session_token(&req) else {
@@ -151,14 +152,14 @@ pub struct ListSessionsResponse {
     )
 )]
 #[tracing::instrument(name = "auth.list_sessions", skip_all)]
-pub async fn list_sessions<D>(
+pub async fn list_sessions<P>(
     req: HttpRequest,
-    global_ctx: extract::Data<GlobalContext<D>>,
+    store: extract::Data<AuthrPool<P>>,
     plugin_ctx: extract::Data<AuthPluginContext>,
 ) -> Result<HttpResponse, ServerError>
 where
-    D: Send + Sync + 'static,
-    AuthrDatabase<D>: AuthDatabaseOperations,
+    P: Send + Sync + 'static,
+    AuthrPool<P>: AuthDatabaseOperations,
 {
     // ----- Retrieve Authenticated Session
     let (user_id, session_token) = {
@@ -172,7 +173,6 @@ where
     };
 
     // ----- Validate Current Session
-    let store = &global_ctx.database;
     let config = &plugin_ctx.config;
 
     let current_session = store

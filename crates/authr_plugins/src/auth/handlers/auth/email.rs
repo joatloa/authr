@@ -1,9 +1,12 @@
+use argon2::Argon2;
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use uniroute::{HttpRequest, HttpResponse, extract};
 
 use authr_core::{
-    AuthrDatabase, GlobalContext, crypto::generate_random_token, middleware::get_request_origin,
+    AuthrConfig, AuthrPool,
+    crypto::{self, generate_random_token},
+    middleware::get_request_origin,
 };
 use utoipa::ToSchema;
 
@@ -67,27 +70,28 @@ pub struct SignUpRequest {
     ),
     err
 )]
-pub async fn sign_up<D>(
+pub async fn sign_up<P>(
     req: HttpRequest,
-    global_ctx: extract::Data<GlobalContext<D>>,
+    store: extract::Data<AuthrPool<P>>,
+    authr_cfg: extract::Data<AuthrConfig>,
+    argon2: extract::Data<Argon2<'static>>,
     plugin_ctx: extract::Data<AuthPluginContext>,
     body: extract::Json<SignUpRequest>,
 ) -> Result<HttpResponse, ServerError>
 where
-    D: Send + Sync + 'static,
-    AuthrDatabase<D>: AuthDatabaseOperations,
+    P: Send + Sync + 'static,
+    AuthrPool<P>: AuthDatabaseOperations,
 {
     let body = body.into_inner();
-
-    let store = &global_ctx.database;
-    let config = &plugin_ctx.config;
+    let argon2 = argon2.into_inner();
+    let plugin_cfg = &plugin_ctx.config;
 
     // ----- Request metadata
     let (ip_address, user_agent) = request_metadata(&req);
 
     // ----- Configuration
-    let email_and_password_cfg = &config.authentication.email_and_password;
-    let email_verification_cfg = &config.authentication.email_verification;
+    let email_and_password_cfg = &plugin_cfg.authentication.email_and_password;
+    let email_verification_cfg = &plugin_cfg.authentication.email_verification;
 
     if !email_and_password_cfg.enabled || email_and_password_cfg.disable_sign_up {
         return Err(ServerError::FeatureDisabled("Sign up").into());
@@ -95,11 +99,8 @@ where
 
     // ----- Callback URL
     let request_origin = get_request_origin(&req).ok_or(ServerError::InvalidRequestOrigin)?;
-    let callback_url = resolve_callback_url(
-        &global_ctx.config,
-        &request_origin,
-        body.callback_url.as_deref(),
-    )?;
+    let callback_url =
+        resolve_callback_url(&authr_cfg, &request_origin, body.callback_url.as_deref())?;
 
     // ----- Validate input
     let email = body.email.trim().to_lowercase();
@@ -131,8 +132,7 @@ where
             return Err(ServerError::UserAlreadyExists.into());
         }
 
-        global_ctx
-            .hash_password(body.password.clone())
+        crypto::hash_password(argon2.clone(), body.password.clone())
             .await
             .map_err(|_| ServerError::PasswordHashingFailed)?;
 
@@ -145,8 +145,7 @@ where
     }
 
     // ----- Create user
-    let password_hash = global_ctx
-        .hash_password(body.password)
+    let password_hash = crypto::hash_password(argon2.clone(), body.password)
         .await
         .map_err(|_| ServerError::PasswordHashingFailed)?;
 
@@ -169,7 +168,7 @@ where
 
             let verification_url = build_verify_email_url(
                 &request_origin,
-                &global_ctx.config.base_path,
+                &authr_cfg.base_path,
                 &token,
                 callback_url.as_deref(),
             )?;
@@ -215,10 +214,7 @@ where
     let session = store
         .create_session(
             Session::new(user.id, ip_address, user_agent),
-            session_lifetime(
-                plugin_ctx.config.security.session.expires_in,
-                body.remember_me,
-            ),
+            session_lifetime(plugin_cfg, body.remember_me),
         )
         .await?;
 
@@ -274,27 +270,28 @@ fn default_remember_me() -> bool {
     fields(remember_me = body.remember_me),
     err
 )]
-pub async fn sign_in_email<D>(
+pub async fn sign_in_email<P>(
     req: HttpRequest,
-    global_ctx: extract::Data<GlobalContext<D>>,
+    store: extract::Data<AuthrPool<P>>,
+    argon2: extract::Data<Argon2<'static>>,
+    authr_cfg: extract::Data<AuthrConfig>,
     plugin_ctx: extract::Data<AuthPluginContext>,
     body: extract::Json<SignInEmailRequest>,
 ) -> Result<HttpResponse, ServerError>
 where
-    D: Send + Sync + 'static,
-    AuthrDatabase<D>: AuthDatabaseOperations,
+    P: Send + Sync + 'static,
+    AuthrPool<P>: AuthDatabaseOperations,
 {
     let body = body.into_inner();
-
-    let store = &global_ctx.database;
-    let config = &plugin_ctx.config;
+    let argon2 = argon2.into_inner();
+    let plugin_cfg = &plugin_ctx.config;
 
     // ----- Request metadata
     let (ip_address, user_agent) = request_metadata(&req);
 
     // ----- Configuration
-    let email_and_password_cfg = &config.authentication.email_and_password;
-    let email_verification_cfg = &config.authentication.email_verification;
+    let email_and_password_cfg = &plugin_cfg.authentication.email_and_password;
+    let email_verification_cfg = &plugin_cfg.authentication.email_verification;
 
     if !email_and_password_cfg.enabled {
         return Err(ServerError::FeatureDisabled("Sign in").into());
@@ -302,11 +299,8 @@ where
 
     // ----- Callback URL
     let request_origin = get_request_origin(&req).ok_or(ServerError::InvalidRequestOrigin)?;
-    let callback_url = resolve_callback_url(
-        &global_ctx.config,
-        &request_origin,
-        body.callback_url.as_deref(),
-    )?;
+    let callback_url =
+        resolve_callback_url(&authr_cfg, &request_origin, body.callback_url.as_deref())?;
 
     // ----- Validate input
     let email = body.email.trim().to_lowercase();
@@ -324,7 +318,7 @@ where
 
     // ----- Find user
     let Some(user) = store.find_user_by_email(&email).await? else {
-        if let Err(error) = global_ctx.hash_password(body.password.clone()).await {
+        if let Err(error) = crypto::hash_password(argon2, body.password.clone()).await {
             tracing::error!(error = %error, "Dummy password hashing failed");
         }
 
@@ -338,7 +332,7 @@ where
         .find_account_by_provider("credential", &user.id.to_string())
         .await?
     else {
-        if let Err(error) = global_ctx.hash_password(body.password.clone()).await {
+        if let Err(error) = crypto::hash_password(argon2, body.password.clone()).await {
             tracing::error!(error = %error, "Dummy password hashing failed");
         }
 
@@ -349,7 +343,7 @@ where
 
     // ----- Verify password
     let Some(password_hash) = credential.password_hash else {
-        if let Err(error) = global_ctx.hash_password(body.password.clone()).await {
+        if let Err(error) = crypto::hash_password(argon2, body.password.clone()).await {
             tracing::error!(error = %error, "Dummy password hashing failed");
         }
 
@@ -357,8 +351,8 @@ where
 
         return Err(ServerError::InvalidCredentials.into());
     };
-    if !global_ctx
-        .verify_password(body.password, password_hash)
+
+    if !crypto::verify_password(argon2, body.password, password_hash)
         .await
         .map_err(|_| ServerError::PasswordVerificationFailed)?
     {
@@ -383,7 +377,7 @@ where
 
             let verification_url = build_verify_email_url(
                 &request_origin,
-                &global_ctx.config.base_path,
+                &authr_cfg.base_path,
                 &token,
                 callback_url.as_deref(),
             )?;
@@ -417,10 +411,7 @@ where
     let session = store
         .create_session(
             Session::new(user.id, ip_address, user_agent),
-            session_lifetime(
-                plugin_ctx.config.security.session.expires_in,
-                body.remember_me,
-            ),
+            session_lifetime(plugin_cfg, body.remember_me),
         )
         .await?;
 

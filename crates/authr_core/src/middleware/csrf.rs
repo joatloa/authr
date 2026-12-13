@@ -1,70 +1,7 @@
 use uniroute::{HeaderMap, HttpRequest, HttpResponse, Next, Payload, UnirouteError, header};
 use url::Url;
 
-use crate::{GlobalContext, config::AuthrConfig};
-
-#[derive(Debug)]
-pub enum OriginValidationError {
-    MultipleOriginHeaders,
-    InvalidOriginHeader,
-    NullOrigin,
-    UntrustedOrigin(String),
-    MissingOrMultipleRefererHeaders,
-    InvalidRefererHeader,
-    MalformedReferer,
-    UntrustedReferer(String),
-}
-
-/// Validates the request's Origin or Referer against configured trusted origins.
-///
-/// Origin takes precedence when present. A malformed or untrusted Origin does
-/// not fall back to Referer.
-pub fn validate_request_origin(
-    headers: &HeaderMap,
-    config: &AuthrConfig,
-) -> Result<(), OriginValidationError> {
-    let origin_values = headers.get_all(header::ORIGIN).iter().collect::<Vec<_>>();
-
-    if origin_values.len() > 1 {
-        return Err(OriginValidationError::MultipleOriginHeaders);
-    }
-
-    if let Some(origin) = origin_values.first() {
-        let origin = origin
-            .to_str()
-            .map_err(|_| OriginValidationError::InvalidOriginHeader)?;
-
-        if origin == "null" {
-            return Err(OriginValidationError::NullOrigin);
-        }
-
-        return if config.is_origin_allowed(origin) {
-            Ok(())
-        } else {
-            Err(OriginValidationError::UntrustedOrigin(origin.to_owned()))
-        };
-    }
-
-    let referer_values = headers.get_all(header::REFERER).iter().collect::<Vec<_>>();
-
-    if referer_values.len() != 1 {
-        return Err(OriginValidationError::MissingOrMultipleRefererHeaders);
-    }
-
-    let referer = referer_values[0]
-        .to_str()
-        .map_err(|_| OriginValidationError::InvalidRefererHeader)?;
-
-    let referer = Url::parse(referer).map_err(|_| OriginValidationError::MalformedReferer)?;
-
-    let origin = referer.origin().ascii_serialization();
-
-    if config.is_origin_allowed(&origin) {
-        Ok(())
-    } else {
-        Err(OriginValidationError::UntrustedReferer(origin))
-    }
-}
+use crate::config::AuthrConfig;
 
 /// Protects unsafe HTTP requests against cross-site request forgery.
 ///
@@ -72,14 +9,11 @@ pub fn validate_request_origin(
 /// browser context is present, such as cookies, Fetch Metadata headers, or
 /// Origin/Referer headers.
 #[tracing::instrument(target = "middleware::csrf::csrf_protection", skip_all, err)]
-pub async fn csrf_protection<D>(
+pub async fn csrf_protection(
     req: HttpRequest,
     payload: Payload,
     next: Next,
-) -> Result<HttpResponse, UnirouteError>
-where
-    D: Send + Sync + 'static,
-{
+) -> Result<HttpResponse, UnirouteError> {
     if !is_unsafe_method(req.method()) {
         return next.call(req, payload).await;
     }
@@ -113,13 +47,13 @@ where
 
     // ----- Validate Request Origin
     if has_cookies || has_fetch_metadata || has_origin_or_referer {
-        let Some(ctx) = req.app_data::<GlobalContext<D>>() else {
-            tracing::error!("GlobalContext is missing from router application data");
+        let Some(authr_cfg) = req.app_data::<AuthrConfig>() else {
+            tracing::error!("AuthrContext is missing from router application data");
 
             return Ok(HttpResponse::InternalServerError().finish());
         };
 
-        if let Err(reason) = validate_request_origin(headers, &ctx.config) {
+        if let Err(reason) = validate_request_origin(headers, authr_cfg) {
             tracing::debug!(
                 ?reason,
                 method = %req.method(),
@@ -133,6 +67,69 @@ where
     }
 
     next.call(req, payload).await
+}
+
+#[derive(Debug)]
+pub enum OriginValidationError {
+    MultipleOriginHeaders,
+    InvalidOriginHeader,
+    NullOrigin,
+    UntrustedOrigin(String),
+    MissingOrMultipleRefererHeaders,
+    InvalidRefererHeader,
+    MalformedReferer,
+    UntrustedReferer(String),
+}
+
+/// Validates the request's Origin or Referer against configured trusted origins.
+///
+/// Origin takes precedence when present. A malformed or untrusted Origin does
+/// not fall back to Referer.
+pub fn validate_request_origin(
+    headers: &HeaderMap,
+    authr_cfg: &AuthrConfig,
+) -> Result<(), OriginValidationError> {
+    let origin_values = headers.get_all(header::ORIGIN).iter().collect::<Vec<_>>();
+
+    if origin_values.len() > 1 {
+        return Err(OriginValidationError::MultipleOriginHeaders);
+    }
+
+    if let Some(origin) = origin_values.first() {
+        let origin = origin
+            .to_str()
+            .map_err(|_| OriginValidationError::InvalidOriginHeader)?;
+
+        if origin == "null" {
+            return Err(OriginValidationError::NullOrigin);
+        }
+
+        return if authr_cfg.is_origin_allowed(origin) {
+            Ok(())
+        } else {
+            Err(OriginValidationError::UntrustedOrigin(origin.to_owned()))
+        };
+    }
+
+    let referer_values = headers.get_all(header::REFERER).iter().collect::<Vec<_>>();
+
+    if referer_values.len() != 1 {
+        return Err(OriginValidationError::MissingOrMultipleRefererHeaders);
+    }
+
+    let referer = referer_values[0]
+        .to_str()
+        .map_err(|_| OriginValidationError::InvalidRefererHeader)?;
+
+    let referer = Url::parse(referer).map_err(|_| OriginValidationError::MalformedReferer)?;
+
+    let origin = referer.origin().ascii_serialization();
+
+    if authr_cfg.is_origin_allowed(&origin) {
+        Ok(())
+    } else {
+        Err(OriginValidationError::UntrustedReferer(origin))
+    }
 }
 
 fn header_value<'a>(headers: &'a header::HeaderMap, name: &str) -> Option<&'a str> {

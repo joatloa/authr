@@ -7,9 +7,9 @@ authors.workspace = true
 license.workspace = true
 repository.workspace = true
 documentation = "https://docs.rs/authr_core"
-description = "Core plugin system, configuration, shared database wrapper, cryptography and HTTP middleware for authr."
+description = "Core infrastructure and plugin APIs for Authr."
 readme = "README.md"
-keywords = ["authentication", "auth", "security", "plugin", "csrf"]
+keywords = ["authentication", "auth", "security", "plugins", "middleware"]
 categories = ["authentication", "web-programming", "cryptography"]
 exclude = ["/tests/**"]
 

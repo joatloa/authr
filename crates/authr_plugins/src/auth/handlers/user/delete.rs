@@ -1,10 +1,13 @@
+use argon2::Argon2;
 use chrono::{Duration, Utc};
 use serde::{Deserialize, Serialize};
 use uniroute::{HttpRequest, HttpResponse, extract};
 use utoipa::ToSchema;
 
 use authr_core::{
-    AuthrDatabase, GlobalContext, crypto::generate_random_token, middleware::get_request_origin,
+    AuthrConfig, AuthrPool,
+    crypto::{self, generate_random_token},
+    middleware::get_request_origin,
 };
 
 use crate::auth::{
@@ -56,17 +59,18 @@ pub struct DeleteUserResponse {
     )
 )]
 #[tracing::instrument(name = "auth.delete_user", skip_all)]
-pub async fn delete_user<D>(
+pub async fn delete_user<P>(
     req: HttpRequest,
-    global_ctx: extract::Data<GlobalContext<D>>,
+    store: extract::Data<AuthrPool<P>>,
+    authr_cfg: extract::Data<AuthrConfig>,
     plugin_ctx: extract::Data<AuthPluginContext>,
+    argon2: extract::Data<Argon2<'static>>,
     body: extract::Json<DeleteUserRequest>,
 ) -> Result<HttpResponse, ServerError>
 where
-    D: Send + Sync + 'static,
-    AuthrDatabase<D>: AuthDatabaseOperations,
+    P: Send + Sync + 'static,
+    AuthrPool<P>: AuthDatabaseOperations,
 {
-    let store = &global_ctx.database;
     let config = &plugin_ctx.config;
 
     // ----- Check feature availability
@@ -88,11 +92,8 @@ where
 
     // ----- Resolve callback URL
     let request_origin = get_request_origin(&req).ok_or(ServerError::InvalidRequestOrigin)?;
-    let callback_url = resolve_callback_url(
-        &global_ctx.config,
-        &request_origin,
-        body.callback_url.as_deref(),
-    )?;
+    let callback_url =
+        resolve_callback_url(&authr_cfg, &request_origin, body.callback_url.as_deref())?;
 
     // ----- Validate session
     let session = store
@@ -124,10 +125,13 @@ where
             .and_then(|account| account.password_hash.as_deref())
             .ok_or(ServerError::CredentialAccountNotFound)?;
 
-        if !global_ctx
-            .verify_password(password.to_owned(), password_hash.to_owned())
-            .await
-            .map_err(|_| ServerError::PasswordVerificationFailed)?
+        if !crypto::verify_password(
+            argon2.into_inner(),
+            password.to_owned(),
+            password_hash.to_owned(),
+        )
+        .await
+        .map_err(|_| ServerError::PasswordVerificationFailed)?
         {
             return Err(ServerError::InvalidPassword.into());
         }
@@ -151,7 +155,7 @@ where
         // Build delete url
         let delete_user_url = build_delete_user_url(
             &request_origin,
-            &global_ctx.config.base_path,
+            &authr_cfg.base_path,
             &token,
             callback_url.as_deref(),
         )?;
@@ -222,18 +226,17 @@ pub struct DeleteUserCallbackRequest {
     )
 )]
 #[tracing::instrument(name = "auth.delete_user_callback", skip_all)]
-pub async fn delete_user_callback<D>(
+pub async fn delete_user_callback<P>(
     req: HttpRequest,
-    global_ctx: extract::Data<GlobalContext<D>>,
+    store: extract::Data<AuthrPool<P>>,
+    authr_cfg: extract::Data<AuthrConfig>,
     plugin_ctx: extract::Data<AuthPluginContext>,
     query: extract::Query<DeleteUserCallbackRequest>,
 ) -> Result<HttpResponse, ServerError>
 where
-    D: Send + Sync + 'static,
-    AuthrDatabase<D>: AuthDatabaseOperations,
+    P: Send + Sync + 'static,
+    AuthrPool<P>: AuthDatabaseOperations,
 {
-    let store = &global_ctx.database;
-
     // ----- Check feature availability
     let delete_user_cfg = &plugin_ctx.config.security.delete_user;
     if !delete_user_cfg.enabled {
@@ -250,11 +253,8 @@ where
 
     // ----- Resolve callback URL
     let request_origin = get_request_origin(&req).ok_or(ServerError::InvalidRequestOrigin)?;
-    let callback_url = resolve_callback_url(
-        &global_ctx.config,
-        &request_origin,
-        query.callback_url.as_deref(),
-    )?;
+    let callback_url =
+        resolve_callback_url(&authr_cfg, &request_origin, query.callback_url.as_deref())?;
 
     // ----- Consume and validate verification
     let identifier = format!("{VERIFICATION_PREFIX_DELETE_USER}{}", query.token);

@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use uniroute::{HttpRequest, HttpResponse, extract};
 use utoipa::ToSchema;
 
-use authr_core::{AuthrDatabase, GlobalContext};
+use authr_core::AuthrPool;
 
 use crate::auth::{
     AuthPluginContext,
@@ -41,15 +41,15 @@ pub struct GetAccessTokenResponse {
     )
 )]
 #[tracing::instrument(name = "auth.get_access_token", skip_all, err)]
-pub async fn get_access_token<D>(
+pub async fn get_access_token<P>(
     req: HttpRequest,
-    global_ctx: extract::Data<GlobalContext<D>>,
+    store: extract::Data<AuthrPool<P>>,
     plugin_ctx: extract::Data<AuthPluginContext>,
     body: extract::Json<AccountTokenRequest>,
 ) -> Result<HttpResponse, ServerError>
 where
-    D: Send + Sync + 'static,
-    AuthrDatabase<D>: AuthDatabaseOperations,
+    P: Send + Sync + 'static,
+    AuthrPool<P>: AuthDatabaseOperations,
 {
     // ----- Get authenticated user
     let user_id = {
@@ -60,7 +60,6 @@ where
     };
 
     // ----- Retrieve Account
-    let store = &global_ctx.database;
     let mut account = store
         .find_account_by_id(&body.account_id)
         .await?
@@ -69,7 +68,7 @@ where
 
     // ----- Refresh Access Token if Needed
     if needs_token_refresh(&account) {
-        refresh_account(store, &plugin_ctx, &mut account, false).await?;
+        refresh_account(&store, &plugin_ctx, &mut account, false).await?;
     }
 
     // ----- Build Response
@@ -103,15 +102,15 @@ pub struct RefreshTokenResponse {
     )
 )]
 #[tracing::instrument(name = "auth.refresh_token", skip_all, err)]
-pub async fn refresh_token<D>(
+pub async fn refresh_token<P>(
     req: HttpRequest,
-    global_ctx: extract::Data<GlobalContext<D>>,
+    store: extract::Data<AuthrPool<P>>,
     plugin_ctx: extract::Data<AuthPluginContext>,
     body: extract::Json<AccountTokenRequest>,
 ) -> Result<HttpResponse, ServerError>
 where
-    D: Send + Sync + 'static,
-    AuthrDatabase<D>: AuthDatabaseOperations,
+    P: Send + Sync + 'static,
+    AuthrPool<P>: AuthDatabaseOperations,
 {
     // ----- Get authenticated user
     let user_id = {
@@ -122,7 +121,6 @@ where
     };
 
     // ----- Retrieve Account
-    let store = &global_ctx.database;
     let mut account = store
         .find_account_by_id(&body.account_id)
         .await?
@@ -130,7 +128,7 @@ where
         .ok_or(ServerError::AccountNotFound)?;
 
     // ----- Refresh Account Tokens
-    refresh_account(store, &plugin_ctx, &mut account, true).await?;
+    refresh_account(&store, &plugin_ctx, &mut account, true).await?;
 
     let access_token = account
         .access_token

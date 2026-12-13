@@ -54,12 +54,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
 
             secret: "development-secret-change-this-before-production".into(),
 
-            rate_limit: RateLimitConfig::default(),
-
             trusted_origins: ["http://localhost:3000", "http://127.0.0.1:3000"]
                 .into_iter()
                 .collect(),
         })
+        .rate_limit(RateLimitConfig::default())
         .database(Arc::new(pool))
         .plugin(AuthPlugin::new({
             let email_sender = Arc::new(ConsoleEmailSender);

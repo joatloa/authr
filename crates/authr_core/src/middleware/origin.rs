@@ -1,6 +1,6 @@
 use uniroute::{HttpRequest, HttpResponse, Next, Payload, UnirouteError};
 
-use crate::{GlobalContext, config::BaseUrl};
+use crate::AuthrConfig;
 
 /// The resolved origin of the current request.
 ///
@@ -14,23 +14,20 @@ pub struct RequestOrigin(pub String);
 /// The resolved origin is shared with downstream middleware and handlers
 /// through request extensions.
 #[tracing::instrument(target = "middleware::origin::request_origin", skip_all, err)]
-pub async fn request_origin<D>(
+pub async fn request_origin(
     req: HttpRequest,
     payload: Payload,
     next: Next,
-) -> Result<HttpResponse, UnirouteError>
-where
-    D: Send + Sync + 'static,
-{
+) -> Result<HttpResponse, UnirouteError> {
     // ----- Retrieve Authr Context
-    let Some(ctx) = req.app_data::<GlobalContext<D>>() else {
-        tracing::error!("GlobalContext is missing from router application data");
+    let Some(authr_cfg) = req.app_data::<AuthrConfig>() else {
+        tracing::error!("AuthrContext is missing from router application data");
 
         return Ok(HttpResponse::InternalServerError().finish());
     };
 
     // ----- Resolve Request Origin
-    if let Some(origin) = resolve_request_origin(&req, &ctx.config.base_url) {
+    if let Some(origin) = resolve_request_origin(&req, &authr_cfg) {
         req.extensions_mut().insert(origin);
     }
 
@@ -42,7 +39,7 @@ where
 /// `BaseUrl::Link` always returns its canonical URL.
 /// `BaseUrl::List` uses the request host and scheme only when allowed,
 /// otherwise falling back to its configured canonical URL.
-fn resolve_request_origin(req: &HttpRequest, base_url: &BaseUrl) -> Option<RequestOrigin> {
+fn resolve_request_origin(req: &HttpRequest, authr_cfg: &AuthrConfig) -> Option<RequestOrigin> {
     // ----- Retrieve Request Host
     let host = req.host();
 
@@ -50,7 +47,7 @@ fn resolve_request_origin(req: &HttpRequest, base_url: &BaseUrl) -> Option<Reque
     let scheme = req.scheme();
 
     // ----- Resolve Base URL
-    let url = base_url.resolve(host, scheme).ok()?;
+    let url = authr_cfg.base_url.resolve(host, scheme).ok()?;
 
     Some(RequestOrigin(url.origin().ascii_serialization()))
 }

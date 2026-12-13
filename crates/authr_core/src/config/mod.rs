@@ -2,10 +2,7 @@ mod base_url;
 mod rate_limit;
 mod trusted_origin;
 
-use std::collections::HashSet;
-
 pub use base_url::BaseUrl;
-use chrono::Duration;
 pub use rate_limit::{RateLimitConfig, RateLimitRule};
 pub use trusted_origin::TrustedOrigins;
 
@@ -23,7 +20,6 @@ pub struct AuthrConfig {
     pub secret: String,
 
     // ----- Security
-    pub rate_limit: RateLimitConfig,
     pub trusted_origins: TrustedOrigins,
 }
 
@@ -70,52 +66,6 @@ impl AuthrConfig {
 
         // ----- Trusted Origins
         self.trusted_origins.validate().map_err(invalid)?;
-
-        // ----- Rate limiting
-        let rate_limit = &self.rate_limit;
-
-        if rate_limit.enabled {
-            if rate_limit.window <= Duration::zero() {
-                return Err(invalid("rate limit window must be positive"));
-            }
-
-            if rate_limit.max == 0 {
-                return Err(invalid("rate limit maximum must be greater than zero"));
-            }
-        }
-
-        // Custom rate limits
-        let mut normalized_paths = HashSet::new();
-
-        for (path, rule) in &rate_limit.custom_rules {
-            if !path.starts_with('/')
-                || path.contains('?')
-                || path.contains('#')
-                || path.contains("//")
-            {
-                return Err(invalid(
-                    "custom rate-limit paths must be absolute URL paths without query strings or fragments",
-                ));
-            }
-
-            let normalized_path = path.trim_end_matches('/');
-
-            if normalized_path.is_empty() || !normalized_paths.insert(normalized_path) {
-                return Err(invalid(
-                    "custom rate-limit paths must be unique after normalization",
-                ));
-            }
-
-            if rule.window <= Duration::zero() {
-                return Err(invalid("custom rate-limit windows must be positive"));
-            }
-
-            if rule.max == 0 {
-                return Err(invalid(
-                    "custom rate-limit maximums must be greater than zero",
-                ));
-            }
-        }
 
         Ok(())
     }
