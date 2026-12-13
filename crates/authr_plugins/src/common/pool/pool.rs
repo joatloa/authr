@@ -18,6 +18,25 @@ pub enum SqlxPool {
     Sqlite(SqlitePool),
 }
 
+impl SqlxPool {
+    /// Closes the underlying connection pool.
+    ///
+    /// Closing the pool affects all clones of this `SqlxPool`, since they
+    /// share the same underlying pool.
+    pub async fn close(&self) {
+        match self {
+            #[cfg(feature = "mysql")]
+            Self::Mysql(pool) => pool.close().await,
+
+            #[cfg(feature = "postgres")]
+            Self::Postgres(pool) => pool.close().await,
+
+            #[cfg(feature = "sqlite")]
+            Self::Sqlite(pool) => pool.close().await,
+        }
+    }
+}
+
 /// Creates a concrete pool for the given database URL.
 pub async fn create_pool(database_url: &str) -> Result<SqlxPool, DatabaseOperationsError> {
     let lower = database_url.to_ascii_lowercase();

@@ -78,25 +78,5 @@ independent = true
 # ----- Auth plugin tests
 
 [[test]]
-name = "auth_plugin_account"
-path = "tests/auth_plugin/account.rs"
-
-[[test]]
-name = "auth_plugin_auth"
-path = "tests/auth_plugin/auth.rs"
-
-[[test]]
-name = "auth_plugin_email"
-path = "tests/auth_plugin/email.rs"
-
-[[test]]
-name = "auth_plugin_password"
-path = "tests/auth_plugin/password.rs"
-
-[[test]]
-name = "auth_plugin_session"
-path = "tests/auth_plugin/session.rs"
-
-[[test]]
-name = "auth_plugin_user"
-path = "tests/auth_plugin/user.rs"
+name = "auth_plugin"
+path = "tests/auth_plugin/mod.rs"

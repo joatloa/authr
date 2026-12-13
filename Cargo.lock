@@ -3619,9 +3619,9 @@ checksum = "ebc1c04c71510c7f702b52b7c350734c9ff1295c464a03335b00bb84fc54f853"
 
 [[package]]
 name = "uniroute"
-version = "0.2.8"
+version = "0.2.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1f44371be91355e15408a3ec96d062cff8978f17958abad72a951ba1a4861717"
+checksum = "b045e1752abdea87ea9339568aeadc5e5a0f3681135b411aea05a3be0d2b6771"
 dependencies = [
  "actix-web",
  "bytes",

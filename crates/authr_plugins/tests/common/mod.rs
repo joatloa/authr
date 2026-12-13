@@ -33,11 +33,11 @@ pub async fn create_pool() -> Result<Arc<SqlxPool>, DatabaseOperationsError> {
 // -------------------- Router --------------------
 
 /// Creates an initialized Authr router using the supplied database pool.
-pub async fn create_authr(
+pub fn create_authr(
     pool: Arc<SqlxPool>,
-    cfg: Option<impl FnOnce(&mut AuthrConfig)>,
+    cfg_fn: impl FnOnce(&mut AuthrConfig),
 ) -> Result<Authr<SqlxPool>, Box<dyn Error + Send + Sync>> {
-    let mut config = AuthrConfig {
+    let mut authr_cfg = AuthrConfig {
         app_name: APP_NAME.to_string(),
         base_url: BACKEND_ORIGIN.into(),
         base_path: "/api".to_string(),
@@ -45,10 +45,10 @@ pub async fn create_authr(
         trusted_origins: TrustedOrigins::new([FRONTEND_ORIGIN]),
     };
 
-    cfg.map(|cfg| cfg(&mut config));
+    cfg_fn(&mut authr_cfg);
 
     Ok(Authr::new()
         .rate_limit(RateLimitConfig::disabled())
-        .config(config)
+        .config(authr_cfg)
         .database(pool))
 }
