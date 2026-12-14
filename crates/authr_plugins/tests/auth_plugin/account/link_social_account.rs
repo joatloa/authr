@@ -1,0 +1,369 @@
+use std::error::Error;
+
+use authr_core::AuthrPool;
+use authr_oauth::{OAuthTransaction, SocialProviders};
+use authr_plugins::{auth::database::operations::AuthDatabaseOperations, common::SqlxPool};
+use serde_json::{Value, json};
+use uniroute::{
+    HeaderMap, Router, StatusCode,
+    test::{TestRequest, call_service, read_body_json},
+};
+
+use crate::{
+    common::{BACKEND_ORIGIN, FRONTEND_ORIGIN, authenticated_router, create_authr, create_pool},
+    utils::{log::init_tracing, oauth::MockOAuth, with_auth},
+};
+
+const LINK_SOCIAL_ACCOUNT_PATH: &str = "/api/link-social";
+
+async fn request_link_social_account(
+    router: &Router,
+    token: &str,
+    origin: &str,
+    body: Value,
+) -> (StatusCode, HeaderMap, Value) {
+    // ----- Execute request
+    let request = TestRequest::post()
+        .uri(format!("{BACKEND_ORIGIN}{LINK_SOCIAL_ACCOUNT_PATH}"))
+        .insert_header(("origin", origin))
+        .insert_header(("cookie", format!("authr_session={token}")))
+        .set_json(body);
+
+    let response = call_service(router, request).await.unwrap();
+
+    // ----- Read response
+    let status = response.status();
+    let headers = response.headers().clone();
+    let body = read_body_json(response).await.unwrap_or(Value::Null);
+
+    (status, headers, body)
+}
+
+// -------------------- Authorization URL --------------------
+
+#[tokio::test]
+async fn link_social_account_returns_authorization_url_without_redirect()
+-> Result<(), Box<dyn Error + Send + Sync>> {
+    init_tracing();
+
+    // ----- Setup
+    let oauth = MockOAuth::new().await;
+    let (router, auth) = authenticated_router(with_auth(
+        create_authr(create_pool().await?, |_| {})?,
+        |config| {
+            config.social_providers = SocialProviders::new([oauth.provider()]);
+        },
+    ))
+    .await?;
+
+    // ----- Execute
+    let (status, _, body) = request_link_social_account(
+        &router,
+        auth.token.as_deref().unwrap(),
+        FRONTEND_ORIGIN,
+        json!({"provider":"test","disableRedirect":true}),
+    )
+    .await;
+
+    // ----- Verify
+
+    // Response
+    assert_eq!(status, StatusCode::OK);
+    let url = url::Url::parse(body["url"].as_str().unwrap())?;
+    assert_eq!(url.path(), "/authorize");
+    assert!(url.query_pairs().any(|(key, _)| key == "state"));
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn link_social_account_redirects_to_provider() -> Result<(), Box<dyn Error + Send + Sync>> {
+    init_tracing();
+
+    // ----- Setup
+    let oauth = MockOAuth::new().await;
+    let (router, auth) = authenticated_router(with_auth(
+        create_authr(create_pool().await?, |_| {})?,
+        |config| {
+            config.social_providers = SocialProviders::new([oauth.provider()]);
+        },
+    ))
+    .await?;
+
+    // ----- Execute
+    let (status, headers, _) = request_link_social_account(
+        &router,
+        auth.token.as_deref().unwrap(),
+        FRONTEND_ORIGIN,
+        json!({"provider":"test"}),
+    )
+    .await;
+
+    // ----- Verify
+
+    // Response
+    assert_eq!(status, StatusCode::FOUND);
+
+    // Redirect
+    assert!(
+        headers
+            .get("location")
+            .unwrap()
+            .to_str()?
+            .starts_with(&format!("{}/authorize", oauth.url()))
+    );
+
+    Ok(())
+}
+
+// -------------------- Request Validation --------------------
+
+#[tokio::test]
+async fn link_social_account_rejects_disabled_account_linking()
+-> Result<(), Box<dyn Error + Send + Sync>> {
+    init_tracing();
+
+    // ----- Setup
+    let oauth = MockOAuth::new().await;
+    let (router, auth) = authenticated_router(with_auth(
+        create_authr(create_pool().await?, |_| {})?,
+        |config| {
+            config.social_providers = SocialProviders::new([oauth.provider()]);
+            config.security.account.linking_enabled = false;
+        },
+    ))
+    .await?;
+
+    // ----- Execute
+    let (status, _, _) = request_link_social_account(
+        &router,
+        auth.token.as_deref().unwrap(),
+        FRONTEND_ORIGIN,
+        json!({"provider":"test","disableRedirect":true}),
+    )
+    .await;
+
+    // ----- Verify
+
+    // Response
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn link_social_account_rejects_invalid_request_origin()
+-> Result<(), Box<dyn Error + Send + Sync>> {
+    init_tracing();
+
+    // ----- Setup
+    let oauth = MockOAuth::new().await;
+    let (router, auth) = authenticated_router(with_auth(
+        create_authr(create_pool().await?, |_| {})?,
+        |config| {
+            config.social_providers = SocialProviders::new([oauth.provider()]);
+        },
+    ))
+    .await?;
+
+    // ----- Execute
+    let (status, _, _) = request_link_social_account(
+        &router,
+        auth.token.as_deref().unwrap(),
+        "https://evil.example",
+        json!({"provider":"test","disableRedirect":true}),
+    )
+    .await;
+
+    // ----- Verify
+
+    // Response
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn link_social_account_rejects_disallowed_callback_url()
+-> Result<(), Box<dyn Error + Send + Sync>> {
+    init_tracing();
+
+    // ----- Setup
+    let oauth = MockOAuth::new().await;
+    let (router, auth) = authenticated_router(with_auth(
+        create_authr(create_pool().await?, |_| {})?,
+        |config| {
+            config.social_providers = SocialProviders::new([oauth.provider()]);
+        },
+    ))
+    .await?;
+
+    // ----- Execute
+    let (status, _, _) = request_link_social_account(&router, auth.token.as_deref().unwrap(), FRONTEND_ORIGIN, json!({"provider":"test","disableRedirect":true,"callbackURL":"https://evil.example/after"})).await;
+
+    // ----- Verify
+
+    // Response
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn link_social_account_rejects_unknown_provider() -> Result<(), Box<dyn Error + Send + Sync>>
+{
+    init_tracing();
+
+    // ----- Setup
+    let (router, auth) = authenticated_router(with_auth(
+        create_authr(create_pool().await?, |_| {})?,
+        |_| {},
+    ))
+    .await?;
+
+    // ----- Execute
+    let (status, _, _) = request_link_social_account(
+        &router,
+        auth.token.as_deref().unwrap(),
+        FRONTEND_ORIGIN,
+        json!({"provider":"unknown","disableRedirect":true}),
+    )
+    .await;
+
+    // ----- Verify
+
+    // Response
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    Ok(())
+}
+
+// -------------------- OAuth Transaction and Scopes --------------------
+
+#[tokio::test]
+async fn link_social_account_uses_custom_scopes() -> Result<(), Box<dyn Error + Send + Sync>> {
+    init_tracing();
+
+    // ----- Setup
+    let oauth = MockOAuth::new().await;
+    let (router, auth) = authenticated_router(with_auth(
+        create_authr(create_pool().await?, |_| {})?,
+        |config| {
+            config.social_providers = SocialProviders::new([oauth.provider()]);
+        },
+    ))
+    .await?;
+
+    // ----- Execute
+    let (_, _, body) = request_link_social_account(
+        &router,
+        auth.token.as_deref().unwrap(),
+        FRONTEND_ORIGIN,
+        json!({"provider":"test","disableRedirect":true,"scopes":["openid","email"]}),
+    )
+    .await;
+
+    // ----- Verify
+
+    // Authorization URL scopes
+    let url = url::Url::parse(body["url"].as_str().unwrap())?;
+    let scopes = url
+        .query_pairs()
+        .find(|(key, _)| key == "scope")
+        .unwrap()
+        .1
+        .into_owned();
+    assert!(scopes.contains("openid"));
+    assert!(scopes.contains("email"));
+    assert!(!scopes.contains("profile"));
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn link_social_account_stores_link_transaction() -> Result<(), Box<dyn Error + Send + Sync>> {
+    init_tracing();
+
+    // ----- Setup
+    let oauth = MockOAuth::new().await;
+    let (router, auth) = authenticated_router(with_auth(
+        create_authr(create_pool().await?, |_| {})?,
+        |config| {
+            config.social_providers = SocialProviders::new([oauth.provider()]);
+        },
+    ))
+    .await?;
+    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+
+    // ----- Execute
+    let (_, _, body) = request_link_social_account(&router, auth.token.as_deref().unwrap(), FRONTEND_ORIGIN, json!({"provider":"test","disableRedirect":true,"callbackURL":"https://app.example.com/after"})).await;
+
+    // ----- Verify
+
+    // OAuth transaction
+    let url = url::Url::parse(body["url"].as_str().unwrap())?;
+    let state = url
+        .query_pairs()
+        .find(|(key, _)| key == "state")
+        .unwrap()
+        .1
+        .into_owned();
+    let verification = pool
+        .find_verification_by_identifier(&format!("oauth:{state}"))
+        .await?
+        .unwrap();
+    let transaction: OAuthTransaction = serde_json::from_str(&verification.value)?;
+    assert_eq!(transaction.provider_id, "test");
+    assert_eq!(
+        transaction.callback_url.as_deref(),
+        Some("https://app.example.com/after")
+    );
+    assert!(transaction.link.is_some());
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn link_social_account_sets_browser_binding_cookie()
+-> Result<(), Box<dyn Error + Send + Sync>> {
+    init_tracing();
+
+    // ----- Setup
+    let oauth = MockOAuth::new().await;
+    let (router, auth) = authenticated_router(with_auth(
+        create_authr(create_pool().await?, |_| {})?,
+        |config| {
+            config.social_providers = SocialProviders::new([oauth.provider()]);
+        },
+    ))
+    .await?;
+
+    // ----- Execute
+    let (status, headers, body) = request_link_social_account(
+        &router,
+        auth.token.as_deref().unwrap(),
+        FRONTEND_ORIGIN,
+        json!({"provider":"test","disableRedirect":true}),
+    )
+    .await;
+
+    // ----- Verify
+
+    // Response
+    assert_eq!(status, StatusCode::OK);
+
+    // Browser binding cookie
+    let url = url::Url::parse(body["url"].as_str().unwrap())?;
+    let state = url
+        .query_pairs()
+        .find(|(key, _)| key == "state")
+        .unwrap()
+        .1
+        .into_owned();
+    let cookie = headers.get("set-cookie").unwrap().to_str()?;
+    assert!(cookie.contains(&format!("authr_oauth_{state}=")));
+    assert!(cookie.contains("HttpOnly"));
+    assert!(cookie.contains("Secure"));
+
+    Ok(())
+}

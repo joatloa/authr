@@ -75,11 +75,6 @@
 
 `identify_oauth_callback`
 
-- `identify_oauth_callback_returns_sign_in_for_sign_in_transaction` — Returns `OAuthCallbackFlow::SignIn` when the transaction has no link information.
-- `identify_oauth_callback_returns_link_account_for_link_transaction` — Returns `OAuthCallbackFlow::LinkAccount` when link information exists.
-- `identify_oauth_callback_rejects_unknown_state` — Returns `InvalidVerificationToken`.
-- `identify_oauth_callback_rejects_malformed_transaction` — Rejects invalid transaction JSON.
-- `identify_oauth_callback_rejects_expired_transaction` — Rejects expired transactions.
 - `identify_oauth_callback_propagates_database_errors` — Propagates lookup errors.
 
 **Note:** The two callback implementation helpers are private. Test them through the public `callback` endpoint rather than exposing them solely to make tests possible.
@@ -88,81 +83,28 @@
 
 `list_accounts`
 
-- `list_accounts_returns_accounts_for_authenticated_user` — Lists accounts belonging to the authenticated user.
-- `list_accounts_returns_empty_list_when_no_accounts_exist` — Returns an empty list.
-- `list_accounts_maps_account_fields` — Maps identifiers, provider IDs, timestamps, and user IDs correctly.
-- `list_accounts_parses_scopes` — Converts stored scope strings into response scope arrays.
-- `list_accounts_returns_null_scopes_when_absent` — Preserves absent scopes as `null`.
-- `list_accounts_rejects_missing_authenticated_session` — Rejects unauthenticated requests.
 - `list_accounts_propagates_database_errors` — Propagates account lookup errors.
 
 `account_info`
 
-- `account_info_returns_provider_user_information` — Returns the provider ID, name, email, image, and verification state.
-- `account_info_rejects_account_not_found` — Returns `AccountNotFound` for an unknown account.
-- `account_info_rejects_account_owned_by_another_user` — Prevents cross-user account information access.
-- `account_info_refreshes_expiring_access_token` — Refreshes the token when `needs_token_refresh` is true.
-- `account_info_does_not_refresh_valid_access_token` — Avoids an unnecessary refresh.
-- `account_info_rejects_missing_access_token` — Returns `InvalidProviderIdentity`.
-- `account_info_rejects_missing_provider_client` — Returns `ProviderClientMissing`.
-- `account_info_returns_oauth_error_when_profile_lookup_fails` — Maps provider profile errors to `OAuthOperationFailed`.
 - `account_info_propagates_database_errors` — Propagates database failures.
 
 ## Account::Token - `handlers/account/token.rs`
 
-`get_access_token`
-
-- `get_access_token_returns_existing_tokens` — Returns access token, expiry, ID token, and scopes.
-- `get_access_token_returns_null_optional_values` — Handles absent tokens, expiry, ID token, and scopes.
-- `get_access_token_rejects_unknown_account` — Returns `AccountNotFound`.
-- `get_access_token_rejects_account_owned_by_another_user` — Prevents cross-user token access.
-- `get_access_token_refreshes_expiring_token` — Refreshes when required.
-- `get_access_token_does_not_refresh_valid_token` — Doesn't refresh a valid token.
-- `get_access_token_returns_refreshed_token` — Returns the updated account token data.
-- `get_access_token_propagates_refresh_errors` — Handles refresh failures.
-
-`refresh_token`
-
-- `refresh_token_refreshes_account_tokens` — Forces the refresh path even when the existing access token is not near expiry.
-- `refresh_token_rejects_unknown_account` — Returns `AccountNotFound`.
-- `refresh_token_rejects_account_owned_by_another_user` — Prevents cross-user token refresh.
-- `refresh_token_rejects_missing_access_token_after_refresh` — Returns `InvalidProviderIdentity` if refresh produces no access token.
-- `refresh_token_returns_refreshed_access_token` — Returns the refreshed access token.
-- `refresh_token_returns_refresh_token_and_expiry` — Maps optional refresh token and expiry.
-- `refresh_token_parses_scopes` — Converts stored scopes to the response array.
-- `refresh_token_returns_null_scopes_when_absent` — Preserves missing scopes.
-- `refresh_token_propagates_refresh_errors` — Handles refresh failures.
 
 ## Account::Linking - `handlers/account/linking.rs`
 
 `link_social_account`
 
-- `link_social_account_returns_authorization_url_without_redirect` — Returns the authorization URL when `disableRedirect` is true.
-- `link_social_account_redirects_to_provider` — Redirects to the authorization URL otherwise.
-- `link_social_account_rejects_disabled_account_linking` — Returns `FeatureDisabled`.
 - `link_social_account_validates_current_link_session` — Rejects an invalid, expired, or stale linking session.
-- `link_social_account_rejects_invalid_request_origin` — Rejects missing or invalid origin.
-- `link_social_account_rejects_disallowed_callback_url` — Rejects a disallowed application callback URL.
-- `link_social_account_rejects_unknown_provider` — Returns `ProviderNotFound`.
 - `link_social_account_rejects_missing_oauth_client` — Returns `ProviderClientMissing`.
 - `link_social_account_rejects_missing_oidc_client` — Returns `ProviderClientMissing` when the provider requires OIDC.
-- `link_social_account_uses_custom_scopes` — Passes custom scopes to the provider.
 - `link_social_account_uses_oidc_nonce_for_oidc_provider` — Creates a nonce and uses the OIDC authorization flow.
-- `link_social_account_stores_link_transaction` — Stores the provider, PKCE verifier, callback URL, nonce, user ID, session ID, and binding hash.
-- `link_social_account_sets_browser_binding_cookie` — Sets the state-specific OAuth binding cookie.
 - `link_social_account_propagates_authorization_url_errors` — Maps provider authorization URL failures.
 - `link_social_account_propagates_transaction_persistence_errors` — Handles verification persistence errors.
 
 `unlink_account`
 
-- `unlink_account_deletes_owned_account` — Deletes an account belonging to the authenticated user.
-- `unlink_account_returns_success_when_deleted` — Returns `success: true` when deletion succeeds.
-- `unlink_account_returns_false_when_delete_fails` — Returns `success: false` when the database reports no deletion.
-- `unlink_account_rejects_unknown_account` — Returns `AccountNotFound`.
-- `unlink_account_rejects_account_owned_by_another_user` — Prevents unlinking another user's account.
-- `unlink_account_rejects_unlinking_last_account_by_default` — Returns `CannotUnlinkLastAccount` when only one account exists and unlinking all is disabled.
-- `unlink_account_allows_unlinking_last_account_when_configured` — Allows deletion of the last account when `allow_unlinking_all` is enabled.
-- `unlink_account_allows_unlinking_when_multiple_accounts_exist` — Allows deletion when at least two accounts exist.
 - `unlink_account_propagates_database_errors` — Handles lookup and deletion failures.
 
 ## Email::Change - `handlers/email/change.rs`
@@ -353,9 +295,6 @@
 
 `get_session`
 
-- `get_session_returns_null_without_session_cookie` — Returns JSON `null` when the request has no session token.
-- `get_session_returns_null_for_unknown_session` — Returns `null` and clears the cookie when no session matches.
-- `get_session_returns_null_for_expired_session` — Deletes the expired session and clears the cookie.
 - `get_session_returns_null_when_refresh_returns_none` — Clears the cookie when the session refresh helper cannot return a session.
 - `get_session_refreshes_session_when_required` — Exercises the configured refresh path.
 - `get_session_does_not_refresh_when_not_required` — Exercises the no-refresh path.

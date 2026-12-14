@@ -1,0 +1,356 @@
+use std::error::Error;
+
+use authr_core::AuthrPool;
+use authr_plugins::{
+    auth::{database::operations::AuthDatabaseOperations, types::Account},
+    common::SqlxPool,
+};
+use serde_json::{Value, json};
+use uniroute::{
+    Router, StatusCode,
+    test::{TestRequest, call_service, read_body_json},
+};
+
+use crate::{
+    common::{BACKEND_ORIGIN, TEST_EMAIL, authenticated_router, create_authr, create_pool},
+    utils::{fixtures::seed_user, log::init_tracing, with_auth},
+};
+
+const UNLINK_ACCOUNT_PATH: &str = "/api/unlink-account";
+
+async fn unlink_account(router: &Router, token: &str, body: Value) -> (StatusCode, Value) {
+    // ----- Execute request
+    let request = TestRequest::post()
+        .uri(format!("{BACKEND_ORIGIN}{UNLINK_ACCOUNT_PATH}"))
+        .insert_header(("cookie", format!("authr_session={token}")))
+        .set_json(body);
+
+    let response = call_service(router, request).await.unwrap();
+
+    // ----- Read response
+    let status = response.status();
+    let body = read_body_json(response).await.unwrap();
+
+    (status, body)
+}
+
+// -------------------- Account Removal --------------------
+
+#[tokio::test]
+async fn unlink_account_deletes_owned_account() -> Result<(), Box<dyn Error + Send + Sync>> {
+    init_tracing();
+
+    // ----- Setup
+    let (router, auth) = authenticated_router(with_auth(
+        create_authr(create_pool().await?, |_| {})?,
+        |_| {},
+    ))
+    .await?;
+    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let user = pool.find_user_by_email(TEST_EMAIL).await?.unwrap();
+    let account = Account::new_social(
+        user.id,
+        "test".to_owned(),
+        "provider-user".to_owned(),
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+    );
+    let account_id = account.id.to_string();
+    pool.create_account(account).await?;
+
+    // ----- Execute
+    let (status, body) = unlink_account(
+        &router,
+        auth.token.as_deref().unwrap(),
+        json!({"accountId": account_id}),
+    )
+    .await;
+
+    // ----- Verify
+
+    // Response
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["success"], true);
+
+    // Database - Account record
+    assert!(pool.find_account_by_id(&account_id).await?.is_none());
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn unlink_account_returns_success_when_deleted() -> Result<(), Box<dyn Error + Send + Sync>> {
+    init_tracing();
+
+    // ----- Setup
+    let (router, auth) = authenticated_router(with_auth(
+        create_authr(create_pool().await?, |_| {})?,
+        |_| {},
+    ))
+    .await?;
+    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let user = pool.find_user_by_email(TEST_EMAIL).await?.unwrap();
+    let account = Account::new_social(
+        user.id,
+        "test".to_owned(),
+        "provider-user".to_owned(),
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+    );
+    let account_id = account.id.to_string();
+    pool.create_account(account).await?;
+
+    // ----- Execute
+    let (status, body) = unlink_account(
+        &router,
+        auth.token.as_deref().unwrap(),
+        json!({"accountId": account_id}),
+    )
+    .await;
+
+    // ----- Verify
+
+    // Response
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["success"], true);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn unlink_account_rejects_unknown_account() -> Result<(), Box<dyn Error + Send + Sync>> {
+    init_tracing();
+
+    // ----- Setup
+    let (router, auth) = authenticated_router(with_auth(
+        create_authr(create_pool().await?, |_| {})?,
+        |_| {},
+    ))
+    .await?;
+
+    // ----- Execute
+    let (status, _) = unlink_account(
+        &router,
+        auth.token.as_deref().unwrap(),
+        json!({"accountId": "unknown-account"}),
+    )
+    .await;
+
+    // ----- Verify
+
+    // Response
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn unlink_account_rejects_account_owned_by_another_user()
+-> Result<(), Box<dyn Error + Send + Sync>> {
+    init_tracing();
+
+    // ----- Setup
+    let (router, auth) = authenticated_router(with_auth(
+        create_authr(create_pool().await?, |_| {})?,
+        |_| {},
+    ))
+    .await?;
+    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let other = seed_user(pool, "other@example.com").await;
+    let account = Account::new_social(
+        other.id,
+        "test".to_owned(),
+        "provider-user".to_owned(),
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+    );
+    let account_id = account.id.to_string();
+    pool.create_account(account).await?;
+
+    // ----- Execute
+    let (status, _) = unlink_account(
+        &router,
+        auth.token.as_deref().unwrap(),
+        json!({"accountId": account_id}),
+    )
+    .await;
+
+    // ----- Verify
+
+    // Response
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // Database - Account record
+    assert!(pool.find_account_by_id(&account_id).await?.is_some());
+
+    Ok(())
+}
+
+// -------------------- Last Account Protection --------------------
+
+#[tokio::test]
+async fn unlink_account_rejects_unlinking_last_account_by_default()
+-> Result<(), Box<dyn Error + Send + Sync>> {
+    init_tracing();
+
+    // ----- Setup
+    let (router, auth) = authenticated_router(with_auth(
+        create_authr(create_pool().await?, |_| {})?,
+        |_| {},
+    ))
+    .await?;
+    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let user = pool
+        .find_user_by_email(crate::common::TEST_EMAIL)
+        .await?
+        .unwrap();
+    let account = pool
+        .find_accounts_by_user_id(&user.id.to_string())
+        .await?
+        .pop()
+        .unwrap();
+
+    // ----- Execute
+    let (status, _) = unlink_account(
+        &router,
+        auth.token.as_deref().unwrap(),
+        json!({"accountId": account.id.to_string()}),
+    )
+    .await;
+
+    // ----- Verify
+
+    // Response
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    // Database - Account record
+    assert!(
+        pool.find_account_by_id(&account.id.to_string())
+            .await?
+            .is_some()
+    );
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn unlink_account_allows_unlinking_last_account_when_configured()
+-> Result<(), Box<dyn Error + Send + Sync>> {
+    init_tracing();
+
+    // ----- Setup
+    let (router, auth) = authenticated_router(with_auth(
+        create_authr(create_pool().await?, |_| {})?,
+        |config| {
+            config.security.account.allow_unlinking_all = true;
+        },
+    ))
+    .await?;
+    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let user = pool
+        .find_user_by_email(crate::common::TEST_EMAIL)
+        .await?
+        .unwrap();
+    let account = pool
+        .find_accounts_by_user_id(&user.id.to_string())
+        .await?
+        .pop()
+        .unwrap();
+    let account_id = account.id.to_string();
+
+    // ----- Execute
+    let (status, body) = unlink_account(
+        &router,
+        auth.token.as_deref().unwrap(),
+        json!({"accountId": account_id}),
+    )
+    .await;
+
+    // ----- Verify
+
+    // Response
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["success"], true);
+
+    // Database - Account record
+    assert!(
+        pool.find_account_by_id(&account.id.to_string())
+            .await?
+            .is_none()
+    );
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn unlink_account_allows_unlinking_when_multiple_accounts_exist()
+-> Result<(), Box<dyn Error + Send + Sync>> {
+    init_tracing();
+
+    // ----- Setup
+    let (router, auth) = authenticated_router(with_auth(
+        create_authr(create_pool().await?, |_| {})?,
+        |_| {},
+    ))
+    .await?;
+    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let user = pool
+        .find_user_by_email(crate::common::TEST_EMAIL)
+        .await?
+        .unwrap();
+    let account = Account::new_social(
+        user.id,
+        "test".to_owned(),
+        "provider-user".to_owned(),
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+    );
+    let account_id = account.id.to_string();
+    pool.create_account(account).await?;
+    assert_eq!(
+        pool.find_accounts_by_user_id(&user.id.to_string())
+            .await?
+            .len(),
+        2
+    );
+
+    // ----- Execute
+    let (status, body) = unlink_account(
+        &router,
+        auth.token.as_deref().unwrap(),
+        json!({"accountId": account_id}),
+    )
+    .await;
+
+    // ----- Verify
+
+    // Response
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["success"], true);
+
+    // Database - Account record
+    assert_eq!(
+        pool.find_accounts_by_user_id(&user.id.to_string())
+            .await?
+            .len(),
+        1
+    );
+
+    Ok(())
+}

@@ -1,0 +1,412 @@
+use std::error::Error;
+
+use authr_core::AuthrPool;
+use authr_plugins::{
+    auth::{database::operations::AuthDatabaseOperations, types::Account},
+    common::SqlxPool,
+};
+use serde_json::{Value, json};
+use uniroute::{
+    Router, StatusCode,
+    test::{TestRequest, call_service, read_body_json},
+};
+
+use crate::{
+    common::{BACKEND_ORIGIN, TEST_EMAIL, authenticated_router, create_authr, create_pool},
+    utils::{log::init_tracing, with_auth},
+};
+
+const GET_ACCESS_TOKEN_PATH: &str = "/api/get-access-token";
+
+async fn get_access_token(router: &Router, token: &str, body: Value) -> (StatusCode, Value) {
+    // ----- Execute request
+    let request = TestRequest::post()
+        .uri(format!("{BACKEND_ORIGIN}{GET_ACCESS_TOKEN_PATH}"))
+        .insert_header(("cookie", format!("authr_session={token}")))
+        .set_json(body);
+
+    let response = call_service(router, request).await.unwrap();
+
+    // ----- Read response
+    let status = response.status();
+    let body = read_body_json(response).await.unwrap();
+
+    (status, body)
+}
+
+// -------------------- Existing Account Tokens --------------------
+
+#[tokio::test]
+async fn get_access_token_returns_existing_tokens() -> Result<(), Box<dyn Error + Send + Sync>> {
+    init_tracing();
+
+    // ----- Setup
+    let (router, auth) = authenticated_router(with_auth(
+        create_authr(create_pool().await?, |_| {})?,
+        |_| {},
+    ))
+    .await?;
+    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let user = pool.find_user_by_email(TEST_EMAIL).await?.unwrap();
+    let account = Account::new_social(
+        user.id,
+        "test".to_owned(),
+        "provider-user".to_owned(),
+        Some("access-token".to_owned()),
+        Some("refresh-token".to_owned()),
+        Some(chrono::Utc::now() + chrono::Duration::hours(1)),
+        None,
+        Some("openid email".to_owned()),
+        Some("id-token".to_owned()),
+    );
+    let account_id = account.id.to_string();
+    pool.create_account(account).await?;
+
+    // ----- Execute
+    let (status, body) = get_access_token(
+        &router,
+        auth.token.as_deref().unwrap(),
+        json!({"accountId": account_id}),
+    )
+    .await;
+
+    // ----- Verify
+
+    // Response
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["accessToken"], "access-token");
+    assert!(body["accessTokenExpiresAt"].as_str().is_some());
+    assert_eq!(body["idToken"], "id-token");
+    assert_eq!(body["scopes"], json!(["openid", "email"]));
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn get_access_token_returns_null_optional_values() -> Result<(), Box<dyn Error + Send + Sync>>
+{
+    init_tracing();
+
+    // ----- Setup
+    let (router, auth) = authenticated_router(with_auth(
+        create_authr(create_pool().await?, |_| {})?,
+        |_| {},
+    ))
+    .await?;
+    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let user = pool.find_user_by_email(TEST_EMAIL).await?.unwrap();
+    let account = Account::new_social(
+        user.id,
+        "test".to_owned(),
+        "provider-user".to_owned(),
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+    );
+    let account_id = account.id.to_string();
+    pool.create_account(account).await?;
+
+    // ----- Execute
+    let (status, body) = get_access_token(
+        &router,
+        auth.token.as_deref().unwrap(),
+        json!({"accountId": account_id}),
+    )
+    .await;
+
+    // ----- Verify
+
+    // Response
+    assert_eq!(status, StatusCode::OK);
+    assert!(body["accessToken"].is_null());
+    assert!(body["accessTokenExpiresAt"].is_null());
+    assert!(body["idToken"].is_null());
+    assert!(body["scopes"].is_null());
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn get_access_token_rejects_unknown_account() -> Result<(), Box<dyn Error + Send + Sync>> {
+    init_tracing();
+
+    // ----- Setup
+    let (router, auth) = authenticated_router(with_auth(
+        create_authr(create_pool().await?, |_| {})?,
+        |_| {},
+    ))
+    .await?;
+
+    // ----- Execute
+    let (status, _) = get_access_token(
+        &router,
+        auth.token.as_deref().unwrap(),
+        json!({"accountId": "unknown-account"}),
+    )
+    .await;
+
+    // ----- Verify
+
+    // Response
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn get_access_token_rejects_account_owned_by_another_user()
+-> Result<(), Box<dyn Error + Send + Sync>> {
+    init_tracing();
+
+    // ----- Setup
+    let (router, auth) = authenticated_router(with_auth(
+        create_authr(create_pool().await?, |_| {})?,
+        |_| {},
+    ))
+    .await?;
+    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let other = crate::utils::fixtures::seed_user(pool, "other@example.com").await;
+    let account = Account::new_social(
+        other.id,
+        "test".to_owned(),
+        "provider-user".to_owned(),
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+    );
+    let account_id = account.id.to_string();
+    pool.create_account(account).await?;
+
+    // ----- Execute
+    let (status, _) = get_access_token(
+        &router,
+        auth.token.as_deref().unwrap(),
+        json!({"accountId": account_id}),
+    )
+    .await;
+
+    // ----- Verify
+
+    // Response
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // Database - Account record
+    assert_eq!(
+        pool.find_accounts_by_user_id(&other.id.to_string())
+            .await?
+            .len(),
+        1
+    );
+
+    Ok(())
+}
+
+// -------------------- Access Token Refresh --------------------
+
+#[tokio::test]
+async fn get_access_token_refreshes_expiring_token() -> Result<(), Box<dyn Error + Send + Sync>> {
+    init_tracing();
+
+    // ----- Setup
+    let oauth = crate::utils::oauth::MockOAuth::new().await;
+    let (router, auth) = authenticated_router(with_auth(
+        create_authr(create_pool().await?, |_| {})?,
+        |config| {
+            config.social_providers = authr_oauth::SocialProviders::new([oauth.provider()]);
+        },
+    ))
+    .await?;
+    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let user = pool.find_user_by_email(TEST_EMAIL).await?.unwrap();
+    let account = Account::new_social(
+        user.id,
+        "test".to_owned(),
+        "provider-user".to_owned(),
+        Some("expired-access-token".to_owned()),
+        Some("test-refresh-token".to_owned()),
+        Some(chrono::Utc::now() - chrono::Duration::minutes(1)),
+        None,
+        None,
+        None,
+    );
+    let account_id = account.id.to_string();
+    pool.create_account(account).await?;
+
+    // ----- Execute
+    let (status, body) = get_access_token(
+        &router,
+        auth.token.as_deref().unwrap(),
+        serde_json::json!({"accountId": account_id}),
+    )
+    .await;
+
+    // ----- Verify
+
+    // Response
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["accessToken"], "test-access-token");
+
+    // Database - Account record
+    let account = pool.find_account_by_id(&account_id).await?.unwrap();
+    assert_eq!(account.access_token.as_deref(), Some("test-access-token"));
+
+    // OAuth provider interaction
+    oauth.assert_token_requested().await;
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn get_access_token_does_not_refresh_valid_token() -> Result<(), Box<dyn Error + Send + Sync>>
+{
+    init_tracing();
+
+    // ----- Setup
+    let oauth = crate::utils::oauth::MockOAuth::new().await;
+    let (router, auth) = authenticated_router(with_auth(
+        create_authr(create_pool().await?, |_| {})?,
+        |config| {
+            config.social_providers = authr_oauth::SocialProviders::new([oauth.provider()]);
+        },
+    ))
+    .await?;
+    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let user = pool.find_user_by_email(TEST_EMAIL).await?.unwrap();
+    let account = Account::new_social(
+        user.id,
+        "test".to_owned(),
+        "provider-user".to_owned(),
+        Some("still-valid-token".to_owned()),
+        Some("test-refresh-token".to_owned()),
+        Some(chrono::Utc::now() + chrono::Duration::hours(1)),
+        None,
+        None,
+        None,
+    );
+    let account_id = account.id.to_string();
+    pool.create_account(account).await?;
+
+    // ----- Execute
+    let (status, body) = get_access_token(
+        &router,
+        auth.token.as_deref().unwrap(),
+        serde_json::json!({"accountId": account_id}),
+    )
+    .await;
+
+    // ----- Verify
+
+    // Response
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["accessToken"], "test-access-token");
+
+    // Database - Account record
+    let account = pool.find_account_by_id(&account_id).await?.unwrap();
+    assert_eq!(account.access_token.as_deref(), Some("still-valid-token"));
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn get_access_token_returns_refreshed_token() -> Result<(), Box<dyn Error + Send + Sync>> {
+    init_tracing();
+
+    // ----- Setup
+    let oauth = crate::utils::oauth::MockOAuth::new().await;
+    let (router, auth) = authenticated_router(with_auth(
+        create_authr(create_pool().await?, |_| {})?,
+        |config| {
+            config.social_providers = authr_oauth::SocialProviders::new([oauth.provider()]);
+        },
+    ))
+    .await?;
+    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let user = pool.find_user_by_email(TEST_EMAIL).await?.unwrap();
+    let account = Account::new_social(
+        user.id,
+        "test".to_owned(),
+        "provider-user".to_owned(),
+        Some("expired-access-token".to_owned()),
+        Some("test-refresh-token".to_owned()),
+        Some(chrono::Utc::now() - chrono::Duration::minutes(1)),
+        None,
+        None,
+        None,
+    );
+    let account_id = account.id.to_string();
+    pool.create_account(account).await?;
+
+    // ----- Execute
+    let (status, body) = get_access_token(
+        &router,
+        auth.token.as_deref().unwrap(),
+        serde_json::json!({"accountId": account_id}),
+    )
+    .await;
+
+    // ----- Verify
+
+    // Response
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["accessToken"], "test-access-token");
+    assert!(body["accessTokenExpiresAt"].as_str().is_some());
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn get_access_token_propagates_refresh_errors() -> Result<(), Box<dyn Error + Send + Sync>> {
+    init_tracing();
+
+    // ----- Setup
+    let oauth = crate::utils::oauth::MockOAuth::with_responses(
+        500,
+        "{}",
+        200,
+        crate::utils::oauth::USER_INFO_RESPONSE,
+    )
+    .await;
+    let (router, auth) = authenticated_router(with_auth(
+        create_authr(create_pool().await?, |_| {})?,
+        |config| {
+            config.social_providers = authr_oauth::SocialProviders::new([oauth.provider()]);
+        },
+    ))
+    .await?;
+    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let user = pool.find_user_by_email(TEST_EMAIL).await?.unwrap();
+    let account = Account::new_social(
+        user.id,
+        "test".to_owned(),
+        "provider-user".to_owned(),
+        Some("expired-access-token".to_owned()),
+        Some("test-refresh-token".to_owned()),
+        Some(chrono::Utc::now() - chrono::Duration::minutes(1)),
+        None,
+        None,
+        None,
+    );
+    let account_id = account.id.to_string();
+    pool.create_account(account).await?;
+
+    // ----- Execute
+    let (status, _) = get_access_token(
+        &router,
+        auth.token.as_deref().unwrap(),
+        serde_json::json!({"accountId": account_id}),
+    )
+    .await;
+
+    // ----- Verify
+
+    // Response
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+
+    Ok(())
+}
