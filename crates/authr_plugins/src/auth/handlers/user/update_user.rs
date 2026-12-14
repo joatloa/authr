@@ -1,5 +1,3 @@
-use std::fmt;
-
 use serde::{Deserialize, Deserializer, Serialize};
 use uniroute::{HttpRequest, HttpResponse, StatusCode, ToResponse, extract};
 use utoipa::ToSchema;
@@ -43,12 +41,17 @@ pub struct UpdateUserResponse {
 
 // -------------------- Errors --------------------
 
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub enum UpdateUserError {
+    #[error("Authentication required")]
     Unauthenticated,
+    #[error("No fields to update")]
     NoFieldsToUpdate,
+    #[error("Invalid name")]
     InvalidName,
+    #[error("User not found")]
     UserNotFound,
+    #[error("Database operation failed")]
     DatabaseError,
 }
 
@@ -60,20 +63,6 @@ impl UpdateUserError {
             Self::UserNotFound => StatusCode::NOT_FOUND,
             Self::DatabaseError => StatusCode::INTERNAL_SERVER_ERROR,
         }
-    }
-}
-
-impl fmt::Display for UpdateUserError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let message = match self {
-            Self::Unauthenticated => "Authentication required",
-            Self::NoFieldsToUpdate => "No fields to update",
-            Self::InvalidName => "Invalid name",
-            Self::UserNotFound => "User not found",
-            Self::DatabaseError => "Database operation failed",
-        };
-
-        f.write_str(message)
     }
 }
 

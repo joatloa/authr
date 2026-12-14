@@ -1,5 +1,3 @@
-use std::fmt;
-
 use chrono::{Duration, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -53,21 +51,35 @@ pub struct ChangeEmailResponse {
 
 // -------------------- Errors --------------------
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, thiserror::Error)]
 pub enum ChangeEmailError {
+    #[error("Authentication required")]
     Unauthenticated,
+    #[error("Changing email is disabled")]
     FeatureDisabled,
+    #[error("Invalid request origin")]
     InvalidRequestOrigin,
+    #[error("Invalid callback URL")]
     InvalidCallbackUrl,
+    #[error("Invalid session")]
     InvalidCredentials,
+    #[error("Session is not fresh enough")]
     SessionNotFresh,
+    #[error("Invalid email address")]
     InvalidEmail,
+    #[error("User not found")]
     UserNotFound,
+    #[error("New email matches the current email")]
     EmailUnchanged,
+    #[error("Email change sender is not configured")]
     ChangeEmailSenderMissing,
+    #[error("Email verification sender is not configured")]
     EmailVerificationSenderMissing,
+    #[error("Database operation failed")]
     DatabaseError,
+    #[error("Failed to serialize email change verification")]
     VerificationSerializationFailed,
+    #[error("Verification email delivery failed")]
     VerificationEmailDeliveryFailed,
 }
 
@@ -87,31 +99,6 @@ impl ChangeEmailError {
             | Self::VerificationSerializationFailed => StatusCode::INTERNAL_SERVER_ERROR,
             Self::VerificationEmailDeliveryFailed => StatusCode::BAD_GATEWAY,
         }
-    }
-}
-
-impl fmt::Display for ChangeEmailError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let message = match self {
-            Self::Unauthenticated => "Authentication required",
-            Self::FeatureDisabled => "Changing email is disabled",
-            Self::InvalidRequestOrigin => "Invalid request origin",
-            Self::InvalidCallbackUrl => "Invalid callback URL",
-            Self::InvalidCredentials => "Invalid session",
-            Self::SessionNotFresh => "Session is not fresh enough",
-            Self::InvalidEmail => "Invalid email address",
-            Self::UserNotFound => "User not found",
-            Self::EmailUnchanged => "New email matches the current email",
-            Self::ChangeEmailSenderMissing => "Email change sender is not configured",
-            Self::EmailVerificationSenderMissing => "Email verification sender is not configured",
-            Self::DatabaseError => "Database operation failed",
-            Self::VerificationSerializationFailed => {
-                "Failed to serialize email change verification"
-            }
-            Self::VerificationEmailDeliveryFailed => "Verification email delivery failed",
-        };
-
-        f.write_str(message)
     }
 }
 

@@ -1,4 +1,3 @@
-use std::fmt;
 
 use argon2::Argon2;
 use chrono::Utc;
@@ -60,21 +59,32 @@ pub struct SignInEmailResponse {
 
 // -------------------- Errors --------------------
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, thiserror::Error)]
 pub enum SignInEmailError {
+    #[error("Email sign-in is disabled")]
     FeatureDisabled,
+    #[error("Invalid request origin")]
     InvalidRequestOrigin,
+    #[error("Invalid callback URL")]
     InvalidCallbackUrl,
+    #[error("Invalid email address")]
     InvalidEmail,
+    #[error("Invalid password")]
     InvalidPassword,
+    #[error("Invalid email or password")]
     InvalidCredentials,
+    #[error("Password verification failed")]
     PasswordVerificationFailed,
+    #[error("Email verification sender is not configured")]
     EmailVerificationSenderMissing,
+    #[error("Verification email delivery failed")]
     VerificationEmailDeliveryFailed,
+    #[error("Email address has not been verified")]
     EmailNotVerified,
+    #[error("Database operation failed")]
     DatabaseError,
-    SessionCreationFailed,
-}
+    #[error("Failed to create session")]
+    SessionCreationFailed,}
 
 impl SignInEmailError {
     fn status_code(&self) -> StatusCode {
@@ -92,27 +102,6 @@ impl SignInEmailError {
             | Self::SessionCreationFailed => StatusCode::INTERNAL_SERVER_ERROR,
             Self::VerificationEmailDeliveryFailed => StatusCode::BAD_GATEWAY,
         }
-    }
-}
-
-impl fmt::Display for SignInEmailError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let message = match self {
-            Self::FeatureDisabled => "Email sign-in is disabled",
-            Self::InvalidRequestOrigin => "Invalid request origin",
-            Self::InvalidCallbackUrl => "Invalid callback URL",
-            Self::InvalidEmail => "Invalid email address",
-            Self::InvalidPassword => "Invalid password",
-            Self::InvalidCredentials => "Invalid email or password",
-            Self::PasswordVerificationFailed => "Password verification failed",
-            Self::EmailVerificationSenderMissing => "Email verification sender is not configured",
-            Self::VerificationEmailDeliveryFailed => "Verification email delivery failed",
-            Self::EmailNotVerified => "Email address has not been verified",
-            Self::DatabaseError => "Database operation failed",
-            Self::SessionCreationFailed => "Failed to create session",
-        };
-
-        f.write_str(message)
     }
 }
 

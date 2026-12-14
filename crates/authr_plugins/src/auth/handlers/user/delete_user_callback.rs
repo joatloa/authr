@@ -1,5 +1,3 @@
-use std::fmt;
-
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use uniroute::{HttpRequest, HttpResponse, StatusCode, ToResponse, extract};
@@ -36,15 +34,23 @@ pub struct DeleteUserCallbackResponse {
 
 // -------------------- Errors --------------------
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, thiserror::Error)]
 pub enum DeleteUserCallbackError {
+    #[error("User deletion is disabled")]
     FeatureDisabled,
+    #[error("Authentication required")]
     Unauthenticated,
+    #[error("Invalid request origin")]
     InvalidRequestOrigin,
+    #[error("Invalid callback URL")]
     InvalidCallbackUrl,
+    #[error("Invalid verification token")]
     InvalidVerificationToken,
+    #[error("Verification token has expired")]
     VerificationExpired,
+    #[error("User not found")]
     UserNotFound,
+    #[error("Database operation failed")]
     DatabaseError,
 }
 
@@ -60,23 +66,6 @@ impl DeleteUserCallbackError {
             Self::UserNotFound => StatusCode::NOT_FOUND,
             Self::DatabaseError => StatusCode::INTERNAL_SERVER_ERROR,
         }
-    }
-}
-
-impl fmt::Display for DeleteUserCallbackError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let message = match self {
-            Self::FeatureDisabled => "User deletion is disabled",
-            Self::Unauthenticated => "Authentication required",
-            Self::InvalidRequestOrigin => "Invalid request origin",
-            Self::InvalidCallbackUrl => "Invalid callback URL",
-            Self::InvalidVerificationToken => "Invalid verification token",
-            Self::VerificationExpired => "Verification token has expired",
-            Self::UserNotFound => "User not found",
-            Self::DatabaseError => "Database operation failed",
-        };
-
-        f.write_str(message)
     }
 }
 

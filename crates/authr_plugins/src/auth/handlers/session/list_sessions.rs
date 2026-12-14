@@ -1,5 +1,3 @@
-use std::fmt;
-
 use chrono::{Duration, Utc};
 use serde::Serialize;
 use uniroute::{HttpRequest, HttpResponse, StatusCode, ToResponse, extract};
@@ -26,11 +24,15 @@ pub struct ListSessionsResponse {
 
 // -------------------- Errors --------------------
 
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub enum ListSessionsError {
+    #[error("Authentication required")]
     Unauthenticated,
+    #[error("Invalid credentials")]
     InvalidCredentials,
+    #[error("Session is not fresh")]
     SessionNotFresh,
+    #[error("Database operation failed")]
     DatabaseError,
 }
 
@@ -41,19 +43,6 @@ impl ListSessionsError {
             Self::SessionNotFresh => StatusCode::FORBIDDEN,
             Self::DatabaseError => StatusCode::INTERNAL_SERVER_ERROR,
         }
-    }
-}
-
-impl fmt::Display for ListSessionsError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let message = match self {
-            Self::Unauthenticated => "Authentication required",
-            Self::InvalidCredentials => "Invalid credentials",
-            Self::SessionNotFresh => "Session is not fresh",
-            Self::DatabaseError => "Database operation failed",
-        };
-
-        f.write_str(message)
     }
 }
 

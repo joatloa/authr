@@ -1,4 +1,3 @@
-use std::fmt;
 
 use serde::{Deserialize, Serialize};
 use uniroute::{HttpRequest, HttpResponse, StatusCode, ToResponse, extract, header};
@@ -50,16 +49,22 @@ pub struct SignInSocialResponse {
 
 // -------------------- Errors --------------------
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, thiserror::Error)]
 pub enum SignInSocialError {
+    #[error("Invalid request origin")]
     InvalidRequestOrigin,
+    #[error("Invalid callback URL")]
     InvalidCallbackUrl,
+    #[error("OAuth provider not found")]
     ProviderNotFound,
+    #[error("Provider client not found")]
     ProviderClientMissing,
+    #[error("OAuth provider operation failed")]
     OAuthOperationFailed,
+    #[error("Failed to serialize OAuth transaction")]
     TransactionSerializationFailed,
-    DatabaseError,
-}
+    #[error("Database operation failed")]
+    DatabaseError,}
 
 impl SignInSocialError {
     fn status_code(&self) -> StatusCode {
@@ -72,22 +77,6 @@ impl SignInSocialError {
             | Self::DatabaseError => StatusCode::INTERNAL_SERVER_ERROR,
             Self::OAuthOperationFailed => StatusCode::BAD_GATEWAY,
         }
-    }
-}
-
-impl fmt::Display for SignInSocialError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let message = match self {
-            Self::InvalidRequestOrigin => "Invalid request origin",
-            Self::InvalidCallbackUrl => "Invalid callback URL",
-            Self::ProviderNotFound => "OAuth provider not found",
-            Self::ProviderClientMissing => "Provider client not found",
-            Self::OAuthOperationFailed => "OAuth provider operation failed",
-            Self::TransactionSerializationFailed => "Failed to serialize OAuth transaction",
-            Self::DatabaseError => "Database operation failed",
-        };
-
-        f.write_str(message)
     }
 }
 

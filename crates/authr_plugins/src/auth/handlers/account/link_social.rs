@@ -1,5 +1,3 @@
-use std::fmt;
-
 use chrono::{Duration, Utc};
 use serde::{Deserialize, Serialize};
 use uniroute::{HttpRequest, HttpResponse, StatusCode, ToResponse, extract, header};
@@ -55,16 +53,25 @@ pub struct LinkSocialAccountResponse {
 
 // -------------------- Errors --------------------
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, thiserror::Error)]
 pub enum LinkSocialAccountError {
+    #[error("Authentication required")]
     Unauthenticated,
+    #[error("Account linking is disabled")]
     AccountLinkingDisabled,
+    #[error("Invalid account linking session")]
     InvalidLinkSession,
+    #[error("Invalid request origin")]
     InvalidRequestOrigin,
+    #[error("Invalid callback URL")]
     InvalidCallbackUrl,
+    #[error("OAuth provider not found")]
     ProviderNotFound,
+    #[error("Provider client not found")]
     ProviderClientMissing,
+    #[error("OAuth operation failed")]
     OAuthOperationFailed,
+    #[error("Failed to store OAuth transaction")]
     DatabaseError,
 }
 
@@ -80,24 +87,6 @@ impl LinkSocialAccountError {
                 StatusCode::INTERNAL_SERVER_ERROR
             }
         }
-    }
-}
-
-impl fmt::Display for LinkSocialAccountError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let message = match self {
-            Self::Unauthenticated => "Authentication required",
-            Self::AccountLinkingDisabled => "Account linking is disabled",
-            Self::InvalidLinkSession => "Invalid account linking session",
-            Self::InvalidRequestOrigin => "Invalid request origin",
-            Self::InvalidCallbackUrl => "Invalid callback URL",
-            Self::ProviderNotFound => "OAuth provider not found",
-            Self::ProviderClientMissing => "Provider client not found",
-            Self::OAuthOperationFailed => "OAuth operation failed",
-            Self::DatabaseError => "Failed to store OAuth transaction",
-        };
-
-        f.write_str(message)
     }
 }
 

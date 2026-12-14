@@ -1,5 +1,3 @@
-use std::fmt;
-
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use uniroute::{HttpRequest, HttpResponse, StatusCode, ToResponse, extract};
@@ -25,11 +23,15 @@ pub struct RevokeOtherSessionsResponse {
 
 // -------------------- Errors --------------------
 
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub enum RevokeOtherSessionsError {
+    #[error("Authentication required")]
     Unauthenticated,
+    #[error("Invalid credentials")]
     InvalidCredentials,
+    #[error("Session is not fresh")]
     SessionNotFresh,
+    #[error("Database operation failed")]
     DatabaseError,
 }
 
@@ -40,19 +42,6 @@ impl RevokeOtherSessionsError {
             Self::SessionNotFresh => StatusCode::FORBIDDEN,
             Self::DatabaseError => StatusCode::INTERNAL_SERVER_ERROR,
         }
-    }
-}
-
-impl fmt::Display for RevokeOtherSessionsError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let message = match self {
-            Self::Unauthenticated => "Authentication required",
-            Self::InvalidCredentials => "Invalid credentials",
-            Self::SessionNotFresh => "Session is not fresh",
-            Self::DatabaseError => "Database operation failed",
-        };
-
-        f.write_str(message)
     }
 }
 

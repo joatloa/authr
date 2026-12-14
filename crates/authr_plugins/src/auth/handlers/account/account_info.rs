@@ -1,5 +1,3 @@
-use std::fmt;
-
 use serde::{Deserialize, Serialize};
 use uniroute::{HttpRequest, HttpResponse, StatusCode, ToResponse, extract};
 use utoipa::ToSchema;
@@ -38,14 +36,21 @@ pub struct AccountInfoResponse {
 
 // -------------------- Errors --------------------
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, thiserror::Error)]
 pub enum AccountInfoError {
+    #[error("Authentication required")]
     Unauthenticated,
+    #[error("Account not found")]
     AccountNotFound,
+    #[error("Invalid provider identity")]
     InvalidProviderIdentity,
+    #[error("Provider client not found")]
     ProviderClientMissing,
+    #[error("Failed to retrieve account information")]
     DatabaseError,
+    #[error("Failed to refresh provider access token")]
     TokenRefreshFailed,
+    #[error("OAuth provider operation failed")]
     OAuthOperationFailed,
 }
 
@@ -57,22 +62,6 @@ impl AccountInfoError {
             Self::ProviderClientMissing | Self::DatabaseError => StatusCode::INTERNAL_SERVER_ERROR,
             Self::TokenRefreshFailed | Self::OAuthOperationFailed => StatusCode::BAD_GATEWAY,
         }
-    }
-}
-
-impl fmt::Display for AccountInfoError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let message = match self {
-            Self::Unauthenticated => "Authentication required",
-            Self::AccountNotFound => "Account not found",
-            Self::InvalidProviderIdentity => "Invalid provider identity",
-            Self::ProviderClientMissing => "Provider client not found",
-            Self::DatabaseError => "Failed to retrieve account information",
-            Self::TokenRefreshFailed => "Failed to refresh provider access token",
-            Self::OAuthOperationFailed => "OAuth provider operation failed",
-        };
-
-        f.write_str(message)
     }
 }
 

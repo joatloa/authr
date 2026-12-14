@@ -1,5 +1,3 @@
-use std::fmt;
-
 use chrono::Utc;
 use serde::Deserialize;
 use uniroute::{HttpRequest, HttpResponse, StatusCode, ToResponse, extract, header};
@@ -35,10 +33,13 @@ pub struct ResetPasswordCallbackQuery {
 
 // -------------------- Errors --------------------
 
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub enum ResetPasswordCallbackError {
+    #[error("Invalid request origin")]
     InvalidRequestOrigin,
+    #[error("Invalid callback URL")]
     InvalidCallbackUrl,
+    #[error("Database operation failed")]
     DatabaseError,
 }
 
@@ -48,18 +49,6 @@ impl ResetPasswordCallbackError {
             Self::InvalidRequestOrigin | Self::InvalidCallbackUrl => StatusCode::BAD_REQUEST,
             Self::DatabaseError => StatusCode::INTERNAL_SERVER_ERROR,
         }
-    }
-}
-
-impl fmt::Display for ResetPasswordCallbackError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let message = match self {
-            Self::InvalidRequestOrigin => "Invalid request origin",
-            Self::InvalidCallbackUrl => "Invalid callback URL",
-            Self::DatabaseError => "Database operation failed",
-        };
-
-        f.write_str(message)
     }
 }
 

@@ -1,5 +1,3 @@
-use std::fmt;
-
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use uniroute::{HttpRequest, HttpResponse, StatusCode, ToResponse, extract};
@@ -37,12 +35,17 @@ pub struct RefreshTokenResponse {
 
 // -------------------- Errors --------------------
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, thiserror::Error)]
 pub enum RefreshTokenError {
+    #[error("Authentication required")]
     Unauthenticated,
+    #[error("Account not found")]
     AccountNotFound,
+    #[error("Failed to retrieve account information")]
     DatabaseError,
+    #[error("Failed to refresh OAuth tokens")]
     TokenRefreshFailed,
+    #[error("Invalid provider identity")]
     InvalidProviderIdentity,
 }
 
@@ -54,20 +57,6 @@ impl RefreshTokenError {
             Self::DatabaseError => StatusCode::INTERNAL_SERVER_ERROR,
             Self::TokenRefreshFailed => StatusCode::BAD_GATEWAY,
         }
-    }
-}
-
-impl fmt::Display for RefreshTokenError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let message = match self {
-            Self::Unauthenticated => "Authentication required",
-            Self::AccountNotFound => "Account not found",
-            Self::DatabaseError => "Failed to retrieve account information",
-            Self::TokenRefreshFailed => "Failed to refresh OAuth tokens",
-            Self::InvalidProviderIdentity => "Invalid provider identity",
-        };
-
-        f.write_str(message)
     }
 }
 

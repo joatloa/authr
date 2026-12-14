@@ -1,5 +1,3 @@
-use std::fmt;
-
 use chrono::Utc;
 use serde::Deserialize;
 use serde_json::json;
@@ -39,17 +37,27 @@ pub struct VerifyEmailQuery {
 
 // -------------------- Errors --------------------
 
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub enum VerifyEmailError {
+    #[error("Email verification is disabled")]
     FeatureDisabled,
+    #[error("Invalid request origin")]
     InvalidRequestOrigin,
+    #[error("Invalid callback URL")]
     InvalidCallbackUrl,
+    #[error("Invalid verification token")]
     InvalidVerificationToken,
+    #[error("Verification token has expired")]
     VerificationExpired,
+    #[error("User not found")]
     UserNotFound,
+    #[error("Email verification sender is not configured")]
     EmailVerificationSenderMissing,
+    #[error("Verification email delivery failed")]
     VerificationEmailDeliveryFailed,
+    #[error("User already exists")]
     UserAlreadyExists,
+    #[error("Database operation failed")]
     DatabaseError,
 }
 
@@ -68,25 +76,6 @@ impl VerifyEmailError {
             }
             Self::VerificationEmailDeliveryFailed => StatusCode::BAD_GATEWAY,
         }
-    }
-}
-
-impl fmt::Display for VerifyEmailError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let message = match self {
-            Self::FeatureDisabled => "Email verification is disabled",
-            Self::InvalidRequestOrigin => "Invalid request origin",
-            Self::InvalidCallbackUrl => "Invalid callback URL",
-            Self::InvalidVerificationToken => "Invalid verification token",
-            Self::VerificationExpired => "Verification token has expired",
-            Self::UserNotFound => "User not found",
-            Self::EmailVerificationSenderMissing => "Email verification sender is not configured",
-            Self::VerificationEmailDeliveryFailed => "Verification email delivery failed",
-            Self::UserAlreadyExists => "User already exists",
-            Self::DatabaseError => "Database operation failed",
-        };
-
-        f.write_str(message)
     }
 }
 

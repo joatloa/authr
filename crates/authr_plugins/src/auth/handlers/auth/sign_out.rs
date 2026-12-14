@@ -1,4 +1,3 @@
-use std::fmt;
 
 use authr_core::{AuthrConfig, AuthrPool, middleware::get_request_origin};
 use serde::{Deserialize, Serialize};
@@ -44,28 +43,18 @@ pub struct SignOutResponse {
 
 // -------------------- Errors --------------------
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, thiserror::Error)]
 pub enum SignOutError {
+    #[error("Invalid request origin")]
     InvalidRequestOrigin,
-    InvalidCallbackUrl,
-}
+    #[error("Invalid callback URL")]
+    InvalidCallbackUrl,}
 
 impl SignOutError {
     fn status_code(&self) -> StatusCode {
         match self {
             Self::InvalidRequestOrigin | Self::InvalidCallbackUrl => StatusCode::BAD_REQUEST,
         }
-    }
-}
-
-impl fmt::Display for SignOutError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let message = match self {
-            Self::InvalidRequestOrigin => "Invalid request origin",
-            Self::InvalidCallbackUrl => "Invalid callback URL",
-        };
-
-        f.write_str(message)
     }
 }
 

@@ -1,4 +1,3 @@
-use std::fmt;
 
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
@@ -79,24 +78,38 @@ pub struct OAuthLinkCallbackResponse {
 
 // -------------------- Errors --------------------
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, thiserror::Error)]
 pub enum OAuthCallbackError {
+    #[error("Invalid OAuth callback URL")]
     InvalidCallbackUrl,
+    #[error("Invalid request origin")]
     InvalidRequestOrigin,
+    #[error("Invalid or expired verification token")]
     InvalidVerificationToken,
+    #[error("Invalid account linking transaction")]
     InvalidAccountLinkTransaction,
+    #[error("Account linking transaction has expired")]
     AccountLinkTransactionExpired,
+    #[error("Account linking is disabled")]
     AccountLinkingDisabled,
+    #[error("Provider client not found")]
     ProviderClientMissing,
+    #[error("A database operation failed")]
     DatabaseError,
+    #[error("OAuth provider operation failed")]
     OAuthOperationFailed,
+    #[error("User not found")]
     UserNotFound,
+    #[error("Account not found")]
     AccountNotFound,
+    #[error("Invalid provider identity")]
     InvalidProviderIdentity,
+    #[error("Provider email does not match the user's email")]
     AccountEmailMismatch,
+    #[error("Account is already linked to another user")]
     AccountAlreadyLinked,
-    CallbackRedirectFailed,
-}
+    #[error("Failed to process the OAuth callback redirect")]
+    CallbackRedirectFailed,}
 
 impl OAuthCallbackError {
     fn status_code(&self) -> StatusCode {
@@ -121,30 +134,6 @@ impl OAuthCallbackError {
 
             Self::OAuthOperationFailed => StatusCode::BAD_GATEWAY,
         }
-    }
-}
-
-impl fmt::Display for OAuthCallbackError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let message = match self {
-            Self::InvalidCallbackUrl => "Invalid OAuth callback URL",
-            Self::InvalidRequestOrigin => "Invalid request origin",
-            Self::InvalidVerificationToken => "Invalid or expired verification token",
-            Self::InvalidAccountLinkTransaction => "Invalid account linking transaction",
-            Self::AccountLinkTransactionExpired => "Account linking transaction has expired",
-            Self::AccountLinkingDisabled => "Account linking is disabled",
-            Self::ProviderClientMissing => "Provider client not found",
-            Self::DatabaseError => "A database operation failed",
-            Self::OAuthOperationFailed => "OAuth provider operation failed",
-            Self::UserNotFound => "User not found",
-            Self::AccountNotFound => "Account not found",
-            Self::InvalidProviderIdentity => "Invalid provider identity",
-            Self::AccountEmailMismatch => "Provider email does not match the user's email",
-            Self::AccountAlreadyLinked => "Account is already linked to another user",
-            Self::CallbackRedirectFailed => "Failed to process the OAuth callback redirect",
-        };
-
-        f.write_str(message)
     }
 }
 

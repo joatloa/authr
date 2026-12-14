@@ -1,5 +1,3 @@
-use std::fmt;
-
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use uniroute::{HttpRequest, HttpResponse, StatusCode, ToResponse, extract};
@@ -42,14 +40,21 @@ pub struct RequestPasswordResetResponse {
 
 // -------------------- Errors --------------------
 
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub enum RequestPasswordResetError {
+    #[error("Password reset is disabled")]
     FeatureDisabled,
+    #[error("Password reset sender is not configured")]
     SenderMissing,
+    #[error("Invalid email address")]
     InvalidEmail,
+    #[error("Invalid request origin")]
     InvalidRequestOrigin,
+    #[error("Invalid redirect URL")]
     InvalidRedirectUrl,
+    #[error("Database operation failed")]
     DatabaseError,
+    #[error("Failed to send password reset email")]
     PasswordResetDeliveryFailed,
 }
 
@@ -64,22 +69,6 @@ impl RequestPasswordResetError {
                 StatusCode::INTERNAL_SERVER_ERROR
             }
         }
-    }
-}
-
-impl fmt::Display for RequestPasswordResetError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let message = match self {
-            Self::FeatureDisabled => "Password reset is disabled",
-            Self::SenderMissing => "Password reset sender is not configured",
-            Self::InvalidEmail => "Invalid email address",
-            Self::InvalidRequestOrigin => "Invalid request origin",
-            Self::InvalidRedirectUrl => "Invalid redirect URL",
-            Self::DatabaseError => "Database operation failed",
-            Self::PasswordResetDeliveryFailed => "Failed to send password reset email",
-        };
-
-        f.write_str(message)
     }
 }
 

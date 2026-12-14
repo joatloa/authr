@@ -1,5 +1,3 @@
-use std::fmt;
-
 use serde::{Deserialize, Serialize};
 use uniroute::{HttpRequest, HttpResponse, StatusCode, ToResponse, extract};
 use utoipa::ToSchema;
@@ -30,11 +28,15 @@ pub struct UnlinkAccountResponse {
 
 // -------------------- Errors --------------------
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, thiserror::Error)]
 pub enum UnlinkAccountError {
+    #[error("Authentication required")]
     Unauthenticated,
+    #[error("Account not found")]
     AccountNotFound,
+    #[error("Failed to unlink account")]
     DatabaseError,
+    #[error("Cannot unlink the last account")]
     CannotUnlinkLastAccount,
 }
 
@@ -46,19 +48,6 @@ impl UnlinkAccountError {
             Self::DatabaseError => StatusCode::INTERNAL_SERVER_ERROR,
             Self::CannotUnlinkLastAccount => StatusCode::FORBIDDEN,
         }
-    }
-}
-
-impl fmt::Display for UnlinkAccountError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let message = match self {
-            Self::Unauthenticated => "Authentication required",
-            Self::AccountNotFound => "Account not found",
-            Self::DatabaseError => "Failed to unlink account",
-            Self::CannotUnlinkLastAccount => "Cannot unlink the last account",
-        };
-
-        f.write_str(message)
     }
 }
 

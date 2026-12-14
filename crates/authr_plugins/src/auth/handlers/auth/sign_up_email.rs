@@ -1,5 +1,3 @@
-use std::fmt;
-
 use argon2::Argon2;
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
@@ -62,19 +60,31 @@ pub struct SignUpRequest {
 
 // -------------------- Errors --------------------
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, thiserror::Error)]
 pub enum SignUpError {
+    #[error("Email sign-up is disabled")]
     FeatureDisabled,
+    #[error("Invalid request origin")]
     InvalidRequestOrigin,
+    #[error("Invalid callback URL")]
     InvalidCallbackUrl,
+    #[error("Invalid email address")]
     InvalidEmail,
+    #[error("Invalid password")]
     InvalidPassword,
+    #[error("Invalid name")]
     InvalidName,
+    #[error("User already exists")]
     UserAlreadyExists,
+    #[error("Password hashing failed")]
     PasswordHashingFailed,
+    #[error("Database operation failed")]
     DatabaseError,
+    #[error("Email verification sender is not configured")]
     EmailVerificationSenderMissing,
+    #[error("Verification email delivery failed")]
     VerificationEmailDeliveryFailed,
+    #[error("Failed to create session")]
     SessionCreationFailed,
 }
 
@@ -94,27 +104,6 @@ impl SignUpError {
             | Self::SessionCreationFailed => StatusCode::INTERNAL_SERVER_ERROR,
             Self::VerificationEmailDeliveryFailed => StatusCode::BAD_GATEWAY,
         }
-    }
-}
-
-impl fmt::Display for SignUpError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let message = match self {
-            Self::FeatureDisabled => "Email sign-up is disabled",
-            Self::InvalidRequestOrigin => "Invalid request origin",
-            Self::InvalidCallbackUrl => "Invalid callback URL",
-            Self::InvalidEmail => "Invalid email address",
-            Self::InvalidPassword => "Invalid password",
-            Self::InvalidName => "Invalid name",
-            Self::UserAlreadyExists => "User already exists",
-            Self::PasswordHashingFailed => "Password hashing failed",
-            Self::DatabaseError => "Database operation failed",
-            Self::EmailVerificationSenderMissing => "Email verification sender is not configured",
-            Self::VerificationEmailDeliveryFailed => "Verification email delivery failed",
-            Self::SessionCreationFailed => "Failed to create session",
-        };
-
-        f.write_str(message)
     }
 }
 

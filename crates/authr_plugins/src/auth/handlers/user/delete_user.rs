@@ -1,5 +1,3 @@
-use std::fmt;
-
 use argon2::Argon2;
 use chrono::{Duration, Utc};
 use serde::{Deserialize, Serialize};
@@ -53,19 +51,31 @@ pub struct DeleteUserResponse {
 
 // -------------------- Errors --------------------
 
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub enum DeleteUserError {
+    #[error("User deletion is disabled")]
     FeatureDisabled,
+    #[error("Authentication required")]
     Unauthenticated,
+    #[error("Invalid request origin")]
     InvalidRequestOrigin,
+    #[error("Invalid callback URL")]
     InvalidCallbackUrl,
+    #[error("Invalid credentials")]
     InvalidCredentials,
+    #[error("User not found")]
     UserNotFound,
+    #[error("Database operation failed")]
     DatabaseError,
+    #[error("Invalid password")]
     InvalidPassword,
+    #[error("Credential account not found")]
     CredentialAccountNotFound,
+    #[error("Password verification failed")]
     PasswordVerificationFailed,
+    #[error("Session is not fresh")]
     SessionNotFresh,
+    #[error("Verification email delivery failed")]
     VerificationEmailDeliveryFailed,
 }
 
@@ -83,27 +93,6 @@ impl DeleteUserError {
             | Self::PasswordVerificationFailed => StatusCode::INTERNAL_SERVER_ERROR,
             Self::VerificationEmailDeliveryFailed => StatusCode::BAD_GATEWAY,
         }
-    }
-}
-
-impl fmt::Display for DeleteUserError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let message = match self {
-            Self::FeatureDisabled => "User deletion is disabled",
-            Self::Unauthenticated => "Authentication required",
-            Self::InvalidRequestOrigin => "Invalid request origin",
-            Self::InvalidCallbackUrl => "Invalid callback URL",
-            Self::InvalidCredentials => "Invalid credentials",
-            Self::UserNotFound => "User not found",
-            Self::DatabaseError => "Database operation failed",
-            Self::InvalidPassword => "Invalid password",
-            Self::CredentialAccountNotFound => "Credential account not found",
-            Self::PasswordVerificationFailed => "Password verification failed",
-            Self::SessionNotFresh => "Session is not fresh",
-            Self::VerificationEmailDeliveryFailed => "Verification email delivery failed",
-        };
-
-        f.write_str(message)
     }
 }
 

@@ -1,5 +1,3 @@
-use std::fmt;
-
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use uniroute::{HttpRequest, HttpResponse, StatusCode, ToResponse, extract};
@@ -41,14 +39,21 @@ pub struct SendVerificationEmailResponse {
 
 // -------------------- Errors --------------------
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, thiserror::Error)]
 pub enum SendVerificationEmailError {
+    #[error("Email verification is disabled")]
     FeatureDisabled,
+    #[error("Email verification sender is not configured")]
     EmailVerificationSenderMissing,
+    #[error("Invalid request origin")]
     InvalidRequestOrigin,
+    #[error("Invalid callback URL")]
     InvalidCallbackUrl,
+    #[error("Invalid email address")]
     InvalidEmail,
+    #[error("Database operation failed")]
     DatabaseError,
+    #[error("Verification email delivery failed")]
     VerificationEmailDeliveryFailed,
 }
 
@@ -64,22 +69,6 @@ impl SendVerificationEmailError {
             }
             Self::VerificationEmailDeliveryFailed => StatusCode::BAD_GATEWAY,
         }
-    }
-}
-
-impl fmt::Display for SendVerificationEmailError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let message = match self {
-            Self::FeatureDisabled => "Email verification is disabled",
-            Self::EmailVerificationSenderMissing => "Email verification sender is not configured",
-            Self::InvalidRequestOrigin => "Invalid request origin",
-            Self::InvalidCallbackUrl => "Invalid callback URL",
-            Self::InvalidEmail => "Invalid email address",
-            Self::DatabaseError => "Database operation failed",
-            Self::VerificationEmailDeliveryFailed => "Verification email delivery failed",
-        };
-
-        f.write_str(message)
     }
 }
 

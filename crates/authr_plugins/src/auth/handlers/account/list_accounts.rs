@@ -1,5 +1,3 @@
-use std::fmt;
-
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use uniroute::{HttpRequest, HttpResponse, StatusCode, ToResponse, extract};
@@ -39,9 +37,11 @@ pub struct ListAccountsResponse {
 
 // -------------------- Errors --------------------
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, thiserror::Error)]
 pub enum ListAccountsError {
+    #[error("Authentication required")]
     Unauthenticated,
+    #[error("Failed to retrieve linked accounts")]
     DatabaseError,
 }
 
@@ -51,17 +51,6 @@ impl ListAccountsError {
             Self::Unauthenticated => StatusCode::UNAUTHORIZED,
             Self::DatabaseError => StatusCode::INTERNAL_SERVER_ERROR,
         }
-    }
-}
-
-impl fmt::Display for ListAccountsError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let message = match self {
-            Self::Unauthenticated => "Authentication required",
-            Self::DatabaseError => "Failed to retrieve linked accounts",
-        };
-
-        f.write_str(message)
     }
 }
 

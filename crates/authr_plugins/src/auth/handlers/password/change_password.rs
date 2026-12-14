@@ -1,5 +1,3 @@
-use std::fmt;
-
 use argon2::Argon2;
 use serde::{Deserialize, Serialize};
 use uniroute::{HttpRequest, HttpResponse, StatusCode, ToResponse, extract};
@@ -39,14 +37,21 @@ pub struct ChangePasswordResponse {
 
 // -------------------- Errors --------------------
 
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub enum ChangePasswordError {
+    #[error("Change password is disabled")]
     FeatureDisabled,
+    #[error("Authentication required")]
     Unauthenticated,
+    #[error("Invalid password")]
     InvalidPassword,
+    #[error("Credential account not found")]
     CredentialAccountNotFound,
+    #[error("Password verification failed")]
     PasswordVerificationFailed,
+    #[error("Password hashing failed")]
     PasswordHashingFailed,
+    #[error("Database operation failed")]
     DatabaseError,
 }
 
@@ -62,22 +67,6 @@ impl ChangePasswordError {
             }
             Self::DatabaseError => StatusCode::INTERNAL_SERVER_ERROR,
         }
-    }
-}
-
-impl fmt::Display for ChangePasswordError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let message = match self {
-            Self::FeatureDisabled => "Change password is disabled",
-            Self::Unauthenticated => "Authentication required",
-            Self::InvalidPassword => "Invalid password",
-            Self::CredentialAccountNotFound => "Credential account not found",
-            Self::PasswordVerificationFailed => "Password verification failed",
-            Self::PasswordHashingFailed => "Password hashing failed",
-            Self::DatabaseError => "Database operation failed",
-        };
-
-        f.write_str(message)
     }
 }
 

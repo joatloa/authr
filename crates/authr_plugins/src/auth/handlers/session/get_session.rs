@@ -1,5 +1,3 @@
-use std::fmt;
-
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -32,9 +30,11 @@ pub struct GetSessionResponse {
 
 // -------------------- Errors --------------------
 
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub enum GetSessionError {
+    #[error("Database operation failed")]
     DatabaseError,
+    #[error("Session refresh failed")]
     SessionRefreshFailed,
 }
 
@@ -43,17 +43,6 @@ impl GetSessionError {
         match self {
             Self::DatabaseError | Self::SessionRefreshFailed => StatusCode::INTERNAL_SERVER_ERROR,
         }
-    }
-}
-
-impl fmt::Display for GetSessionError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let message = match self {
-            Self::DatabaseError => "Database operation failed",
-            Self::SessionRefreshFailed => "Session refresh failed",
-        };
-
-        f.write_str(message)
     }
 }
 
@@ -70,7 +59,7 @@ impl ToResponse for GetSessionError {
 
 #[utoipa::path(
     get,
-    path = "/get-session",
+    path = GET_SESSION_PATH,
     operation_id = "getSession",
     tag = "Authentication",
     description = "Retrieves the current session and its associated user. Returns null when no valid session exists.",

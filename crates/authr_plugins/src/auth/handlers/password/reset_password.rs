@@ -1,5 +1,3 @@
-use std::fmt;
-
 use argon2::Argon2;
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
@@ -43,15 +41,23 @@ pub struct ResetPasswordResponse {
 
 // -------------------- Errors --------------------
 
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub enum ResetPasswordError {
+    #[error("Password reset is disabled")]
     FeatureDisabled,
+    #[error("Invalid password reset token")]
     InvalidResetToken,
+    #[error("Invalid password")]
     InvalidPassword,
+    #[error("Invalid or expired verification token")]
     InvalidVerificationToken,
+    #[error("User not found")]
     UserNotFound,
+    #[error("Credential account not found")]
     CredentialAccountNotFound,
+    #[error("Password hashing failed")]
     PasswordHashingFailed,
+    #[error("Database operation failed")]
     DatabaseError,
 }
 
@@ -65,23 +71,6 @@ impl ResetPasswordError {
             Self::UserNotFound | Self::CredentialAccountNotFound => StatusCode::NOT_FOUND,
             Self::PasswordHashingFailed | Self::DatabaseError => StatusCode::INTERNAL_SERVER_ERROR,
         }
-    }
-}
-
-impl fmt::Display for ResetPasswordError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let message = match self {
-            Self::FeatureDisabled => "Password reset is disabled",
-            Self::InvalidResetToken => "Invalid password reset token",
-            Self::InvalidPassword => "Invalid password",
-            Self::InvalidVerificationToken => "Invalid or expired verification token",
-            Self::UserNotFound => "User not found",
-            Self::CredentialAccountNotFound => "Credential account not found",
-            Self::PasswordHashingFailed => "Password hashing failed",
-            Self::DatabaseError => "Database operation failed",
-        };
-
-        f.write_str(message)
     }
 }
 

@@ -1,5 +1,3 @@
-use std::fmt;
-
 use argon2::Argon2;
 use serde::{Deserialize, Serialize};
 use uniroute::{HttpRequest, HttpResponse, StatusCode, ToResponse, extract};
@@ -33,15 +31,23 @@ pub struct SetPasswordRequest {
 
 // -------------------- Errors --------------------
 
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub enum SetPasswordError {
+    #[error("Verify password is disabled")]
     FeatureDisabled,
+    #[error("Unauthenticated")]
     Unauthenticated,
+    #[error("Invalid password")]
     InvalidPassword,
+    #[error("Database operation failed")]
     DatabaseError,
+    #[error("Password already set")]
     PasswordAlreadySet,
+    #[error("Password hashing failed")]
     PasswordHashingFailed,
+    #[error("Credential account not found")]
     CredentialAccountNotFound,
+    #[error("Invalid credentials")]
     InvalidCredentials,
 }
 
@@ -59,23 +65,6 @@ impl SetPasswordError {
     }
 }
 
-impl fmt::Display for SetPasswordError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let message = match self {
-            Self::FeatureDisabled => "Verify password is disabled",
-            Self::Unauthenticated => "Unauthenticated",
-            Self::InvalidPassword => "Invalid password",
-            Self::DatabaseError => "Database operation failed",
-            Self::PasswordAlreadySet => "Password already set",
-            Self::PasswordHashingFailed => "Password hashing failed",
-            Self::CredentialAccountNotFound => "Credential account not found",
-            Self::InvalidCredentials => "Invalid credentials",
-        };
-
-        f.write_str(message)
-    }
-}
-
 impl ToResponse for SetPasswordError {
     type Body = uniroute::types::BoxBody;
 
@@ -89,7 +78,7 @@ impl ToResponse for SetPasswordError {
 
 #[utoipa::path(
     post,
-    path = "/set-password",
+    path = SET_PASSWORD_PATH,
     operation_id = "setPassword",
     tag = "Authentication",
     description = "Sets a password for an authenticated user who does not already have one.",

@@ -1,5 +1,3 @@
-use std::fmt;
-
 use argon2::Argon2;
 use serde::{Deserialize, Serialize};
 use uniroute::{HttpRequest, HttpResponse, StatusCode, ToResponse, extract};
@@ -32,15 +30,20 @@ pub struct VerifyPasswordRequest {
 
 // -------------------- Errors --------------------
 
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub enum VerifyPasswordError {
+    #[error("Verify password is disabled")]
     FeatureDisabled,
+    #[error("Unauthenticated")]
     Unauthenticated,
+    #[error("Database operation failed")]
     DatabaseError,
+    #[error("Invalid credentials")]
     InvalidCredentials,
+    #[error("Password verification failed")]
     PasswordVerificationFailed,
-    InvalidPassword,
-}
+    #[error("Invalid password")]
+    InvalidPassword,}
 
 impl VerifyPasswordError {
     fn status_code(&self) -> StatusCode {
@@ -55,20 +58,7 @@ impl VerifyPasswordError {
     }
 }
 
-impl fmt::Display for VerifyPasswordError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let message = match self {
-            Self::FeatureDisabled => "Verify password is disabled",
-            Self::Unauthenticated => "Unauthenticated",
-            Self::DatabaseError => "Database operation failed",
-            Self::InvalidCredentials => "Invalid credentials",
-            Self::PasswordVerificationFailed => "Password verification failed",
-            Self::InvalidPassword => "Invalid password",
-        };
 
-        f.write_str(message)
-    }
-}
 
 impl ToResponse for VerifyPasswordError {
     type Body = uniroute::types::BoxBody;
