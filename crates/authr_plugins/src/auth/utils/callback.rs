@@ -1,14 +1,10 @@
-use std::{collections::HashSet, str::FromStr};
-
 use url::Url;
-use uuid::Uuid;
 
-use authr_core::{AuthrPool, config::AuthrConfig};
-use authr_oauth::CoreIdToken;
+use authr_core::config::AuthrConfig;
 
-use crate::auth::{
-    AuthPluginContext, database::operations::AuthDatabaseOperations, error::ServerError,
-};
+use super::AuthUtilityError;
+
+// -------------------- Callback Resolution --------------------
 
 /// Resolves an optional callback URL.
 ///
@@ -20,55 +16,54 @@ pub fn resolve_callback_url(
     authr_cfg: &AuthrConfig,
     request_origin: &str,
     callback_url: Option<&str>,
-) -> Result<Option<String>, ServerError> {
+) -> Result<Option<String>, AuthUtilityError> {
     let Some(callback_url) = callback_url else {
         return Ok(None);
     };
 
-    // ----- Validate Callback URL
     if !authr_cfg.is_callback_allowed(callback_url) {
-        return Err(ServerError::InvalidCallbackUrl.into());
+        return Err(AuthUtilityError::InvalidCallbackUrl);
     }
 
-    // ----- Resolve Relative Callback URL
     if callback_url.starts_with('/') {
-        let origin = Url::parse(request_origin).map_err(|_| ServerError::InvalidRequestOrigin)?;
+        let origin =
+            Url::parse(request_origin).map_err(|_| AuthUtilityError::InvalidRequestOrigin)?;
 
         if !authr_cfg.is_origin_allowed(&origin.origin().ascii_serialization()) {
-            return Err(ServerError::InvalidRequestOrigin.into());
+            return Err(AuthUtilityError::InvalidRequestOrigin);
         }
 
         let callback = origin
             .join(callback_url)
-            .map_err(|_| ServerError::InvalidCallbackUrl)?;
+            .map_err(|_| AuthUtilityError::InvalidCallbackUrl)?;
 
         return Ok(Some(callback.into()));
     }
 
-    // ----- Preserve Absolute Callback URL
-    let callback = Url::parse(callback_url).map_err(|_| ServerError::InvalidCallbackUrl)?;
+    let callback = Url::parse(callback_url).map_err(|_| AuthUtilityError::InvalidCallbackUrl)?;
 
     Ok(Some(callback.into()))
 }
 
+// -------------------- Verification URL Construction --------------------
+
 /// Builds the email verification URL.
 ///
 /// Expects `request_origin` and `callback_url` to have already been resolved
-/// against the configured base URL. This function only appends the verification
-/// path and query parameters.
+/// against the configured base URL.
 pub fn build_verify_email_url(
     request_origin: &str,
     base_path: &str,
     token: &str,
     callback_url: Option<&str>,
-) -> Result<String, ServerError> {
+) -> Result<String, AuthUtilityError> {
     let mut verification_url =
-        Url::parse(request_origin).map_err(|_| ServerError::InvalidCallbackUrl)?;
+        Url::parse(request_origin).map_err(|_| AuthUtilityError::InvalidCallbackUrl)?;
 
     {
         let mut segments = verification_url
             .path_segments_mut()
-            .map_err(|_| ServerError::InvalidCallbackUrl)?;
+            .map_err(|_| AuthUtilityError::InvalidCallbackUrl)?;
 
         segments.pop_if_empty();
         segments.extend(base_path.split('/').filter(|segment| !segment.is_empty()));
@@ -88,22 +83,19 @@ pub fn build_verify_email_url(
 }
 
 /// Builds the password reset callback URL.
-///
-/// Expects `request_origin` and `callback_url` to have already been resolved
-/// against the configured base URL. The callback URL is appended as a query
-/// parameter when provided.
 pub fn build_password_reset_url(
     request_origin: &str,
     base_path: &str,
     token: &str,
     callback_url: Option<&str>,
-) -> Result<String, ServerError> {
-    let mut reset_url = Url::parse(request_origin).map_err(|_| ServerError::InvalidCallbackUrl)?;
+) -> Result<String, AuthUtilityError> {
+    let mut reset_url =
+        Url::parse(request_origin).map_err(|_| AuthUtilityError::InvalidCallbackUrl)?;
 
     {
         let mut segments = reset_url
             .path_segments_mut()
-            .map_err(|_| ServerError::InvalidCallbackUrl)?;
+            .map_err(|_| AuthUtilityError::InvalidCallbackUrl)?;
 
         segments.pop_if_empty();
         segments.extend(base_path.split('/').filter(|segment| !segment.is_empty()));
@@ -121,22 +113,19 @@ pub fn build_password_reset_url(
 }
 
 /// Builds the delete-user verification URL.
-///
-/// Expects `request_origin` and `callback_url` to have already been resolved
-/// against the configured base URL. This function only appends the deletion
-/// callback path and query parameters.
 pub fn build_delete_user_url(
     request_origin: &str,
     base_path: &str,
     token: &str,
     callback_url: Option<&str>,
-) -> Result<Url, ServerError> {
-    let mut delete_url = Url::parse(request_origin).map_err(|_| ServerError::InvalidCallbackUrl)?;
+) -> Result<Url, AuthUtilityError> {
+    let mut delete_url =
+        Url::parse(request_origin).map_err(|_| AuthUtilityError::InvalidCallbackUrl)?;
 
     {
         let mut segments = delete_url
             .path_segments_mut()
-            .map_err(|_| ServerError::InvalidCallbackUrl)?;
+            .map_err(|_| AuthUtilityError::InvalidCallbackUrl)?;
 
         segments.pop_if_empty();
         segments.extend(base_path.split('/').filter(|segment| !segment.is_empty()));
@@ -156,23 +145,20 @@ pub fn build_delete_user_url(
     Ok(delete_url)
 }
 
+// -------------------- OAuth Callback URL Construction --------------------
+
 /// Builds the OAuth callback URL for the specified provider.
-///
-/// Expects `request_origin` to have already been resolved
-/// against the configured base URL
 pub fn get_provider_callback_url(
     request_origin: &str,
     base_path: &str,
     provider_id: &str,
-) -> Result<Url, ServerError> {
-    // ----- Parse request origin
-    let mut url = Url::parse(request_origin).map_err(|_| ServerError::InvalidCallbackUrl)?;
+) -> Result<Url, AuthUtilityError> {
+    let mut url = Url::parse(request_origin).map_err(|_| AuthUtilityError::InvalidCallbackUrl)?;
 
-    // ----- Append callback path
     {
         let mut segments = url
             .path_segments_mut()
-            .map_err(|_| ServerError::InvalidCallbackUrl)?;
+            .map_err(|_| AuthUtilityError::InvalidCallbackUrl)?;
 
         segments.pop_if_empty();
         segments.extend(base_path.split('/').filter(|segment| !segment.is_empty()));
@@ -181,116 +167,4 @@ pub fn get_provider_callback_url(
     }
 
     Ok(url)
-}
-
-/// Creates a logout URL for one of the user's linked OIDC providers.
-///
-/// Linked accounts are considered in descending order of their update time.
-/// Each provider is attempted at most once.
-///
-/// Returns `None` when no linked provider supports RP-initiated logout,
-/// when no provider can generate a logout URL, or when linked accounts
-/// cannot be retrieved.
-pub async fn create_provider_logout_url<P>(
-    store: &AuthrPool<P>,
-    plugin_ctx: &AuthPluginContext,
-    user_id: Uuid,
-    post_logout_redirect_uri: Option<&Url>,
-    state: Option<&str>,
-) -> Option<Url>
-where
-    P: Send + Sync + 'static,
-    AuthrPool<P>: AuthDatabaseOperations,
-{
-    // ----- Retrieve linked accounts
-    let accounts = match store.find_accounts_by_user_id(&user_id.to_string()).await {
-        Ok(accounts) => accounts,
-        Err(error) => {
-            tracing::error!(
-                error = %error,
-                user_id = %user_id,
-                "Failed to retrieve linked accounts for provider logout"
-            );
-
-            return None;
-        }
-    };
-
-    tracing::debug!(
-        account_count = accounts.len(),
-        "Retrieved linked accounts for provider logout"
-    );
-
-    // ----- Filter and sort OIDC accounts
-    let mut accounts: Vec<_> = accounts
-        .into_iter()
-        .filter(|account| plugin_ctx.oidc_client(&account.provider_id).is_some())
-        .collect();
-
-    accounts.sort_by_key(|account| std::cmp::Reverse(account.updated_at));
-
-    // ----- Generate provider logout URL
-    let mut attempted_providers = HashSet::new();
-
-    for account in accounts {
-        if !attempted_providers.insert(account.provider_id.clone()) {
-            continue;
-        }
-
-        let Some(oidc_client) = plugin_ctx.oidc_client(&account.provider_id) else {
-            continue;
-        };
-
-        tracing::debug!(
-            provider = %account.provider_id,
-            "Attempting provider logout URL generation"
-        );
-
-        // ----- Parse ID token hint
-        let id_token_hint =
-            account
-                .id_token
-                .as_deref()
-                .and_then(|token| match CoreIdToken::from_str(token) {
-                    Ok(token) => Some(token),
-                    Err(error) => {
-                        tracing::warn!(
-                            error = %error,
-                            provider = %account.provider_id,
-                            "Failed to parse ID token for provider logout"
-                        );
-
-                        None
-                    }
-                });
-
-        // ----- Resolve logout URL
-        match oidc_client.end_session_url(id_token_hint.as_ref(), post_logout_redirect_uri, state) {
-            Ok(Some(url)) => {
-                tracing::info!(
-                    provider = %account.provider_id,
-                    "Provider logout URL generated successfully"
-                );
-
-                return Some(url);
-            }
-            Ok(None) => {
-                tracing::debug!(
-                    provider = %account.provider_id,
-                    "Provider does not advertise an end-session endpoint"
-                );
-            }
-            Err(error) => {
-                tracing::warn!(
-                    error = %error,
-                    provider = %account.provider_id,
-                    "Failed to create provider logout URL"
-                );
-            }
-        }
-    }
-
-    tracing::debug!("No provider logout URL could be generated");
-
-    None
 }

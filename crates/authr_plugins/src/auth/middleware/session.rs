@@ -1,18 +1,16 @@
-use chrono::Utc;
 use uniroute::{
-    Extensions, HttpRequest, HttpResponse, Next, Payload, UnirouteError,
+    HttpRequest, HttpResponse, Next, Payload, UnirouteError,
     header::{HeaderValue, SET_COOKIE},
 };
 
 use authr_core::AuthrPool;
 
 use crate::auth::{
-    AuthPluginConfig, AuthPluginContext,
+    AuthPluginContext,
     cookies::{build_session_cookie, extract_session_token},
     database::operations::AuthDatabaseOperations,
-    error::ServerError,
     types::{Session, User},
-    utils::{is_session_fresh, refresh_session},
+    utils::resolve_session,
 };
 
 /// Authentication data attached to requests with a valid session.
@@ -110,94 +108,7 @@ where
     Ok(response)
 }
 
-/// Resolves a session token into its associated authenticated session.
-///
-/// Returns `Ok(None)` when the session is missing, expired, or its user
-/// no longer exists. Expired and orphaned sessions are deleted from storage.
-#[tracing::instrument(target = "middleware::session::resolve_session", skip_all, err)]
-pub async fn resolve_session<P>(
-    store: &AuthrPool<P>,
-    cfg: &AuthPluginConfig,
-    session_token: &str,
-) -> Result<Option<AuthenticatedSession>, ServerError>
-where
-    P: Send + Sync + 'static,
-    AuthrPool<P>: AuthDatabaseOperations,
-{
-    // ----- Find Session
-    let Some(session) = store.find_session_by_token(session_token).await? else {
-        return Ok(None);
-    };
-
-    // ----- Check Session Expiration
-    if session.expires_at <= Utc::now() {
-        store.delete_session_by_token(session_token).await?;
-
-        tracing::debug!(
-            session_id = %session.id,
-            "Deleted expired session"
-        );
-
-        return Ok(None);
-    }
-
-    // ----- Refresh Session if Necessary
-    let Some((session, refreshed)) = refresh_session(
-        store,
-        session,
-        cfg.security.session.disable_refresh,
-        cfg.security.session.update_age,
-        cfg.security.session.expires_in,
-    )
-    .await?
-    else {
-        return Ok(None);
-    };
-
-    // ----- Check Session Freshness
-    let is_fresh = is_session_fresh(&session, cfg.security.session.fresh_age);
-
-    // ----- Retrieve Associated User
-    let user_id = session.user_id.to_string();
-
-    let Some(user) = store.find_user_by_id(&user_id).await? else {
-        store.delete_session_by_token(session_token).await?;
-
-        tracing::debug!(
-            session_id = %session.id,
-            user_id,
-            "Deleted session belonging to a missing user"
-        );
-
-        return Ok(None);
-    };
-
-    // ----- Build Authenticated Session
-    Ok(Some(AuthenticatedSession {
-        session,
-        user,
-        token: session_token.to_owned(),
-        is_fresh,
-        refreshed,
-    }))
-}
-
 // ----- Build Unauthorized Response
 fn unauthorized_response() -> HttpResponse {
     HttpResponse::Unauthorized().json(serde_json::json!({"message": "Unauthorized"}))
-}
-
-// -------------------- Utilities  --------------------
-
-/// Extracts the authenticated session from the request extensions.
-///
-/// # Errors
-///
-/// Returns [`ServerError::Internal`] if no authenticated session is present.
-pub fn get_authenticated_session(
-    extensions: &Extensions,
-) -> Result<&AuthenticatedSession, ServerError> {
-    extensions
-        .get::<AuthenticatedSession>()
-        .ok_or(ServerError::Internal)
 }

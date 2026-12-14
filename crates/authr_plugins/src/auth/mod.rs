@@ -7,7 +7,6 @@ pub mod config;
 pub mod context;
 pub mod cookies;
 pub mod database;
-pub mod error;
 pub mod handlers;
 pub mod middleware;
 pub mod plugin;

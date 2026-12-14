@@ -3,6 +3,7 @@ mod auth;
 mod email;
 mod password;
 mod session;
+mod types;
 mod user;
 
 pub use account::*;
@@ -10,6 +11,7 @@ pub use auth::*;
 pub use email::*;
 pub use password::*;
 pub use session::*;
+pub use types::*;
 pub use user::*;
 
 use uniroute::Endpoint;
@@ -28,7 +30,7 @@ where
     [
         // ---------- Auth Flow
         // Email
-        endpoint!(sign_up),
+        endpoint!(sign_up_email),
         endpoint!(sign_in_email),
         // Social
         endpoint!(sign_in_social),
@@ -61,7 +63,7 @@ where
         protected_endpoint!(get_access_token),
         protected_endpoint!(refresh_token),
         protected_endpoint!(account_info),
-        protected_endpoint!(link_social_account),
+        protected_endpoint!(link_social),
         protected_endpoint!(unlink_account),
     ]
     .into_iter()

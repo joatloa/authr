@@ -1,178 +1,45 @@
+use std::fmt;
+
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use uniroute::{HttpRequest, HttpResponse, extract, header, types::BoxBody};
+use uniroute::{
+    HttpRequest, HttpResponse, StatusCode, ToResponse, extract, header, types::BoxBody,
+};
 use url::Url;
-
-use authr_core::{
-    AuthrConfig, AuthrPool, crypto::generate_random_token, middleware::get_request_origin,
-};
-use authr_oauth::{
-    OAuthTransaction, PkceCodeVerifier, ProviderUser, TokenResponse, generate_pkce_pair,
-};
 use utoipa::ToSchema;
 
+use authr_core::{AuthrConfig, AuthrPool, middleware::get_request_origin};
+use authr_oauth::{OAuthTransaction, PkceCodeVerifier, ProviderUser, TokenResponse};
+
+use super::VERIFICATION_PREFIX_OAUTH;
 use crate::auth::{
     AuthPluginContext,
     cookies::{
-        build_oauth_binding_cookie, build_removal_oauth_binding_cookie, build_session_cookie,
-        oauth_binding_cookie_name,
+        build_removal_oauth_binding_cookie, build_session_cookie, oauth_binding_cookie_name,
     },
     database::operations::AuthDatabaseOperations,
-    error::ServerError,
-    types::{Account, Session, User, Verification},
+    handlers::ErrorResponse,
+    types::{Account, Session, User},
     utils::{
-        get_provider_callback_url,
-        helpers::{serialize_scopes, update_account_tokens},
-        request_metadata, resolve_callback_url, session_lifetime, validate_link_session,
+        get_provider_callback_url, parse_scopes, request_metadata, serialize_scopes,
+        session_lifetime, update_account_tokens, validate_link_session,
     },
 };
 
-const VERIFICATION_PREFIX_OAUTH: &str = "oauth:";
-const VERIFICATION_PREFIX_ACCOUNT_LINKING: &str = "oauth:";
+// -------------------- Constants --------------------
 
-// -------------------- Social Sign In --------------------
+pub const OAUTH_CALLBACK_PATH: &str = "/callback/{provider}";
 
-#[derive(Debug, Deserialize, ToSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct SignInSocialRequest {
-    /// ID of the configured OAuth provider.
-    pub provider: String,
+// -------------------- Types --------------------
 
-    /// Unvalidated application URL to redirect to after authentication.
-    #[serde(rename = "callbackURL")]
-    pub callback_url: Option<String>,
-
-    /// Return the authorization URL without redirecting.
-    #[serde(default)]
-    pub disable_redirect: bool,
-
-    /// Override the provider's default OAuth scopes.
-    pub scopes: Option<Vec<String>>,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OAuthCallbackFlow {
+    SignIn,
+    LinkAccount,
 }
 
-#[derive(Debug, Serialize, ToSchema)]
-pub struct SignInSocialResponse {
-    pub url: String,
-}
-
-#[utoipa::path(
-    post,
-    path = "/sign-in/social",
-    operation_id = "signInSocial",
-    tag = "Authentication",
-    description = "Initiate OAuth authentication with a configured social provider.",
-    request_body = SignInSocialRequest,
-    responses(
-        (status = 200, description = "Authorization URL returned when redirection is disabled.", body = SignInSocialResponse),
-        (status = 302, description = "Redirect to the provider authorization URL.")
-    )
-)]
-#[tracing::instrument(
-    name = "auth.sign_in_social",
-    skip_all,
-    fields(
-        provider = %body.provider,
-        disable_redirect = body.disable_redirect,
-        has_callback_url = body.callback_url.is_some(),
-        has_custom_scopes = body.scopes.is_some()
-    ),
-    err
-)]
-pub async fn sign_in_social<P>(
-    req: HttpRequest,
-    store: extract::Data<AuthrPool<P>>,
-    authr_cfg: extract::Data<AuthrConfig>,
-    plugin_ctx: extract::Data<AuthPluginContext>,
-    body: extract::Json<SignInSocialRequest>,
-) -> Result<HttpResponse, ServerError>
-where
-    P: Send + Sync + 'static,
-    AuthrPool<P>: AuthDatabaseOperations,
-{
-    // ----- Parse request
-    let body = body.into_inner();
-
-    // ----- Get context
-    let config = &plugin_ctx.config;
-
-    // ----- Resolve callback URLs
-    let request_origin = get_request_origin(&req).ok_or(ServerError::InvalidRequestOrigin)?;
-    let callback_url =
-        resolve_callback_url(&authr_cfg, &request_origin, body.callback_url.as_deref())?;
-    let provider_callback_url =
-        get_provider_callback_url(&request_origin, &authr_cfg.base_path, &body.provider)?;
-
-    // ----- Initialize provider
-    let provider = config
-        .social_providers
-        .get(&body.provider)
-        .ok_or_else(|| ServerError::ProviderNotFound(body.provider.clone()))?;
-    let provider_id = provider.id().to_owned();
-    let oauth = plugin_ctx
-        .oauth2_client(&provider_id)
-        .ok_or(ServerError::ProviderClientMissing)?;
-
-    // ----- Create OAuth transaction
-    let (code_challenge, code_verifier) = generate_pkce_pair();
-    let state = generate_random_token();
-
-    let browser_binding_token = generate_random_token();
-    let browser_binding_hash = store.hash_session_token(&browser_binding_token);
-
-    let authorization_url = oauth
-        .authorization_url_with_scopes(
-            &state,
-            code_challenge,
-            &provider_callback_url,
-            body.scopes.as_deref(),
-        )
-        .map_err(|error| ServerError::OAuthOperationFailed(error.to_string()))?;
-
-    let transaction = OAuthTransaction {
-        provider_id: provider_id.clone(),
-        code_verifier: code_verifier.secret().to_owned(),
-        callback_url,
-        nonce: None,
-        link: None,
-        browser_binding_hash,
-    };
-
-    let transaction_value = serde_json::to_string(&transaction)
-        .map_err(|error| ServerError::OAuthOperationFailed(error.to_string()))?;
-
-    // ----- Store transaction
-    store
-        .create_verification(Verification::new(
-            format!("{VERIFICATION_PREFIX_OAUTH}{state}"),
-            transaction_value,
-            Utc::now() + Duration::minutes(10),
-        ))
-        .await?;
-
-    tracing::info!(provider = %provider_id, "OAuth sign-in initiated successfully");
-
-    let binding_cookie = build_oauth_binding_cookie(&state, browser_binding_token);
-
-    // ----- Return authorization URL
-    if body.disable_redirect {
-        return Ok(HttpResponse::Ok()
-            .cookie(binding_cookie)
-            .json(SignInSocialResponse {
-                url: authorization_url.to_string(),
-            }));
-    }
-
-    // ----- Redirect to provider
-    Ok(HttpResponse::Found()
-        .insert_header((header::LOCATION, authorization_url.to_string()))
-        .cookie(binding_cookie)
-        .finish())
-}
-
-// -------------------- OAuth Callback --------------------
-
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub struct OAuthCallbackQuery {
     pub code: Option<String>,
@@ -181,12 +48,12 @@ pub struct OAuthCallbackQuery {
     pub state: Option<String>,
 }
 
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct OAuthCallbackPath {
     pub provider: String,
 }
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct OAuthLinkedAccountResponse {
     pub id: String,
@@ -198,21 +65,102 @@ pub struct OAuthLinkedAccountResponse {
     pub updated_at: DateTime<Utc>,
 }
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct OAuthSignInCallbackResponse {
     pub status: bool,
     pub user: User,
 }
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct OAuthLinkCallbackResponse {
     pub status: bool,
     pub accounts: OAuthLinkedAccountResponse,
 }
 
+// -------------------- Errors --------------------
+
+#[derive(Debug, Serialize, Deserialize)]
+pub enum OAuthCallbackError {
+    InvalidCallbackUrl,
+    InvalidRequestOrigin,
+    InvalidVerificationToken,
+    InvalidAccountLinkTransaction,
+    AccountLinkTransactionExpired,
+    AccountLinkingDisabled,
+    ProviderClientMissing,
+    DatabaseError,
+    OAuthOperationFailed,
+    UserNotFound,
+    AccountNotFound,
+    InvalidProviderIdentity,
+    AccountEmailMismatch,
+    AccountAlreadyLinked,
+    CallbackRedirectFailed,
+}
+
+impl OAuthCallbackError {
+    fn status_code(&self) -> StatusCode {
+        match self {
+            Self::InvalidCallbackUrl
+            | Self::InvalidRequestOrigin
+            | Self::InvalidVerificationToken
+            | Self::InvalidAccountLinkTransaction
+            | Self::AccountLinkTransactionExpired
+            | Self::InvalidProviderIdentity
+            | Self::AccountEmailMismatch => StatusCode::BAD_REQUEST,
+
+            Self::AccountLinkingDisabled => StatusCode::FORBIDDEN,
+
+            Self::UserNotFound | Self::AccountNotFound => StatusCode::NOT_FOUND,
+
+            Self::AccountAlreadyLinked => StatusCode::CONFLICT,
+
+            Self::ProviderClientMissing | Self::DatabaseError | Self::CallbackRedirectFailed => {
+                StatusCode::INTERNAL_SERVER_ERROR
+            }
+
+            Self::OAuthOperationFailed => StatusCode::BAD_GATEWAY,
+        }
+    }
+}
+
+impl fmt::Display for OAuthCallbackError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let message = match self {
+            Self::InvalidCallbackUrl => "Invalid OAuth callback URL",
+            Self::InvalidRequestOrigin => "Invalid request origin",
+            Self::InvalidVerificationToken => "Invalid or expired verification token",
+            Self::InvalidAccountLinkTransaction => "Invalid account linking transaction",
+            Self::AccountLinkTransactionExpired => "Account linking transaction has expired",
+            Self::AccountLinkingDisabled => "Account linking is disabled",
+            Self::ProviderClientMissing => "Provider client not found",
+            Self::DatabaseError => "A database operation failed",
+            Self::OAuthOperationFailed => "OAuth provider operation failed",
+            Self::UserNotFound => "User not found",
+            Self::AccountNotFound => "Account not found",
+            Self::InvalidProviderIdentity => "Invalid provider identity",
+            Self::AccountEmailMismatch => "Provider email does not match the user's email",
+            Self::AccountAlreadyLinked => "Account is already linked to another user",
+            Self::CallbackRedirectFailed => "Failed to process the OAuth callback redirect",
+        };
+
+        f.write_str(message)
+    }
+}
+
+impl ToResponse for OAuthCallbackError {
+    type Body = BoxBody;
+
+    fn to_response(self) -> uniroute::HttpResponse<Self::Body> {
+        HttpResponse::build(self.status_code()).json(json!({ "error": self.to_string() }))
+    }
+}
+
+// -------------------- Handler --------------------
+
 #[utoipa::path(
     get,
-    path = "/callback/{provider}",
+    path = OAUTH_CALLBACK_PATH,
     operation_id = "oauthCallback",
     tag = "Authentication",
     description = "Handle the OAuth provider callback and complete authentication or account linking.",
@@ -226,7 +174,13 @@ pub struct OAuthLinkCallbackResponse {
     responses(
         (status = 200, description = "OAuth authentication completed.", body = OAuthSignInCallbackResponse),
         (status = 200, description = "OAuth account linked successfully.", body = OAuthLinkCallbackResponse),
-        (status = 302, description = "Redirect after OAuth authentication or account linking.")
+        (status = 302, description = "Redirect after OAuth authentication or account linking."),
+        (status = 400, description = "The callback parameters, transaction, provider identity, or email are invalid.", body = ErrorResponse),
+        (status = 403, description = "Account linking is disabled.", body = ErrorResponse),
+        (status = 404, description = "The user or account was not found.", body = ErrorResponse),
+        (status = 409, description = "The provider account is already linked to another user.", body = ErrorResponse),
+        (status = 500, description = "A database operation or callback redirect failed.", body = ErrorResponse),
+        (status = 502, description = "An OAuth provider operation failed.", body = ErrorResponse)
     )
 )]
 #[tracing::instrument(
@@ -246,7 +200,7 @@ pub async fn callback<P>(
     authr_cfg: extract::Data<AuthrConfig>,
     plugin_ctx: extract::Data<AuthPluginContext>,
     path: extract::Path<OAuthCallbackPath>,
-) -> Result<HttpResponse, ServerError>
+) -> Result<HttpResponse, OAuthCallbackError>
 where
     P: Send + Sync + 'static,
     AuthrPool<P>: AuthDatabaseOperations,
@@ -258,14 +212,17 @@ where
     let state = query
         .state
         .as_deref()
-        .ok_or(ServerError::InvalidCallbackUrl)?;
+        .ok_or(OAuthCallbackError::InvalidCallbackUrl)?;
 
     // ----- Resolve callback URL and request metadata
-    let request_origin = get_request_origin(&req).ok_or(ServerError::InvalidRequestOrigin)?;
+    let request_origin =
+        get_request_origin(&req).ok_or(OAuthCallbackError::InvalidRequestOrigin)?;
+
     let (ip_address, user_agent) = request_metadata(&req);
 
     let provider_callback_url =
-        get_provider_callback_url(&request_origin, &authr_cfg.base_path, &provider_id)?;
+        get_provider_callback_url(&request_origin, &authr_cfg.base_path, &provider_id)
+            .map_err(|_| OAuthCallbackError::InvalidCallbackUrl)?;
 
     // ----- Identify callback flow
     let flow = identify_oauth_callback(&store, state).await?;
@@ -275,7 +232,7 @@ where
 
     let browser_binding_token = req
         .cookie(&binding_cookie_name)
-        .map(|c| c.value().to_owned());
+        .map(|cookie| cookie.value().to_owned());
 
     // ----- Execute callback
     match flow {
@@ -306,6 +263,8 @@ where
     }
 }
 
+// -------------------- OAuth Sign In Callback --------------------
+
 async fn handle_oauth_callback<P>(
     store: &AuthrPool<P>,
     plugin_ctx: &AuthPluginContext,
@@ -315,7 +274,7 @@ async fn handle_oauth_callback<P>(
     provider_callback_url: &Url,
     ip_address: Option<String>,
     user_agent: Option<String>,
-) -> Result<HttpResponse<BoxBody>, ServerError>
+) -> Result<HttpResponse<BoxBody>, OAuthCallbackError>
 where
     P: Send + Sync + 'static,
     AuthrPool<P>: AuthDatabaseOperations,
@@ -323,41 +282,48 @@ where
     let state = query
         .state
         .as_deref()
-        .ok_or(ServerError::InvalidCallbackUrl)?;
+        .ok_or(OAuthCallbackError::InvalidCallbackUrl)?;
 
     // ----- Load transaction
     let identifier = format!("{VERIFICATION_PREFIX_OAUTH}{state}");
 
     let verification = store
         .find_verification_by_identifier(&identifier)
-        .await?
-        .ok_or(ServerError::InvalidVerificationToken)?;
+        .await
+        .map_err(|_| OAuthCallbackError::DatabaseError)?
+        .ok_or(OAuthCallbackError::InvalidVerificationToken)?;
 
     // ----- Validate transaction
     if verification.expires_at <= Utc::now() {
-        return Err(ServerError::InvalidVerificationToken.into());
+        return Err(OAuthCallbackError::InvalidVerificationToken);
     }
 
     let transaction: OAuthTransaction = serde_json::from_str(&verification.value)
-        .map_err(|_| ServerError::InvalidVerificationToken)?;
+        .map_err(|_| OAuthCallbackError::InvalidVerificationToken)?;
 
     if transaction.provider_id != provider_id {
-        return Err(ServerError::InvalidVerificationToken.into());
+        return Err(OAuthCallbackError::InvalidVerificationToken);
     }
 
     // ----- Validate browser binding
     let browser_binding_token =
-        browser_binding_token.ok_or(ServerError::InvalidAccountLinkTransaction)?;
+        browser_binding_token.ok_or(OAuthCallbackError::InvalidAccountLinkTransaction)?;
+
     if store.hash_session_token(browser_binding_token) != transaction.browser_binding_hash {
-        return Err(ServerError::InvalidVerificationToken.into());
+        return Err(OAuthCallbackError::InvalidVerificationToken);
     }
 
     // ----- Consume transaction
-    let Some(consumed) = store.consume_verification(&identifier).await? else {
-        return Err(ServerError::InvalidVerificationToken.into());
+    let Some(consumed) = store
+        .consume_verification(&identifier)
+        .await
+        .map_err(|_| OAuthCallbackError::DatabaseError)?
+    else {
+        return Err(OAuthCallbackError::InvalidVerificationToken);
     };
+
     if consumed.expires_at <= Utc::now() {
-        return Err(ServerError::InvalidVerificationToken.into());
+        return Err(OAuthCallbackError::InvalidVerificationToken);
     }
 
     // ----- Handle provider error
@@ -371,11 +337,13 @@ where
     }
 
     // ----- Exchange authorization code
-    let code = query.code.ok_or(ServerError::InvalidVerificationToken)?;
+    let code = query
+        .code
+        .ok_or(OAuthCallbackError::InvalidVerificationToken)?;
 
     let oauth = plugin_ctx
         .oauth2_client(provider_id)
-        .ok_or(ServerError::ProviderClientMissing)?;
+        .ok_or(OAuthCallbackError::ProviderClientMissing)?;
 
     let verifier = PkceCodeVerifier::new(transaction.code_verifier);
 
@@ -386,6 +354,7 @@ where
         Ok(tokens) => tokens,
         Err(error) => {
             tracing::error!(error = %error, "OAuth token exchange failed");
+
             return Ok(HttpResponse::BadRequest()
                 .cookie(build_removal_oauth_binding_cookie(state))
                 .json(json!({"error": "token_exchange_failed"})));
@@ -397,6 +366,7 @@ where
         Ok(user) => user,
         Err(error) => {
             tracing::error!(error = %error, "Failed to retrieve provider user");
+
             return Ok(HttpResponse::BadRequest()
                 .cookie(build_removal_oauth_binding_cookie(state))
                 .json(json!({"error": "user_info_failed"})));
@@ -408,10 +378,15 @@ where
 
     // ----- Resolve user account
     let user_result: Result<User, String> = if let Some(mut account) = store
-        .find_account_by_provider(&provider_id, &provider_user.id)
-        .await?
+        .find_account_by_provider(provider_id, &provider_user.id)
+        .await
+        .map_err(|_| OAuthCallbackError::DatabaseError)?
     {
-        match store.find_user_by_id(&account.user_id.to_string()).await? {
+        match store
+            .find_user_by_id(&account.user_id.to_string())
+            .await
+            .map_err(|_| OAuthCallbackError::DatabaseError)?
+        {
             None => Err("user_not_found".to_owned()),
             Some(user) => {
                 if account_cfg.update_account_on_sign_in {
@@ -442,9 +417,11 @@ where
 
                     store
                         .update_account(account)
-                        .await?
-                        .ok_or(ServerError::AccountNotFound)?;
+                        .await
+                        .map_err(|_| OAuthCallbackError::DatabaseError)?
+                        .ok_or(OAuthCallbackError::AccountNotFound)?;
                 }
+
                 Ok(user)
             }
         }
@@ -455,12 +432,15 @@ where
                 .cookie(build_removal_oauth_binding_cookie(state))
                 .json(json!({"error": "email_not_found"})));
         };
+
         if !provider_user.email_verified {
             return Ok(HttpResponse::BadRequest()
                 .cookie(build_removal_oauth_binding_cookie(state))
                 .json(json!({"error": "email_not_verified"})));
         }
+
         let email = email.trim().to_lowercase();
+
         if !plugin_ctx.is_email_valid(&email) {
             return Ok(HttpResponse::BadRequest()
                 .cookie(build_removal_oauth_binding_cookie(state))
@@ -469,6 +449,7 @@ where
 
         // ----- Extract provider tokens
         let access_token = tokens.access_token().secret().to_owned();
+
         let refresh_token = tokens
             .refresh_token()
             .map(|token| token.secret().to_owned());
@@ -486,12 +467,16 @@ where
         });
 
         // ----- Find or create local user
-        match store.find_user_by_email(&email).await? {
-            // ----- Link to existing user when allowed
+        match store
+            .find_user_by_email(&email)
+            .await
+            .map_err(|_| OAuthCallbackError::DatabaseError)?
+        {
             Some(user) => {
                 let can_link = !account_cfg.disable_implicit_linking
                     && account_cfg.trusted_providers.contains(provider_id)
                     && (!account_cfg.require_local_email_verified || user.email_verified);
+
                 if !can_link {
                     Err("account_linking_required".to_owned())
                 } else {
@@ -507,15 +492,18 @@ where
                             scopes,
                             None,
                         ))
-                        .await?;
+                        .await
+                        .map_err(|_| OAuthCallbackError::DatabaseError)?;
 
-                    tracing::info!(provider = %provider_id, user_id = %user.id, "Implicitly linked OAuth account");
+                    tracing::info!(
+                        provider = %provider_id,
+                        user_id = %user.id,
+                        "Implicitly linked OAuth account"
+                    );
 
                     Ok(user)
                 }
             }
-
-            // ----- Create user for new email
             None => {
                 let user = User::new(
                     provider_user.name.clone().unwrap_or_default(),
@@ -536,7 +524,8 @@ where
                         scopes,
                         None,
                     )
-                    .await?)
+                    .await
+                    .map_err(|_| OAuthCallbackError::DatabaseError)?)
             }
         }
     };
@@ -557,9 +546,14 @@ where
             Session::new(user.id, ip_address, user_agent),
             session_lifetime(&plugin_ctx.config, true),
         )
-        .await?;
+        .await
+        .map_err(|_| OAuthCallbackError::DatabaseError)?;
 
-    tracing::info!(user_id = %user.id, session_id = %session.id, "User signed in successfully through OAuth");
+    tracing::info!(
+        user_id = %user.id,
+        session_id = %session.id,
+        "User signed in successfully through OAuth"
+    );
 
     // ----- Build callback response
     let mut response = if let Some(callback_url) = transaction.callback_url {
@@ -573,11 +567,10 @@ where
     Ok(response
         .cookie(build_session_cookie(&session))
         .cookie(build_removal_oauth_binding_cookie(state))
-        .json(OAuthSignInCallbackResponse {
-            status: true,
-            user: user,
-        }))
+        .json(OAuthSignInCallbackResponse { status: true, user }))
 }
+
+// -------------------- OAuth Account Link Callback --------------------
 
 async fn handle_account_link_callback<P>(
     store: &AuthrPool<P>,
@@ -586,70 +579,75 @@ async fn handle_account_link_callback<P>(
     browser_binding_token: Option<&str>,
     query: OAuthCallbackQuery,
     provider_callback_url: &Url,
-) -> Result<HttpResponse<BoxBody>, ServerError>
+) -> Result<HttpResponse<BoxBody>, OAuthCallbackError>
 where
     P: Send + Sync + 'static,
     AuthrPool<P>: AuthDatabaseOperations,
 {
     let plugin_cfg = &plugin_ctx.config;
+
     let state = query
         .state
         .as_deref()
-        .ok_or(ServerError::InvalidCallbackUrl)?;
+        .ok_or(OAuthCallbackError::InvalidCallbackUrl)?;
 
     // ----- Check account-linking configuration
     if !plugin_cfg.security.account.linking_enabled {
-        return Err(ServerError::FeatureDisabled("Account linking").into());
+        return Err(OAuthCallbackError::AccountLinkingDisabled);
     }
 
     // ----- Load account-link transaction
-    let identifier = format!("{VERIFICATION_PREFIX_ACCOUNT_LINKING}{state}");
+    let identifier = format!("{VERIFICATION_PREFIX_OAUTH}{state}");
 
     let verification = store
         .find_verification_by_identifier(&identifier)
-        .await?
-        .ok_or(ServerError::InvalidAccountLinkTransaction)?;
+        .await
+        .map_err(|_| OAuthCallbackError::DatabaseError)?
+        .ok_or(OAuthCallbackError::InvalidAccountLinkTransaction)?;
 
     if verification.expires_at <= Utc::now() {
-        return Err(ServerError::AccountLinkTransactionExpired.into());
+        return Err(OAuthCallbackError::AccountLinkTransactionExpired);
     }
 
     let transaction: OAuthTransaction = serde_json::from_str(&verification.value)
-        .map_err(|_| ServerError::InvalidAccountLinkTransaction)?;
+        .map_err(|_| OAuthCallbackError::InvalidAccountLinkTransaction)?;
 
     if transaction.provider_id != provider_id {
-        return Err(ServerError::InvalidAccountLinkTransaction.into());
+        return Err(OAuthCallbackError::InvalidAccountLinkTransaction);
     }
 
     let link = transaction
         .link
         .as_ref()
-        .ok_or(ServerError::InvalidAccountLinkTransaction)?;
+        .ok_or(OAuthCallbackError::InvalidAccountLinkTransaction)?;
 
     let user_id = link.user_id;
     let session_id = link.session_id;
 
     // ----- Validate browser binding
     let browser_binding_token =
-        browser_binding_token.ok_or(ServerError::InvalidAccountLinkTransaction)?;
+        browser_binding_token.ok_or(OAuthCallbackError::InvalidAccountLinkTransaction)?;
+
     if store.hash_session_token(browser_binding_token) != transaction.browser_binding_hash {
-        return Err(ServerError::InvalidAccountLinkTransaction.into());
+        return Err(OAuthCallbackError::InvalidAccountLinkTransaction);
     }
 
     // ----- Consume transaction
     let consumed = store
         .consume_verification(&identifier)
-        .await?
-        .ok_or(ServerError::InvalidAccountLinkTransaction)?;
+        .await
+        .map_err(|_| OAuthCallbackError::DatabaseError)?
+        .ok_or(OAuthCallbackError::InvalidAccountLinkTransaction)?;
 
     if consumed.expires_at <= Utc::now() {
-        return Err(ServerError::AccountLinkTransactionExpired.into());
+        return Err(OAuthCallbackError::AccountLinkTransactionExpired);
     }
 
     // ----- Handle provider error
     if let Some(error) = query.error {
         if let Some(callback_url) = transaction.callback_url {
-            let mut url = Url::parse(&callback_url).map_err(|_| ServerError::Internal)?;
+            let mut url = Url::parse(&callback_url)
+                .map_err(|_| OAuthCallbackError::CallbackRedirectFailed)?;
 
             url.query_pairs_mut().append_pair("error", &error);
 
@@ -666,28 +664,34 @@ where
 
         return Ok(HttpResponse::BadRequest()
             .cookie(build_removal_oauth_binding_cookie(state))
-            .json(json!({"error": error, "errorDescription": query.error_description})));
+            .json(json!({
+                "error": error,
+                "errorDescription": query.error_description
+            })));
     }
 
     // ----- Extract authorization code
     let code = query
         .code
-        .ok_or(ServerError::InvalidAccountLinkTransaction)?;
+        .ok_or(OAuthCallbackError::InvalidAccountLinkTransaction)?;
 
     // ----- Validate session and load user
-    validate_link_session(store, plugin_cfg, user_id, session_id).await?;
+    validate_link_session(store, plugin_cfg, user_id, session_id)
+        .await
+        .map_err(|_| OAuthCallbackError::InvalidAccountLinkTransaction)?;
 
     let user = store
         .find_user_by_id(&user_id.to_string())
-        .await?
-        .ok_or(ServerError::UserNotFound)?;
+        .await
+        .map_err(|_| OAuthCallbackError::DatabaseError)?
+        .ok_or(OAuthCallbackError::UserNotFound)?;
 
     // ----- Exchange code and retrieve provider identity
     let (provider_user, access_token, refresh_token, access_token_expires_at, scope, id_token) =
         if let Some(nonce) = transaction.nonce.as_deref() {
             let identity = plugin_ctx
                 .oidc_client(&transaction.provider_id)
-                .ok_or(ServerError::ProviderClientMissing)?
+                .ok_or(OAuthCallbackError::ProviderClientMissing)?
                 .exchange_code(
                     &code,
                     &transaction.code_verifier,
@@ -695,7 +699,7 @@ where
                     nonce,
                 )
                 .await
-                .map_err(|error| ServerError::OAuthOperationFailed(error.to_string()))?;
+                .map_err(|_| OAuthCallbackError::OAuthOperationFailed)?;
 
             let claims = identity.claims;
 
@@ -710,6 +714,7 @@ where
             let expires_at = identity
                 .expires_in
                 .map(|seconds| Utc::now() + Duration::seconds(seconds.min(i64::MAX as u64) as i64));
+
             (
                 provider_user,
                 Some(identity.access_token),
@@ -721,17 +726,17 @@ where
         } else {
             let oauth = plugin_ctx
                 .oauth2_client(&transaction.provider_id)
-                .ok_or(ServerError::ProviderClientMissing)?;
+                .ok_or(OAuthCallbackError::ProviderClientMissing)?;
 
             let tokens = oauth
                 .exchange_code(&code, &transaction.code_verifier, provider_callback_url)
                 .await
-                .map_err(|error| ServerError::OAuthOperationFailed(error.to_string()))?;
+                .map_err(|_| OAuthCallbackError::OAuthOperationFailed)?;
 
             let provider_user = oauth
                 .get_user_info(tokens.access_token().secret())
                 .await
-                .map_err(|error| ServerError::OAuthOperationFailed(error.to_string()))?;
+                .map_err(|_| OAuthCallbackError::OAuthOperationFailed)?;
 
             let expires_at = tokens.expires_in().map(|duration| {
                 Utc::now() + Duration::seconds(duration.as_secs().min(i64::MAX as u64) as i64)
@@ -743,6 +748,7 @@ where
                     .map(|scope| scope.as_str().to_owned())
                     .collect::<Vec<_>>()
             });
+
             (
                 provider_user,
                 Some(tokens.access_token().secret().to_owned()),
@@ -763,7 +769,7 @@ where
 
     // ----- Validate provider identity
     if provider_user.id.is_empty() {
-        return Err(ServerError::InvalidProviderIdentity.into());
+        return Err(OAuthCallbackError::InvalidProviderIdentity);
     }
 
     if let Some(provider_email) = provider_user.email.as_deref()
@@ -773,20 +779,21 @@ where
             .trim()
             .eq_ignore_ascii_case(provider_email.trim())
     {
-        return Err(ServerError::AccountEmailMismatch.into());
+        return Err(OAuthCallbackError::AccountEmailMismatch);
     }
 
     // ----- Find existing account
     let existing = store
         .find_account_by_provider(&transaction.provider_id, &provider_user.id)
-        .await?;
+        .await
+        .map_err(|_| OAuthCallbackError::DatabaseError)?;
 
     let is_existing = existing.is_some();
 
     // ----- Build account record
     let mut account = match existing {
         Some(account) if account.user_id != user_id => {
-            return Err(ServerError::AccountAlreadyLinked.into());
+            return Err(OAuthCallbackError::AccountAlreadyLinked);
         }
         Some(account) => account,
         None => Account::new_social(
@@ -817,10 +824,14 @@ where
     let account = if is_existing {
         store
             .update_account(account)
-            .await?
-            .ok_or(ServerError::AccountNotFound)?
+            .await
+            .map_err(|_| OAuthCallbackError::DatabaseError)?
+            .ok_or(OAuthCallbackError::AccountNotFound)?
     } else {
-        store.create_account(account).await?
+        store
+            .create_account(account)
+            .await
+            .map_err(|_| OAuthCallbackError::DatabaseError)?
     };
 
     // ----- Update profile for newly linked accounts
@@ -830,18 +841,26 @@ where
         if let Some(name) = provider_user.name {
             updated_user.name = name;
         }
+
         if let Some(image) = provider_user.image {
             updated_user.image = Some(image);
         }
 
         store
             .update_user(updated_user)
-            .await?
-            .ok_or(ServerError::UserNotFound)?;
+            .await
+            .map_err(|_| OAuthCallbackError::DatabaseError)?
+            .ok_or(OAuthCallbackError::UserNotFound)?;
     }
 
     // ----- Return redirect or account details
-    tracing::info!(provider = %provider_id, user_id = %user_id, account_id = %account.id, updated = is_existing, "OAuth account linked successfully");
+    tracing::info!(
+        provider = %provider_id,
+        user_id = %user_id,
+        account_id = %account.id,
+        updated = is_existing,
+        "OAuth account linked successfully"
+    );
 
     if let Some(callback_url) = transaction.callback_url {
         return Ok(HttpResponse::Found()
@@ -859,10 +878,7 @@ where
                 provider_id: account.provider_id,
                 account_id: account.account_id,
                 user_id: account.user_id.to_string(),
-                scopes: account
-                    .scope
-                    .as_deref()
-                    .map(crate::auth::utils::helpers::parse_scopes),
+                scopes: account.scope.as_deref().map(parse_scopes),
                 created_at: account.created_at,
                 updated_at: account.updated_at,
             },
@@ -871,32 +887,27 @@ where
 
 // -------------------- Helpers --------------------
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum OAuthCallbackFlow {
-    SignIn,
-    LinkAccount,
-}
-
 pub async fn identify_oauth_callback<P>(
     store: &AuthrPool<P>,
     state: &str,
-) -> Result<OAuthCallbackFlow, ServerError>
+) -> Result<OAuthCallbackFlow, OAuthCallbackError>
 where
     P: Send + Sync + 'static,
     AuthrPool<P>: AuthDatabaseOperations,
 {
-    let identifier = format!("oauth:{state}");
+    let identifier = format!("{VERIFICATION_PREFIX_OAUTH}{state}");
 
     let verification = store
         .find_verification_by_identifier(&identifier)
-        .await?
-        .ok_or(ServerError::InvalidVerificationToken)?;
+        .await
+        .map_err(|_| OAuthCallbackError::DatabaseError)?
+        .ok_or(OAuthCallbackError::InvalidVerificationToken)?;
 
     let transaction: OAuthTransaction = serde_json::from_str(&verification.value)
-        .map_err(|_| ServerError::InvalidVerificationToken)?;
+        .map_err(|_| OAuthCallbackError::InvalidVerificationToken)?;
 
-    if verification.expires_at <= chrono::Utc::now() {
-        return Err(ServerError::InvalidVerificationToken.into());
+    if verification.expires_at <= Utc::now() {
+        return Err(OAuthCallbackError::InvalidVerificationToken);
     }
 
     Ok(if transaction.link.is_some() {

@@ -1,14 +1,16 @@
+use std::error::Error;
+
 use authr_core::AuthrPool;
 use chrono::{Duration, Utc};
+use uniroute::Extensions;
 use uuid::Uuid;
 
-use crate::{
-    auth::{
-        AuthPluginConfig, database::operations::AuthDatabaseOperations, error::ServerError,
-        types::Session,
-    },
-    common::DatabaseOperationsError,
+use crate::auth::{
+    AuthPluginConfig, database::operations::AuthDatabaseOperations,
+    middleware::AuthenticatedSession, types::Session,
 };
+
+use super::AuthUtilityError;
 
 // -------------------- Session Lifetime --------------------
 
@@ -38,7 +40,7 @@ pub async fn refresh_session<P>(
     disable_refresh: bool,
     update_age: Duration,
     expires_in: Duration,
-) -> Result<Option<(Session, bool)>, DatabaseOperationsError>
+) -> Result<Option<(Session, bool)>, AuthUtilityError>
 where
     P: Send + Sync + 'static,
     AuthrPool<P>: AuthDatabaseOperations,
@@ -62,7 +64,11 @@ where
     // ----- Update Session
     session.expires_at = now + expires_in;
 
-    let Some(updated) = store.update_session(session).await? else {
+    let Some(updated) = store
+        .update_session(session)
+        .await
+        .map_err(|_| AuthUtilityError::DatabaseError)?
+    else {
         return Ok(None);
     };
 
@@ -80,7 +86,7 @@ pub fn is_session_fresh(session: &Session, fresh_age: Duration) -> bool {
 pub fn ensure_fresh_session(
     plugin_cfg: &AuthPluginConfig,
     session: &Session,
-) -> Result<(), ServerError> {
+) -> Result<(), AuthUtilityError> {
     let fresh_age = plugin_cfg.security.session.fresh_age;
 
     if fresh_age == Duration::zero() {
@@ -90,7 +96,7 @@ pub fn ensure_fresh_session(
     let fresh_until = session.created_at + fresh_age;
 
     if Utc::now() >= fresh_until {
-        return Err(ServerError::SessionNotFresh.into());
+        return Err(AuthUtilityError::SessionNotFresh);
     }
 
     Ok(())
@@ -110,27 +116,109 @@ pub async fn validate_link_session<P>(
     plugin_cfg: &AuthPluginConfig,
     user_id: Uuid,
     session_id: Uuid,
-) -> Result<Session, ServerError>
+) -> Result<Session, AuthUtilityError>
 where
     P: Send + Sync + 'static,
     AuthrPool<P>: AuthDatabaseOperations,
 {
     let now = Utc::now();
 
-    let sessions = store.find_sessions_by_user_id(&user_id.to_string()).await?;
+    let sessions = store
+        .find_sessions_by_user_id(&user_id.to_string())
+        .await
+        .map_err(|_| AuthUtilityError::DatabaseError)?;
 
     let session = sessions
         .into_iter()
         .find(|session| session.id == session_id)
-        .ok_or(ServerError::AccountLinkSessionInvalid)?;
+        .ok_or(AuthUtilityError::AccountLinkSessionInvalid)?;
 
     if session.user_id != user_id || session.expires_at <= now {
-        return Err(ServerError::AccountLinkSessionInvalid.into());
+        return Err(AuthUtilityError::AccountLinkSessionInvalid);
     }
 
     if session.created_at < now - plugin_cfg.security.session.fresh_age {
-        return Err(ServerError::SessionNotFresh.into());
+        return Err(AuthUtilityError::SessionNotFresh);
     }
 
     Ok(session)
+}
+
+// -------------------- Session Resolution --------------------
+
+/// Resolves a session token into its associated authenticated session.
+///
+/// Returns `Ok(None)` when the session is missing, expired, or its user
+/// no longer exists. Expired and orphaned sessions are deleted from storage.
+#[tracing::instrument(target = "middleware::session::resolve_session", skip_all, err)]
+pub async fn resolve_session<P>(
+    store: &AuthrPool<P>,
+    cfg: &AuthPluginConfig,
+    session_token: &str,
+) -> Result<Option<AuthenticatedSession>, Box<dyn Error>>
+where
+    P: Send + Sync + 'static,
+    AuthrPool<P>: AuthDatabaseOperations,
+{
+    // ----- Find Session
+    let Some(session) = store.find_session_by_token(session_token).await? else {
+        return Ok(None);
+    };
+
+    // ----- Check Session Expiration
+    if session.expires_at <= Utc::now() {
+        store.delete_session_by_token(session_token).await?;
+
+        tracing::debug!(
+            session_id = %session.id,
+            "Deleted expired session"
+        );
+
+        return Ok(None);
+    }
+
+    // ----- Refresh Session if Necessary
+    let Some((session, refreshed)) = refresh_session(
+        store,
+        session,
+        cfg.security.session.disable_refresh,
+        cfg.security.session.update_age,
+        cfg.security.session.expires_in,
+    )
+    .await?
+    else {
+        return Ok(None);
+    };
+
+    // ----- Check Session Freshness
+    let is_fresh = is_session_fresh(&session, cfg.security.session.fresh_age);
+
+    // ----- Retrieve Associated User
+    let user_id = session.user_id.to_string();
+
+    let Some(user) = store.find_user_by_id(&user_id).await? else {
+        store.delete_session_by_token(session_token).await?;
+
+        tracing::debug!(
+            session_id = %session.id,
+            user_id,
+            "Deleted session belonging to a missing user"
+        );
+
+        return Ok(None);
+    };
+
+    // ----- Build Authenticated Session
+    Ok(Some(AuthenticatedSession {
+        session,
+        user,
+        token: session_token.to_owned(),
+        is_fresh,
+        refreshed,
+    }))
+}
+
+/// Extracts the authenticated session from the request extensions (if any).
+pub fn get_authenticated_session(extensions: &Extensions) -> Option<&AuthenticatedSession> {
+    extensions.get::<AuthenticatedSession>()
 }
