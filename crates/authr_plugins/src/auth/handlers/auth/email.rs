@@ -21,7 +21,7 @@ use crate::auth::{
 
 const VERIFICATION_PREFIX_EMAIL: &str = "email-verification:";
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct EmailAuthResponse {
     pub token: Option<String>,
     pub user: User,

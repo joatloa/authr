@@ -5,28 +5,50 @@ use authr_plugins::{auth::database::operations::AuthDatabaseOperations, common::
 use chrono::{Duration, Utc};
 use serde_json::{Value, json};
 use uniroute::{
-    StatusCode,
-    test::{TestRequest, call_service},
+    HeaderMap, Router, StatusCode,
+    test::{TestRequest, call_service, read_body_json},
 };
 
 use crate::{
-    auth::{seed_user, verification_config},
+    auth::verification_config,
     common::{
         BACKEND_ORIGIN, FRONTEND_ORIGIN, TEST_EMAIL, TEST_NAME, TEST_PASSWORD, create_authr,
         create_pool,
     },
     utils::{
+        fixtures::seed_user,
         integrations::MockEmailVerificationSender,
         log::init_tracing,
         pool::{account_count, email_verification_count, session_count, user_count},
-        requests::{SIGN_UP_PATH, error_message, set_cookie, sign_up},
+        requests::{error_message, set_cookie},
         with_auth,
     },
 };
 
+pub const SIGN_UP_PATH: &str = "/api/sign-up/email";
+
+pub async fn sign_up_email(router: &Router, body: Value) -> (StatusCode, HeaderMap, Value) {
+    // ----- Execute request
+    let request = TestRequest::post()
+        .uri(format!("{BACKEND_ORIGIN}{SIGN_UP_PATH}"))
+        .insert_header(("origin", FRONTEND_ORIGIN))
+        .set_json(body);
+
+    let response = call_service(router, request).await.unwrap();
+
+    // ----- Read response
+    let status = response.status();
+    let headers = response.headers().clone();
+    let body = read_body_json(response).await.unwrap();
+
+    (status, headers, body)
+}
+
 // -------------------- Successful Registration --------------------
+
 #[tokio::test]
-async fn sign_up_creates_user_and_credential_account() -> Result<(), Box<dyn Error + Send + Sync>> {
+async fn sign_up_email_creates_user_and_credential_account()
+-> Result<(), Box<dyn Error + Send + Sync>> {
     init_tracing();
 
     // ----- Setup
@@ -36,7 +58,7 @@ async fn sign_up_creates_user_and_credential_account() -> Result<(), Box<dyn Err
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
 
     // ----- Execute
-    let (status, _, body) = sign_up(
+    let (status, _, body) = sign_up_email(
         &router,
         json!({
             "email": TEST_EMAIL,
@@ -80,8 +102,9 @@ async fn sign_up_creates_user_and_credential_account() -> Result<(), Box<dyn Err
 
     Ok(())
 }
+
 #[tokio::test]
-async fn sign_up_normalizes_email() -> Result<(), Box<dyn Error + Send + Sync>> {
+async fn sign_up_email_normalizes_email() -> Result<(), Box<dyn Error + Send + Sync>> {
     init_tracing();
 
     // ----- Setup
@@ -91,7 +114,7 @@ async fn sign_up_normalizes_email() -> Result<(), Box<dyn Error + Send + Sync>> 
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
 
     // ----- Execute
-    let (status, _, response) = sign_up(
+    let (status, _, response) = sign_up_email(
         &router,
         json!({
             "email": "  USER@Example.COM  ",
@@ -116,8 +139,9 @@ async fn sign_up_normalizes_email() -> Result<(), Box<dyn Error + Send + Sync>> 
 
     Ok(())
 }
+
 #[tokio::test]
-async fn sign_up_trims_name() -> Result<(), Box<dyn Error + Send + Sync>> {
+async fn sign_up_email_trims_name() -> Result<(), Box<dyn Error + Send + Sync>> {
     init_tracing();
 
     // ----- Setup
@@ -127,7 +151,7 @@ async fn sign_up_trims_name() -> Result<(), Box<dyn Error + Send + Sync>> {
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
 
     // ----- Execute
-    let (status, _, response) = sign_up(
+    let (status, _, response) = sign_up_email(
         &router,
         json!({
             "email": TEST_EMAIL,
@@ -152,8 +176,9 @@ async fn sign_up_trims_name() -> Result<(), Box<dyn Error + Send + Sync>> {
 
     Ok(())
 }
+
 #[tokio::test]
-async fn sign_up_preserves_optional_image() -> Result<(), Box<dyn Error + Send + Sync>> {
+async fn sign_up_email_preserves_optional_image() -> Result<(), Box<dyn Error + Send + Sync>> {
     init_tracing();
 
     // ----- Setup
@@ -163,7 +188,7 @@ async fn sign_up_preserves_optional_image() -> Result<(), Box<dyn Error + Send +
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
 
     // ----- Execute
-    let (status, _, response) = sign_up(
+    let (status, _, response) = sign_up_email(
         &router,
         json!({
             "email": TEST_EMAIL,
@@ -194,8 +219,9 @@ async fn sign_up_preserves_optional_image() -> Result<(), Box<dyn Error + Send +
 }
 
 // -------------------- Configuration and Input Validation --------------------
+
 #[tokio::test]
-async fn sign_up_rejects_when_email_password_auth_disabled()
+async fn sign_up_email_rejects_when_email_password_auth_disabled()
 -> Result<(), Box<dyn Error + Send + Sync>> {
     init_tracing();
 
@@ -208,7 +234,7 @@ async fn sign_up_rejects_when_email_password_auth_disabled()
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
 
     // ----- Execute
-    let (status, _, body) = sign_up(
+    let (status, _, body) = sign_up_email(
         &router,
         json!({
             "email": TEST_EMAIL,
@@ -229,8 +255,9 @@ async fn sign_up_rejects_when_email_password_auth_disabled()
 
     Ok(())
 }
+
 #[tokio::test]
-async fn sign_up_rejects_when_sign_up_disabled() -> Result<(), Box<dyn Error + Send + Sync>> {
+async fn sign_up_email_rejects_when_sign_up_disabled() -> Result<(), Box<dyn Error + Send + Sync>> {
     init_tracing();
 
     // ----- Setup
@@ -242,7 +269,7 @@ async fn sign_up_rejects_when_sign_up_disabled() -> Result<(), Box<dyn Error + S
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
 
     // ----- Execute
-    let (status, _, body) = sign_up(
+    let (status, _, body) = sign_up_email(
         &router,
         json!({
             "email": TEST_EMAIL,
@@ -263,8 +290,10 @@ async fn sign_up_rejects_when_sign_up_disabled() -> Result<(), Box<dyn Error + S
 
     Ok(())
 }
+
 #[tokio::test]
-async fn sign_up_rejects_invalid_request_origin() -> Result<(), Box<dyn Error + Send + Sync>> {
+async fn sign_up_email_rejects_invalid_request_origin() -> Result<(), Box<dyn Error + Send + Sync>>
+{
     init_tracing();
 
     // ----- Setup
@@ -294,8 +323,10 @@ async fn sign_up_rejects_invalid_request_origin() -> Result<(), Box<dyn Error + 
 
     Ok(())
 }
+
 #[tokio::test]
-async fn sign_up_rejects_disallowed_callback_url() -> Result<(), Box<dyn Error + Send + Sync>> {
+async fn sign_up_email_rejects_disallowed_callback_url() -> Result<(), Box<dyn Error + Send + Sync>>
+{
     init_tracing();
 
     // ----- Setup
@@ -305,7 +336,7 @@ async fn sign_up_rejects_disallowed_callback_url() -> Result<(), Box<dyn Error +
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
 
     // ----- Execute
-    let (status, _, response) = sign_up(
+    let (status, _, response) = sign_up_email(
         &router,
         json!({
             "email": TEST_EMAIL,
@@ -327,8 +358,9 @@ async fn sign_up_rejects_disallowed_callback_url() -> Result<(), Box<dyn Error +
 
     Ok(())
 }
+
 #[tokio::test]
-async fn sign_up_rejects_invalid_email() -> Result<(), Box<dyn Error + Send + Sync>> {
+async fn sign_up_email_rejects_invalid_email() -> Result<(), Box<dyn Error + Send + Sync>> {
     init_tracing();
 
     // ----- Setup
@@ -338,7 +370,7 @@ async fn sign_up_rejects_invalid_email() -> Result<(), Box<dyn Error + Send + Sy
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
 
     // ----- Execute
-    let (status, _, response) = sign_up(
+    let (status, _, response) = sign_up_email(
         &router,
         json!({
             "email": "not-an-email",
@@ -359,8 +391,9 @@ async fn sign_up_rejects_invalid_email() -> Result<(), Box<dyn Error + Send + Sy
 
     Ok(())
 }
+
 #[tokio::test]
-async fn sign_up_rejects_invalid_password() -> Result<(), Box<dyn Error + Send + Sync>> {
+async fn sign_up_email_rejects_invalid_password() -> Result<(), Box<dyn Error + Send + Sync>> {
     init_tracing();
 
     // ----- Setup
@@ -370,7 +403,7 @@ async fn sign_up_rejects_invalid_password() -> Result<(), Box<dyn Error + Send +
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
 
     // ----- Execute
-    let (status, _, response) = sign_up(
+    let (status, _, response) = sign_up_email(
         &router,
         json!({
             "email": TEST_EMAIL,
@@ -391,8 +424,9 @@ async fn sign_up_rejects_invalid_password() -> Result<(), Box<dyn Error + Send +
 
     Ok(())
 }
+
 #[tokio::test]
-async fn sign_up_rejects_invalid_name() -> Result<(), Box<dyn Error + Send + Sync>> {
+async fn sign_up_email_rejects_invalid_name() -> Result<(), Box<dyn Error + Send + Sync>> {
     init_tracing();
 
     // ----- Setup
@@ -402,7 +436,7 @@ async fn sign_up_rejects_invalid_name() -> Result<(), Box<dyn Error + Send + Syn
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
 
     // ----- Execute
-    let (status, _, response) = sign_up(
+    let (status, _, response) = sign_up_email(
         &router,
         json!({
             "email": TEST_EMAIL,
@@ -425,8 +459,9 @@ async fn sign_up_rejects_invalid_name() -> Result<(), Box<dyn Error + Send + Syn
 }
 
 // -------------------- Duplicate Registration --------------------
+
 #[tokio::test]
-async fn sign_up_returns_user_already_exists_for_duplicate_email()
+async fn sign_up_email_returns_user_already_exists_for_duplicate_email()
 -> Result<(), Box<dyn Error + Send + Sync>> {
     init_tracing();
 
@@ -439,7 +474,7 @@ async fn sign_up_returns_user_already_exists_for_duplicate_email()
     seed_user(&pool, TEST_EMAIL).await;
 
     // ----- Execute
-    let (status, _, body) = sign_up(
+    let (status, _, body) = sign_up_email(
         &router,
         json!({
             "email": TEST_EMAIL,
@@ -463,8 +498,9 @@ async fn sign_up_returns_user_already_exists_for_duplicate_email()
 
     Ok(())
 }
+
 #[tokio::test]
-async fn sign_up_returns_generic_response_for_duplicate_email()
+async fn sign_up_email_returns_generic_response_for_duplicate_email()
 -> Result<(), Box<dyn Error + Send + Sync>> {
     init_tracing();
 
@@ -477,7 +513,7 @@ async fn sign_up_returns_generic_response_for_duplicate_email()
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
 
     // ----- Execute
-    let (status, _, body) = sign_up(
+    let (status, _, body) = sign_up_email(
         &router,
         json!({
             "email": TEST_EMAIL,
@@ -493,6 +529,7 @@ async fn sign_up_returns_generic_response_for_duplicate_email()
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["token"], Value::Null);
     assert_eq!(body["user"]["email"], TEST_EMAIL);
+
     // Database - User record
     assert_eq!(user_count(&pool).await?, 1);
 
@@ -501,8 +538,9 @@ async fn sign_up_returns_generic_response_for_duplicate_email()
 
     Ok(())
 }
+
 #[tokio::test]
-async fn sign_up_hashes_password_for_duplicate_email_response()
+async fn sign_up_email_hashes_password_for_duplicate_email_response()
 -> Result<(), Box<dyn Error + Send + Sync>> {
     init_tracing();
 
@@ -527,7 +565,7 @@ async fn sign_up_hashes_password_for_duplicate_email_response()
         .expect("credential account should have a password hash");
 
     // ----- Execute
-    let (status, _, _) = sign_up(
+    let (status, _, _) = sign_up_email(
         &router,
         json!({
             "email": TEST_EMAIL,
@@ -562,8 +600,9 @@ async fn sign_up_hashes_password_for_duplicate_email_response()
 }
 
 // -------------------- Email Verification --------------------
+
 #[tokio::test]
-async fn sign_up_requires_verification_sender_when_sending_verification()
+async fn sign_up_email_requires_verification_sender_when_sending_verification()
 -> Result<(), Box<dyn Error + Send + Sync>> {
     init_tracing();
 
@@ -581,7 +620,7 @@ async fn sign_up_requires_verification_sender_when_sending_verification()
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
 
     // ----- Execute
-    let (status, _, body) = sign_up(
+    let (status, _, body) = sign_up_email(
         &router,
         json!({
             "email": TEST_EMAIL,
@@ -605,8 +644,10 @@ async fn sign_up_requires_verification_sender_when_sending_verification()
 
     Ok(())
 }
+
 #[tokio::test]
-async fn sign_up_creates_verification_when_required() -> Result<(), Box<dyn Error + Send + Sync>> {
+async fn sign_up_email_creates_verification_when_required()
+-> Result<(), Box<dyn Error + Send + Sync>> {
     init_tracing();
 
     // ----- Setup
@@ -622,7 +663,7 @@ async fn sign_up_creates_verification_when_required() -> Result<(), Box<dyn Erro
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
 
     // ----- Execute
-    let (status, _, body) = sign_up(
+    let (status, _, body) = sign_up_email(
         &router,
         json!({
             "email": TEST_EMAIL,
@@ -652,8 +693,9 @@ async fn sign_up_creates_verification_when_required() -> Result<(), Box<dyn Erro
 
     Ok(())
 }
+
 #[tokio::test]
-async fn sign_up_does_not_send_verification_when_disabled()
+async fn sign_up_email_does_not_send_verification_when_disabled()
 -> Result<(), Box<dyn Error + Send + Sync>> {
     init_tracing();
 
@@ -670,7 +712,7 @@ async fn sign_up_does_not_send_verification_when_disabled()
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
 
     // ----- Execute
-    let (status, _, body) = sign_up(
+    let (status, _, body) = sign_up_email(
         &router,
         json!({
             "email": TEST_EMAIL,
@@ -694,8 +736,9 @@ async fn sign_up_does_not_send_verification_when_disabled()
 
     Ok(())
 }
+
 #[tokio::test]
-async fn sign_up_removes_verification_when_email_delivery_fails()
+async fn sign_up_email_removes_verification_when_email_delivery_fails()
 -> Result<(), Box<dyn Error + Send + Sync>> {
     init_tracing();
 
@@ -712,7 +755,7 @@ async fn sign_up_removes_verification_when_email_delivery_fails()
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
 
     // ----- Execute
-    let (status, _, body) = sign_up(
+    let (status, _, body) = sign_up_email(
         &router,
         json!({
             "email": TEST_EMAIL,
@@ -737,8 +780,9 @@ async fn sign_up_removes_verification_when_email_delivery_fails()
 
     Ok(())
 }
+
 #[tokio::test]
-async fn sign_up_returns_delivery_error_when_email_fails()
+async fn sign_up_email_returns_delivery_error_when_email_fails()
 -> Result<(), Box<dyn Error + Send + Sync>> {
     init_tracing();
 
@@ -754,7 +798,7 @@ async fn sign_up_returns_delivery_error_when_email_fails()
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
 
     // ----- Execute
-    let (status, _, body) = sign_up(
+    let (status, _, body) = sign_up_email(
         &router,
         json!({
             "email": TEST_EMAIL,
@@ -778,8 +822,9 @@ async fn sign_up_returns_delivery_error_when_email_fails()
 }
 
 // -------------------- Session Creation --------------------
+
 #[tokio::test]
-async fn sign_up_does_not_create_session_when_verification_required()
+async fn sign_up_email_does_not_create_session_when_verification_required()
 -> Result<(), Box<dyn Error + Send + Sync>> {
     init_tracing();
 
@@ -795,7 +840,7 @@ async fn sign_up_does_not_create_session_when_verification_required()
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
 
     // ----- Execute
-    let (status, headers, body) = sign_up(
+    let (status, headers, body) = sign_up_email(
         &router,
         json!({
             "email": TEST_EMAIL,
@@ -811,7 +856,7 @@ async fn sign_up_does_not_create_session_when_verification_required()
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["token"], Value::Null);
 
-    // Session cookie
+    // Cookies
     assert!(set_cookie(&headers).is_none());
 
     // Database - Session records for the user
@@ -819,8 +864,9 @@ async fn sign_up_does_not_create_session_when_verification_required()
 
     Ok(())
 }
+
 #[tokio::test]
-async fn sign_up_does_not_create_session_when_auto_sign_in_disabled()
+async fn sign_up_email_does_not_create_session_when_auto_sign_in_disabled()
 -> Result<(), Box<dyn Error + Send + Sync>> {
     init_tracing();
 
@@ -833,7 +879,7 @@ async fn sign_up_does_not_create_session_when_auto_sign_in_disabled()
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
 
     // ----- Execute
-    let (status, headers, body) = sign_up(
+    let (status, headers, body) = sign_up_email(
         &router,
         json!({
             "email": TEST_EMAIL,
@@ -849,7 +895,7 @@ async fn sign_up_does_not_create_session_when_auto_sign_in_disabled()
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["token"], Value::Null);
 
-    // Session cookie
+    // Cookies
     assert!(set_cookie(&headers).is_none());
 
     // Database - Session records for the user
@@ -857,8 +903,9 @@ async fn sign_up_does_not_create_session_when_auto_sign_in_disabled()
 
     Ok(())
 }
+
 #[tokio::test]
-async fn sign_up_creates_session_when_auto_sign_in_enabled()
+async fn sign_up_email_creates_session_when_auto_sign_in_enabled()
 -> Result<(), Box<dyn Error + Send + Sync>> {
     init_tracing();
 
@@ -869,7 +916,7 @@ async fn sign_up_creates_session_when_auto_sign_in_enabled()
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
 
     // ----- Execute
-    let (status, headers, body) = sign_up(
+    let (status, headers, body) = sign_up_email(
         &router,
         json!({
             "email": TEST_EMAIL,
@@ -889,7 +936,7 @@ async fn sign_up_creates_session_when_auto_sign_in_enabled()
             .is_some_and(|token| !token.is_empty())
     );
 
-    // Session cookie
+    // Cookies
     assert!(set_cookie(&headers).is_some());
 
     // Database - Session records for the user
@@ -897,8 +944,10 @@ async fn sign_up_creates_session_when_auto_sign_in_enabled()
 
     Ok(())
 }
+
 #[tokio::test]
-async fn sign_up_uses_remember_me_session_lifetime() -> Result<(), Box<dyn Error + Send + Sync>> {
+async fn sign_up_email_uses_remember_me_session_lifetime()
+-> Result<(), Box<dyn Error + Send + Sync>> {
     init_tracing();
 
     // ----- Setup
@@ -910,7 +959,7 @@ async fn sign_up_uses_remember_me_session_lifetime() -> Result<(), Box<dyn Error
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
 
     // ----- Execute
-    let (status, _, response) = sign_up(
+    let (status, _, response) = sign_up_email(
         &router,
         json!({
             "email": TEST_EMAIL,
@@ -933,8 +982,9 @@ async fn sign_up_uses_remember_me_session_lifetime() -> Result<(), Box<dyn Error
 
     Ok(())
 }
+
 #[tokio::test]
-async fn sign_up_uses_default_session_lifetime() -> Result<(), Box<dyn Error + Send + Sync>> {
+async fn sign_up_email_uses_default_session_lifetime() -> Result<(), Box<dyn Error + Send + Sync>> {
     init_tracing();
 
     // ----- Setup
@@ -946,7 +996,7 @@ async fn sign_up_uses_default_session_lifetime() -> Result<(), Box<dyn Error + S
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
 
     // ----- Execute
-    let (omitted_status, _, omitted_response) = sign_up(
+    let (omitted_status, _, omitted_response) = sign_up_email(
         &router,
         json!({
             "email": "omitted@example.com",
@@ -955,7 +1005,7 @@ async fn sign_up_uses_default_session_lifetime() -> Result<(), Box<dyn Error + S
         }),
     )
     .await;
-    let (false_status, _, false_response) = sign_up(
+    let (false_status, _, false_response) = sign_up_email(
         &router,
         json!({
             "email": "false@example.com",
@@ -993,8 +1043,10 @@ async fn sign_up_uses_default_session_lifetime() -> Result<(), Box<dyn Error + S
 
     Ok(())
 }
+
 #[tokio::test]
-async fn sign_up_returns_session_token_and_cookie() -> Result<(), Box<dyn Error + Send + Sync>> {
+async fn sign_up_email_returns_session_token_and_cookie() -> Result<(), Box<dyn Error + Send + Sync>>
+{
     init_tracing();
 
     // ----- Setup
@@ -1003,7 +1055,7 @@ async fn sign_up_returns_session_token_and_cookie() -> Result<(), Box<dyn Error 
         .await?;
 
     // ----- Execute
-    let (status, headers, body) = sign_up(
+    let (status, headers, body) = sign_up_email(
         &router,
         json!({
             "email": TEST_EMAIL,
@@ -1021,7 +1073,7 @@ async fn sign_up_returns_session_token_and_cookie() -> Result<(), Box<dyn Error 
         .as_str()
         .expect("response should contain token");
 
-    // Session cookie
+    // Cookies
     let cookie = set_cookie(&headers).expect("session cookie should be set");
     assert!(cookie.contains("authr_session="));
     assert!(cookie.contains(token));
@@ -1030,8 +1082,9 @@ async fn sign_up_returns_session_token_and_cookie() -> Result<(), Box<dyn Error 
 
     Ok(())
 }
+
 #[tokio::test]
-async fn sign_up_records_request_metadata() -> Result<(), Box<dyn Error + Send + Sync>> {
+async fn sign_up_email_records_request_metadata() -> Result<(), Box<dyn Error + Send + Sync>> {
     init_tracing();
 
     // ----- Setup
@@ -1074,8 +1127,11 @@ async fn sign_up_records_request_metadata() -> Result<(), Box<dyn Error + Send +
 
     Ok(())
 }
+
+// -------------------- Database Errors --------------------
+
 #[tokio::test]
-async fn sign_up_propagates_database_errors() -> Result<(), Box<dyn Error + Send + Sync>> {
+async fn sign_up_email_propagates_database_errors() -> Result<(), Box<dyn Error + Send + Sync>> {
     init_tracing();
 
     // ----- Setup
@@ -1087,7 +1143,7 @@ async fn sign_up_propagates_database_errors() -> Result<(), Box<dyn Error + Send
     pool.pool().close().await;
 
     // ----- Execute
-    let (status, _, body) = sign_up(
+    let (status, _, body) = sign_up_email(
         &router,
         json!({
             "email": TEST_EMAIL,

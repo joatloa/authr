@@ -4,7 +4,14 @@ use authr_core::{
     Authr,
     config::{AuthrConfig, RateLimitConfig, TrustedOrigins},
 };
-use authr_plugins::common::{DatabaseOperationsError, SqlxPool};
+use authr_plugins::{
+    auth::handlers::EmailAuthResponse,
+    common::{DatabaseOperationsError, SqlxPool},
+};
+use serde_json::json;
+use uniroute::Router;
+
+use crate::auth::sign_up_email;
 
 // -------------------- Constants --------------------
 
@@ -51,4 +58,18 @@ pub fn create_authr(
         .rate_limit(RateLimitConfig::disabled())
         .config(authr_cfg)
         .database(pool))
+}
+
+/// Builds a router and creates a
+pub async fn authenticated_router(
+    authr: Authr<SqlxPool>,
+) -> Result<(Router, EmailAuthResponse), Box<dyn Error + Send + Sync>> {
+    let router = authr.build().await?;
+    let (_, _, response) = sign_up_email(
+        &router,
+        json!({"email": TEST_EMAIL, "password": TEST_PASSWORD, "name": TEST_NAME}),
+    )
+    .await;
+
+    Ok((router, serde_json::from_value(response)?))
 }

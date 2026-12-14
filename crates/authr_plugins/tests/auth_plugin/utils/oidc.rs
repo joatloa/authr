@@ -3,9 +3,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use mockito::{Mock, Server, ServerGuard};
 
-use authr_oauth::{
-    AuthUrl, OAuthError, OAuthProvider, OidcConfig, ProviderUser, Scope, SocialProviders, TokenUrl,
-};
+use authr_oauth::{AuthUrl, OAuthError, OAuthProvider, OidcConfig, ProviderUser, Scope, TokenUrl};
 
 pub const CLIENT_ID: &str = "test-client-id";
 pub const CLIENT_SECRET: &str = "test-client-secret";

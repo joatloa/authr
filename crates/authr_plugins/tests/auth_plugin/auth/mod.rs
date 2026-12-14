@@ -1,21 +1,21 @@
-mod sign_up;
+mod callback;
+mod sign_in_email;
+mod sign_in_social;
+mod sign_up_email;
+
+pub use callback::CALLBACK_PATH;
+pub use sign_in_email::{SIGN_IN_EMAIL_PATH, sign_in_email};
+pub use sign_in_social::{SIGN_IN_SOCIAL_PATH, sign_in_social};
+pub use sign_up_email::{SIGN_UP_PATH, sign_up_email};
 
 // -------------------- Fixtures --------------------
 use std::sync::Arc;
 
-use authr_core::AuthrPool;
-use authr_plugins::{
-    auth::{
-        AuthPluginConfig,
-        config::{EmailVerificationConfig, EmailVerificationSender},
-        database::operations::AuthDatabaseOperations,
-        types::User,
-    },
-    common::SqlxPool,
+use authr_plugins::auth::{
+    AuthPluginConfig,
+    config::{EmailVerificationConfig, EmailVerificationSender},
 };
 use chrono::Duration;
-
-use crate::common::TEST_NAME;
 
 fn verification_config(
     sender: Option<Arc<dyn EmailVerificationSender>>,
@@ -35,16 +35,4 @@ fn verification_config(
             sender,
         };
     }
-}
-
-async fn seed_user(pool: &AuthrPool<SqlxPool>, email: &str) -> User {
-    // ----- Setup
-    let user = User::new(TEST_NAME.to_owned(), email.to_owned(), false, None);
-
-    // ----- Execute
-    pool.create_user_with_credential(user.clone(), "existing-password-hash".to_owned())
-        .await
-        .unwrap();
-
-    user
 }

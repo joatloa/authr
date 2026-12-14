@@ -1,59 +1,14 @@
-## Auth::Email - `handlers/auth/email.rs`
-
-`sign_in_email`
-
-- `sign_in_email_authenticates_valid_credentials` — Valid email and password create a session.
-- `sign_in_email_normalizes_email` — Trims and lowercases the submitted email.
-- `sign_in_email_rejects_when_email_password_auth_disabled` — Returns `FeatureDisabled`.
-- `sign_in_email_rejects_invalid_request_origin` — Rejects requests without a valid origin.
-- `sign_in_email_rejects_disallowed_callback_url` — Rejects an invalid callback URL.
-- `sign_in_email_rejects_invalid_email` — Rejects invalid email syntax.
-- `sign_in_email_rejects_invalid_password` — Rejects a password that violates configured password policy.
-- `sign_in_email_returns_invalid_credentials_for_unknown_user` — Does not reveal whether the account exists.
-- `sign_in_email_performs_dummy_hash_for_unknown_user` — Exercises the dummy password-hashing path.
-- `sign_in_email_returns_invalid_credentials_without_credential_account` — Does not reveal that the user lacks a credential account.
-- `sign_in_email_performs_dummy_hash_without_credential_account` — Exercises the dummy hashing path.
-- `sign_in_email_returns_invalid_credentials_without_password_hash` — Handles a credential account with no password hash.
-- `sign_in_email_performs_dummy_hash_without_password_hash` — Exercises dummy hashing in this case too.
-- `sign_in_email_rejects_incorrect_password` — Returns `InvalidCredentials` for a password mismatch.
-- `sign_in_email_returns_password_verification_error` — Handles an Argon2 verification operation error.
-- `sign_in_email_rejects_unverified_email_when_verification_required` — Returns `EmailNotVerified` when verification is required.
-- `sign_in_email_requires_sender_when_resending_verification` — Returns `EmailVerificationSenderMissing` when `send_on_sign_in` is enabled without a sender.
-- `sign_in_email_sends_verification_when_configured` — Creates a verification and sends an email when an unverified user attempts sign-in.
-- `sign_in_email_removes_verification_when_delivery_fails` — Cleans up the verification record after failed delivery.
-- `sign_in_email_returns_delivery_error_when_verification_email_fails` — Returns `VerificationEmailDeliveryFailed`.
-- `sign_in_email_does_not_create_session_for_unverified_user` — Does not create a session when verification is required.
-- `sign_in_email_creates_session_for_verified_user` — Successfully authenticates a verified user.
-- `sign_in_email_creates_session_when_verification_not_required` — Does not enforce verification when the configuration doesn't require it.
-- `sign_in_email_uses_remember_me_default` — Omitted `rememberMe` defaults to true.
-- `sign_in_email_uses_requested_session_lifetime` — Honors the supplied `rememberMe` value.
-- `sign_in_email_returns_session_cookie_and_token` — Verifies the response token and cookie.
-- `sign_in_email_records_request_metadata` — Stores IP address and user agent.
-- `sign_in_email_propagates_database_errors` — Propagates persistence failures.
-
 ## Auth::Social - `handlers/auth/social.rs`
 
 `sign_in_social`
 
-- `sign_in_social_returns_authorization_url_without_redirect` — Returns the provider URL in JSON when `disableRedirect` is true.
-- `sign_in_social_redirects_to_provider` — Returns a redirect to the provider when redirection is enabled.
-- `sign_in_social_stores_oauth_transaction` — Stores state, provider ID, PKCE verifier, callback URL, and browser-binding hash.
-- `sign_in_social_creates_browser_binding_cookie` — Sets the OAuth binding cookie.
-- `sign_in_social_uses_custom_scopes` — Passes requested scopes to the provider.
-- `sign_in_social_uses_default_scopes` — Uses provider defaults when no custom scopes are provided.
-- `sign_in_social_rejects_invalid_request_origin` — Rejects a missing or invalid request origin.
-- `sign_in_social_rejects_disallowed_callback_url` — Rejects a disallowed application callback.
-- `sign_in_social_rejects_unknown_provider` — Returns `ProviderNotFound`.
 - `sign_in_social_rejects_missing_provider_client` — Returns `ProviderClientMissing`.
 - `sign_in_social_returns_error_when_authorization_url_fails` — Handles provider authorization URL generation errors.
 - `sign_in_social_returns_error_when_transaction_persistence_fails` — Handles database failures when storing the OAuth transaction.
 
 `callback`
 
-- `callback_rejects_missing_state` — Returns `InvalidCallbackUrl` when state is missing.
-- `callback_rejects_invalid_request_origin` — Rejects requests without a valid origin.
 - `callback_rejects_invalid_provider_callback_url` — Handles an invalid provider callback URL.
-- `callback_rejects_unknown_oauth_transaction` — Rejects an unknown state.
 - `callback_identifies_sign_in_flow` — Dispatches a sign-in transaction to the sign-in callback handler.
 - `callback_identifies_account_link_flow` — Dispatches a linking transaction to the account-link callback handler.
 - `callback_reads_browser_binding_cookie` — Passes the corresponding state-specific cookie to the selected flow.
@@ -62,20 +17,9 @@
 `handle_oauth_callback` *(tested through `callback`)*
 
 - `oauth_callback_rejects_missing_transaction` — Rejects an unknown transaction.
-- `oauth_callback_rejects_expired_transaction` — Rejects an expired transaction.
-- `oauth_callback_rejects_malformed_transaction` — Rejects invalid serialized transaction data.
-- `oauth_callback_rejects_provider_mismatch` — Rejects a transaction belonging to a different provider.
-- `oauth_callback_rejects_missing_browser_binding` — Rejects a missing binding token.
-- `oauth_callback_rejects_invalid_browser_binding` — Rejects a token whose hash doesn't match the transaction.
-- `oauth_callback_consumes_transaction` — Ensures the transaction is consumed before continuing.
 - `oauth_callback_rejects_already_consumed_transaction` — Rejects a transaction that can no longer be consumed.
 - `oauth_callback_rejects_expired_consumed_transaction` — Rejects a transaction that expires before consumption completes.
-- `oauth_callback_returns_provider_error` — Returns a bad-request response containing the provider error and description.
-- `oauth_callback_removes_binding_cookie_on_provider_error` — Clears the OAuth binding cookie.
-- `oauth_callback_rejects_missing_authorization_code` — Rejects a callback without a code.
 - `oauth_callback_rejects_missing_provider_client` — Returns `ProviderClientMissing`.
-- `oauth_callback_handles_token_exchange_failure` — Returns the expected `token_exchange_failed` response and clears the binding cookie.
-- `oauth_callback_handles_provider_user_info_failure` — Returns the expected `user_info_failed` response and clears the binding cookie.
 - `oauth_callback_signs_in_existing_provider_account` — Uses the existing provider account and its associated user.
 - `oauth_callback_rejects_existing_account_without_user` — Returns the `user_not_found` error.
 - `oauth_callback_updates_existing_account_tokens_when_enabled` — Updates stored provider tokens when `update_account_on_sign_in` is enabled.
@@ -503,18 +447,8 @@
 
 `update_user`
 
-- `update_user_updates_name` — Updates the authenticated user's display name.
-- `update_user_updates_image` — Updates the profile image.
-- `update_user_removes_image_when_null` — Explicitly sets the image to `None` when JSON contains `"image": null`.
-- `update_user_preserves_image_when_omitted` — Leaves the existing image unchanged when the field is omitted.
-- `update_user_updates_name_and_image_together` — Updates both fields in one request.
-- `update_user_rejects_empty_update` — Returns `NoFieldsToUpdate` when neither field is supplied.
-- `update_user_rejects_invalid_name` — Returns `InvalidName`.
-- `update_user_accepts_valid_name` — Accepts a name that passes the configured validation.
-- `update_user_rejects_missing_authenticated_session` — Rejects unauthenticated requests.
-- `update_user_rejects_missing_user` — Returns `UserNotFound` when the authenticated user's record cannot be found.
-- `update_user_returns_updated_user` — Returns the updated user in the response.
-- `update_user_propagates_database_errors` — Handles lookup and update errors.
+- `update_user_rejects_missing_user` — Returns `UserNotFound` when the authenticated user's record cannot be found. Outstanding: the public authentication middleware resolves the user before the handler, so the handler's second lookup cannot be made to observe a missing user with the available request-level fixtures.
+- `update_user_propagates_database_errors` — Handles lookup and update errors. Outstanding: the current test harness has no injectable database-operation mock; closing the shared pool causes authentication middleware to fail before the handler's database operation can be isolated.
 
 ## User::Delete - `handlers/user/delete.rs`
 
