@@ -84,25 +84,6 @@
 
 **Note:** The two callback implementation helpers are private. Test them through the public `callback` endpoint rather than exposing them solely to make tests possible.
 
-## Auth::SignOut - `handlers/auth/sign_out.rs`
-
-`sign_out`
-
-- `sign_out_consumes_current_session` — Consumes the session identified by the request cookie.
-- `sign_out_clears_session_cookie` — Always sets the removal session cookie.
-- `sign_out_succeeds_without_session_cookie` — Returns success when no session token is present.
-- `sign_out_succeeds_when_session_not_found` — Returns success when the token has no matching session.
-- `sign_out_succeeds_when_session_consumption_fails` — Treats consumption errors as no active session and still completes sign-out.
-- `sign_out_rejects_invalid_request_origin` — Rejects requests without a valid origin.
-- `sign_out_rejects_disallowed_callback_url` — Rejects a disallowed callback URL.
-- `sign_out_rejects_malformed_resolved_callback_url` — Returns `InvalidCallbackUrl` when the resolved URL cannot be parsed.
-- `sign_out_does_not_create_provider_logout_url_without_session` — Skips provider logout when there is no consumed session.
-- `sign_out_returns_provider_logout_url_without_redirect` — Returns the provider logout URL with `redirect: false` when `disableRedirect` is true.
-- `sign_out_redirects_to_provider_logout_url` — Adds the `Location` header when redirection is enabled.
-- `sign_out_passes_state_to_provider_logout` — Passes the supplied state to the provider logout flow.
-- `sign_out_returns_success_without_provider_logout_url` — Returns `url: null` and `redirect: null` when no provider logout URL is available.
-- `sign_out_returns_success_when_provider_logout_cannot_be_created` — Handles the optional provider-logout result without failing sign-out.
-
 ## Account::Info - `handlers/account/info.rs`
 
 `list_accounts`
@@ -500,18 +481,3 @@
 - `delete_user_callback_returns_json_without_callback_url` — Returns the success JSON response when no callback URL exists.
 - `delete_user_callback_clears_session_cookie_without_redirect` — Sets the removal cookie on the JSON response.
 - `delete_user_callback_propagates_database_errors` — Handles verification consumption and user deletion failures.
-
-## **Recommended additional request-deserialization tests**
-
-These are not individual handler business-logic tests, but they're worth including because the request structs consistently use `deny_unknown_fields`, custom field names, and optional values.
-
-- `request_deserialization_rejects_unknown_fields` — Unknown JSON properties are rejected.
-- `request_deserialization_uses_camel_case_fields` — Verifies fields such as `callbackURL`, `rememberMe`, and `disableRedirect`.
-- `request_deserialization_preserves_optional_callback_url` — Handles omitted and supplied callback URLs.
-- `request_deserialization_defaults_remember_me_for_sign_up` — Defaults to false.
-- `request_deserialization_defaults_remember_me_for_sign_in` — Defaults to true.
-- `request_deserialization_defaults_disable_redirect` — Defaults to false.
-- `request_deserialization_defaults_revoke_other_sessions` — Defaults to false.
-- `update_user_deserialization_distinguishes_omitted_image_from_null` — Preserves the distinction required by `Option<Option<String>>`.
-- `request_deserialization_accepts_optional_scopes` — Handles omitted and explicitly supplied scopes.
-- `request_deserialization_accepts_optional_password_reset_token` — Handles body and query token representations.

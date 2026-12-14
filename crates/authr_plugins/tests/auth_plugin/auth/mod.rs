@@ -1,11 +1,13 @@
-mod callback;
 mod sign_in_email;
 mod sign_in_social;
+mod sign_out;
 mod sign_up_email;
+mod callback;
 
 pub use callback::CALLBACK_PATH;
 pub use sign_in_email::{SIGN_IN_EMAIL_PATH, sign_in_email};
 pub use sign_in_social::{SIGN_IN_SOCIAL_PATH, sign_in_social};
+pub use sign_out::{SIGN_OUT_PATH, sign_out};
 pub use sign_up_email::{SIGN_UP_PATH, sign_up_email};
 
 // -------------------- Fixtures --------------------

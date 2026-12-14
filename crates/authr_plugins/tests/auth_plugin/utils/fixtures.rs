@@ -5,7 +5,7 @@ use authr_oauth::OAuthTransaction;
 use authr_plugins::{
     auth::{
         database::operations::AuthDatabaseOperations,
-        types::{User, Verification},
+        types::{Account, User, Verification},
     },
     common::SqlxPool,
 };
@@ -45,6 +45,27 @@ pub async fn seed_oauth_transaction(
         format!("oauth:{state}"),
         serde_json::to_string(&transaction)?,
         Utc::now() + Duration::minutes(5),
+    ))
+    .await?;
+
+    Ok(())
+}
+
+pub async fn seed_oidc_account(
+    pool: &AuthrPool<SqlxPool>,
+    user: &User,
+    provider_id: &str,
+) -> Result<(), Box<dyn Error + Send + Sync>> {
+    pool.create_account(Account::new_social(
+        user.id,
+        provider_id.to_owned(),
+        "provider-user".to_owned(),
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
     ))
     .await?;
 
