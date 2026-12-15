@@ -32,7 +32,6 @@ pub const VERIFY_EMAIL_PATH: &str = "/verify-email";
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct VerifyEmailQuery {
     pub token: String,
-
     #[serde(rename = "callbackURL")]
     pub callback_url: Option<String>,
 }
@@ -317,37 +316,41 @@ where
 
     // ----- Create Session if Enabled
     let session = if email_verification_cfg.auto_sign_in && !is_email_change {
-        if let Some(token) = extract_session_token(&req) {
-            if let Some(mut session) = store
-                .find_session_by_token(&token)
-                .await
-                .map_err(|_| VerifyEmailError::DatabaseError)?
-                && session.user_id == user.id
-                && session.expires_at > Utc::now()
-            {
-                session.token = token;
-                Some(session)
-            } else {
-                Some(
-                    store
-                        .create_session(
-                            Session::new(user.id, ip_address, user_agent),
-                            session_lifetime(plugin_cfg, true),
-                        )
-                        .await
-                        .map_err(|_| VerifyEmailError::DatabaseError)?,
-                )
+        match extract_session_token(&req) {
+            Some(token) => {
+                match store
+                    .find_session_by_token(&token)
+                    .await
+                    .map_err(|_| VerifyEmailError::DatabaseError)?
+                {
+                    Some(mut session) if session.expires_at > Utc::now() => {
+                        if session.user_id == user.id {
+                            session.token = token;
+                            Some(session)
+                        } else {
+                            None
+                        }
+                    }
+                    _ => Some(
+                        store
+                            .create_session(
+                                Session::new(user.id.clone(), ip_address, user_agent),
+                                session_lifetime(plugin_cfg, true),
+                            )
+                            .await
+                            .map_err(|_| VerifyEmailError::DatabaseError)?,
+                    ),
+                }
             }
-        } else {
-            Some(
+            None => Some(
                 store
                     .create_session(
-                        Session::new(user.id, ip_address, user_agent),
+                        Session::new(user.id.clone(), ip_address, user_agent),
                         session_lifetime(plugin_cfg, true),
                     )
                     .await
                     .map_err(|_| VerifyEmailError::DatabaseError)?,
-            )
+            ),
         }
     } else {
         None
