@@ -2,7 +2,10 @@ use std::error::Error;
 
 use authr_core::AuthrPool;
 use authr_plugins::{
-    auth::{database::operations::AuthDatabaseOperations, types::Account},
+    auth::{
+        database::operations::AuthDatabaseOperations, handlers::account::UNLINK_ACCOUNT_PATH,
+        types::Account,
+    },
     common::SqlxPool,
 };
 use serde_json::{Value, json};
@@ -12,16 +15,14 @@ use uniroute::{
 };
 
 use crate::{
-    common::{BACKEND_ORIGIN, TEST_EMAIL, authenticated_router, create_authr, create_pool},
-    utils::{fixtures::seed_user, log::init_tracing, with_auth},
+    common::{AuthrTestBuilder, BACKEND_ORIGIN, TEST_EMAIL, create_pool, operations::sign_up},
+    utils::{fixtures::seed_user, log::init_tracing},
 };
-
-const UNLINK_ACCOUNT_PATH: &str = "/api/unlink-account";
 
 async fn unlink_account(router: &Router, token: &str, body: Value) -> (StatusCode, Value) {
     // ----- Execute request
     let request = TestRequest::post()
-        .uri(format!("{BACKEND_ORIGIN}{UNLINK_ACCOUNT_PATH}"))
+        .uri(format!("{}{}", BACKEND_ORIGIN, UNLINK_ACCOUNT_PATH))
         .insert_header(("cookie", format!("authr_session={token}")))
         .set_json(body);
 
@@ -41,11 +42,13 @@ async fn unlink_account_deletes_owned_account() -> Result<(), Box<dyn Error + Se
     init_tracing();
 
     // ----- Setup
-    let (router, auth) = authenticated_router(with_auth(
-        create_authr(create_pool().await?, |_| {})?,
-        |_| {},
-    ))
-    .await?;
+    let router = AuthrTestBuilder::new(create_pool().await?)
+        .auth_plugin()
+        .build()
+        .await?;
+    let response = sign_up(&router).await?;
+    let token = response.token.unwrap();
+
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
     let user = pool.find_user_by_email(TEST_EMAIL).await?.unwrap();
     let account = Account::new_social(
@@ -63,12 +66,7 @@ async fn unlink_account_deletes_owned_account() -> Result<(), Box<dyn Error + Se
     pool.create_account(account).await?;
 
     // ----- Execute
-    let (status, body) = unlink_account(
-        &router,
-        auth.token.as_deref().unwrap(),
-        json!({"accountId": account_id}),
-    )
-    .await;
+    let (status, body) = unlink_account(&router, &token, json!({"accountId": account_id})).await;
 
     // ----- Verify
 
@@ -87,11 +85,13 @@ async fn unlink_account_returns_success_when_deleted() -> Result<(), Box<dyn Err
     init_tracing();
 
     // ----- Setup
-    let (router, auth) = authenticated_router(with_auth(
-        create_authr(create_pool().await?, |_| {})?,
-        |_| {},
-    ))
-    .await?;
+    let router = AuthrTestBuilder::new(create_pool().await?)
+        .auth_plugin()
+        .build()
+        .await?;
+    let response = sign_up(&router).await?;
+    let token = response.token.unwrap();
+
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
     let user = pool.find_user_by_email(TEST_EMAIL).await?.unwrap();
     let account = Account::new_social(
@@ -109,12 +109,7 @@ async fn unlink_account_returns_success_when_deleted() -> Result<(), Box<dyn Err
     pool.create_account(account).await?;
 
     // ----- Execute
-    let (status, body) = unlink_account(
-        &router,
-        auth.token.as_deref().unwrap(),
-        json!({"accountId": account_id}),
-    )
-    .await;
+    let (status, body) = unlink_account(&router, &token, json!({"accountId": account_id})).await;
 
     // ----- Verify
 
@@ -130,19 +125,16 @@ async fn unlink_account_rejects_unknown_account() -> Result<(), Box<dyn Error + 
     init_tracing();
 
     // ----- Setup
-    let (router, auth) = authenticated_router(with_auth(
-        create_authr(create_pool().await?, |_| {})?,
-        |_| {},
-    ))
-    .await?;
+    let router = AuthrTestBuilder::new(create_pool().await?)
+        .auth_plugin()
+        .build()
+        .await?;
+    let response = sign_up(&router).await?;
+    let token = response.token.unwrap();
 
     // ----- Execute
-    let (status, _) = unlink_account(
-        &router,
-        auth.token.as_deref().unwrap(),
-        json!({"accountId": "unknown-account"}),
-    )
-    .await;
+    let (status, _) =
+        unlink_account(&router, &token, json!({"accountId": "unknown-account"})).await;
 
     // ----- Verify
 
@@ -158,11 +150,13 @@ async fn unlink_account_rejects_account_owned_by_another_user()
     init_tracing();
 
     // ----- Setup
-    let (router, auth) = authenticated_router(with_auth(
-        create_authr(create_pool().await?, |_| {})?,
-        |_| {},
-    ))
-    .await?;
+    let router = AuthrTestBuilder::new(create_pool().await?)
+        .auth_plugin()
+        .build()
+        .await?;
+    let response = sign_up(&router).await?;
+    let token = response.token.unwrap();
+
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
     let other = seed_user(pool, "other@example.com").await;
     let account = Account::new_social(
@@ -180,12 +174,7 @@ async fn unlink_account_rejects_account_owned_by_another_user()
     pool.create_account(account).await?;
 
     // ----- Execute
-    let (status, _) = unlink_account(
-        &router,
-        auth.token.as_deref().unwrap(),
-        json!({"accountId": account_id}),
-    )
-    .await;
+    let (status, _) = unlink_account(&router, &token, json!({"accountId": account_id})).await;
 
     // ----- Verify
 
@@ -206,11 +195,13 @@ async fn unlink_account_rejects_unlinking_last_account_by_default()
     init_tracing();
 
     // ----- Setup
-    let (router, auth) = authenticated_router(with_auth(
-        create_authr(create_pool().await?, |_| {})?,
-        |_| {},
-    ))
-    .await?;
+    let router = AuthrTestBuilder::new(create_pool().await?)
+        .auth_plugin()
+        .build()
+        .await?;
+    let response = sign_up(&router).await?;
+    let token = response.token.unwrap();
+
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
     let user = pool
         .find_user_by_email(crate::common::TEST_EMAIL)
@@ -225,7 +216,7 @@ async fn unlink_account_rejects_unlinking_last_account_by_default()
     // ----- Execute
     let (status, _) = unlink_account(
         &router,
-        auth.token.as_deref().unwrap(),
+        &token,
         json!({"accountId": account.id.to_string()}),
     )
     .await;
@@ -251,13 +242,15 @@ async fn unlink_account_allows_unlinking_last_account_when_configured()
     init_tracing();
 
     // ----- Setup
-    let (router, auth) = authenticated_router(with_auth(
-        create_authr(create_pool().await?, |_| {})?,
-        |config| {
+    let router = AuthrTestBuilder::new(create_pool().await?)
+        .auth_plugin_with(|config| {
             config.security.account.allow_unlinking_all = true;
-        },
-    ))
-    .await?;
+        })
+        .build()
+        .await?;
+    let response = sign_up(&router).await?;
+    let token = response.token.unwrap();
+
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
     let user = pool
         .find_user_by_email(crate::common::TEST_EMAIL)
@@ -271,12 +264,7 @@ async fn unlink_account_allows_unlinking_last_account_when_configured()
     let account_id = account.id.to_string();
 
     // ----- Execute
-    let (status, body) = unlink_account(
-        &router,
-        auth.token.as_deref().unwrap(),
-        json!({"accountId": account_id}),
-    )
-    .await;
+    let (status, body) = unlink_account(&router, &token, json!({"accountId": account_id})).await;
 
     // ----- Verify
 
@@ -300,11 +288,13 @@ async fn unlink_account_allows_unlinking_when_multiple_accounts_exist()
     init_tracing();
 
     // ----- Setup
-    let (router, auth) = authenticated_router(with_auth(
-        create_authr(create_pool().await?, |_| {})?,
-        |_| {},
-    ))
-    .await?;
+    let router = AuthrTestBuilder::new(create_pool().await?)
+        .auth_plugin()
+        .build()
+        .await?;
+    let response = sign_up(&router).await?;
+    let token = response.token.unwrap();
+
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
     let user = pool
         .find_user_by_email(crate::common::TEST_EMAIL)
@@ -331,12 +321,7 @@ async fn unlink_account_allows_unlinking_when_multiple_accounts_exist()
     );
 
     // ----- Execute
-    let (status, body) = unlink_account(
-        &router,
-        auth.token.as_deref().unwrap(),
-        json!({"accountId": account_id}),
-    )
-    .await;
+    let (status, body) = unlink_account(&router, &token, json!({"accountId": account_id})).await;
 
     // ----- Verify
 

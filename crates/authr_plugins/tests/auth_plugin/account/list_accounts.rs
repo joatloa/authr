@@ -3,8 +3,8 @@ use std::error::Error;
 use authr_core::AuthrPool;
 use authr_plugins::{
     auth::{
-        database::operations::AuthDatabaseOperations,
-        types::{Account, Session, User},
+        database::operations::AuthDatabaseOperations, handlers::account::LIST_ACCOUNTS_PATH,
+        types::Account,
     },
     common::SqlxPool,
 };
@@ -15,36 +15,14 @@ use uniroute::{
 };
 
 use crate::{
-    common::{BACKEND_ORIGIN, create_authr, create_pool},
-    utils::{log::init_tracing, with_auth},
+    common::{AuthrTestBuilder, BACKEND_ORIGIN, TEST_EMAIL, create_pool, operations::sign_up},
+    utils::log::init_tracing,
 };
-
-const LIST_ACCOUNTS_PATH: &str = "/api/list-accounts";
-
-async fn router_with_authenticated_user() -> Result<(Router, String), Box<dyn Error + Send + Sync>>
-{
-    let router = with_auth(create_authr(create_pool().await?, |_| {})?, |_| {})
-        .build()
-        .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
-    let user = pool
-        .create_user(User::new(
-            "List Accounts User".to_owned(),
-            "list-accounts@example.com".to_owned(),
-            true,
-            None,
-        ))
-        .await?;
-    let session = pool
-        .create_session(Session::new(user.id, None, None), chrono::Duration::days(1))
-        .await?;
-    Ok((router, session.token))
-}
 
 async fn list_accounts(router: &Router, token: &str) -> (StatusCode, Value) {
     // ----- Execute request
     let request = TestRequest::get()
-        .uri(format!("{BACKEND_ORIGIN}{LIST_ACCOUNTS_PATH}"))
+        .uri(format!("{}{}", BACKEND_ORIGIN, LIST_ACCOUNTS_PATH))
         .insert_header(("cookie", format!("authr_session={token}")));
 
     let response = call_service(router, request).await.unwrap();
@@ -64,12 +42,15 @@ async fn list_accounts_returns_accounts_for_authenticated_user()
     init_tracing();
 
     // ----- Setup
-    let (router, token) = router_with_authenticated_user().await?;
+    let router = AuthrTestBuilder::new(create_pool().await?)
+        .auth_plugin()
+        .build()
+        .await?;
+    let response = sign_up(&router).await?;
+    let token = response.token.unwrap();
+
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
-    let user = pool
-        .find_user_by_email("list-accounts@example.com")
-        .await?
-        .unwrap();
+    let user = pool.find_user_by_email(TEST_EMAIL).await?.unwrap();
     pool.create_account(Account::new_social(
         user.id,
         "test".to_owned(),
@@ -107,7 +88,12 @@ async fn list_accounts_returns_empty_list_when_no_accounts_exist()
     init_tracing();
 
     // ----- Setup
-    let (router, token) = router_with_authenticated_user().await?;
+    let router = AuthrTestBuilder::new(create_pool().await?)
+        .auth_plugin()
+        .build()
+        .await?;
+    let response = sign_up(&router).await?;
+    let token = response.token.unwrap();
 
     // ----- Execute
     let (status, body) = list_accounts(&router, &token).await;
@@ -126,12 +112,15 @@ async fn list_accounts_maps_account_fields() -> Result<(), Box<dyn Error + Send 
     init_tracing();
 
     // ----- Setup
-    let (router, token) = router_with_authenticated_user().await?;
+    let router = AuthrTestBuilder::new(create_pool().await?)
+        .auth_plugin()
+        .build()
+        .await?;
+    let response = sign_up(&router).await?;
+    let token = response.token.unwrap();
+
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
-    let user = pool
-        .find_user_by_email("list-accounts@example.com")
-        .await?
-        .unwrap();
+    let user = pool.find_user_by_email(TEST_EMAIL).await?.unwrap();
     let account = Account::new_social(
         user.id,
         "test".to_owned(),
@@ -169,12 +158,15 @@ async fn list_accounts_parses_scopes() -> Result<(), Box<dyn Error + Send + Sync
     init_tracing();
 
     // ----- Setup
-    let (router, token) = router_with_authenticated_user().await?;
+    let router = AuthrTestBuilder::new(create_pool().await?)
+        .auth_plugin()
+        .build()
+        .await?;
+    let response = sign_up(&router).await?;
+    let token = response.token.unwrap();
+
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
-    let user = pool
-        .find_user_by_email("list-accounts@example.com")
-        .await?
-        .unwrap();
+    let user = pool.find_user_by_email(TEST_EMAIL).await?.unwrap();
     pool.create_account(Account::new_social(
         user.id,
         "test".to_owned(),
@@ -183,8 +175,8 @@ async fn list_accounts_parses_scopes() -> Result<(), Box<dyn Error + Send + Sync
         None,
         None,
         None,
-        Some("openid email profile".to_owned()),
         None,
+        Some("openid email profile".to_owned()),
     ))
     .await?;
 
@@ -209,12 +201,15 @@ async fn list_accounts_returns_null_scopes_when_absent() -> Result<(), Box<dyn E
     init_tracing();
 
     // ----- Setup
-    let (router, token) = router_with_authenticated_user().await?;
+    let router = AuthrTestBuilder::new(create_pool().await?)
+        .auth_plugin()
+        .build()
+        .await?;
+    let response = sign_up(&router).await?;
+    let token = response.token.unwrap();
+
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
-    let user = pool
-        .find_user_by_email("list-accounts@example.com")
-        .await?
-        .unwrap();
+    let user = pool.find_user_by_email(TEST_EMAIL).await?.unwrap();
     pool.create_account(Account::new_social(
         user.id,
         "test".to_owned(),
@@ -246,7 +241,8 @@ async fn list_accounts_rejects_missing_authenticated_session()
     init_tracing();
 
     // ----- Setup
-    let router = with_auth(create_authr(create_pool().await?, |_| {})?, |_| {})
+    let router = AuthrTestBuilder::new(create_pool().await?)
+        .auth_plugin()
         .build()
         .await?;
 

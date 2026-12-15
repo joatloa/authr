@@ -3,7 +3,9 @@ use std::error::Error;
 use authr_core::AuthrPool;
 use authr_oauth::SocialProviders;
 use authr_plugins::{
-    auth::{database::operations::AuthDatabaseOperations, types::User},
+    auth::{
+        database::operations::AuthDatabaseOperations, handlers::auth::SIGN_OUT_PATH, types::User,
+    },
     common::SqlxPool,
 };
 use serde_json::{Value, json};
@@ -14,16 +16,11 @@ use uniroute::{
 
 use crate::{
     common::{
-        BACKEND_ORIGIN, FRONTEND_ORIGIN, TEST_EMAIL, authenticated_router, create_authr,
-        create_pool,
+        AuthrTestBuilder, BACKEND_ORIGIN, FRONTEND_ORIGIN, TEST_EMAIL, create_pool,
+        operations::sign_up,
     },
-    utils::{
-        fixtures::seed_oidc_account, log::init_tracing, oidc::MockOidc, requests::set_cookie,
-        with_auth,
-    },
+    utils::{fixtures::seed_oidc_account, log::init_tracing, oidc::MockOidc, requests::set_cookie},
 };
-
-pub const SIGN_OUT_PATH: &str = "/api/sign-out";
 
 pub async fn sign_out(
     router: &Router,
@@ -32,7 +29,7 @@ pub async fn sign_out(
 ) -> (StatusCode, HeaderMap, Value) {
     // ----- Execute request
     let mut request = TestRequest::post()
-        .uri(format!("{BACKEND_ORIGIN}{SIGN_OUT_PATH}"))
+        .uri(format!("{}{}", BACKEND_ORIGIN, SIGN_OUT_PATH))
         .insert_header(("origin", FRONTEND_ORIGIN))
         .set_json(body);
 
@@ -57,13 +54,13 @@ async fn sign_out_consumes_current_session() -> Result<(), Box<dyn Error + Send 
     init_tracing();
 
     // ----- Setup
-    let (router, response) = authenticated_router(with_auth(
-        create_authr(create_pool().await?, |_| {})?,
-        |_| {},
-    ))
-    .await?;
+    let router = AuthrTestBuilder::new(create_pool().await?)
+        .auth_plugin()
+        .build()
+        .await?;
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
 
+    let response = sign_up(&router).await?;
     let token = response.token.unwrap();
 
     // ----- Execute
@@ -85,12 +82,12 @@ async fn sign_out_clears_session_cookie() -> Result<(), Box<dyn Error + Send + S
     init_tracing();
 
     // ----- Setup
-    let (router, response) = authenticated_router(with_auth(
-        create_authr(create_pool().await?, |_| {})?,
-        |_| {},
-    ))
-    .await?;
+    let router = AuthrTestBuilder::new(create_pool().await?)
+        .auth_plugin()
+        .build()
+        .await?;
 
+    let response = sign_up(&router).await?;
     let token = response.token.unwrap();
 
     // ----- Execute
@@ -114,7 +111,8 @@ async fn sign_out_succeeds_without_session_cookie() -> Result<(), Box<dyn Error 
     init_tracing();
 
     // ----- Setup
-    let router = with_auth(create_authr(create_pool().await?, |_| {})?, |_| {})
+    let router = AuthrTestBuilder::new(create_pool().await?)
+        .auth_plugin()
         .build()
         .await?;
 
@@ -140,7 +138,8 @@ async fn sign_out_succeeds_when_session_not_found() -> Result<(), Box<dyn Error 
     init_tracing();
 
     // ----- Setup
-    let router = with_auth(create_authr(create_pool().await?, |_| {})?, |_| {})
+    let router = AuthrTestBuilder::new(create_pool().await?)
+        .auth_plugin()
         .build()
         .await?;
 
@@ -164,13 +163,13 @@ async fn sign_out_succeeds_when_session_consumption_fails()
     init_tracing();
 
     // ----- Setup
-    let (router, response) = authenticated_router(with_auth(
-        create_authr(create_pool().await?, |_| {})?,
-        |_| {},
-    ))
-    .await?;
+    let router = AuthrTestBuilder::new(create_pool().await?)
+        .auth_plugin()
+        .build()
+        .await?;
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
 
+    let response = sign_up(&router).await?;
     let token = response.token.unwrap();
 
     pool.pool().close().await;
@@ -195,7 +194,8 @@ async fn sign_out_rejects_invalid_request_origin() -> Result<(), Box<dyn Error +
     init_tracing();
 
     // ----- Setup
-    let router = with_auth(create_authr(create_pool().await?, |_| {})?, |_| {})
+    let router = AuthrTestBuilder::new(create_pool().await?)
+        .auth_plugin()
         .build()
         .await?;
 
@@ -219,7 +219,8 @@ async fn sign_out_rejects_disallowed_callback_url() -> Result<(), Box<dyn Error 
     init_tracing();
 
     // ----- Setup
-    let router = with_auth(create_authr(create_pool().await?, |_| {})?, |_| {})
+    let router = AuthrTestBuilder::new(create_pool().await?)
+        .auth_plugin()
         .build()
         .await?;
 
@@ -246,7 +247,8 @@ async fn sign_out_rejects_malformed_resolved_callback_url()
     init_tracing();
 
     // ----- Setup
-    let router = with_auth(create_authr(create_pool().await?, |_| {})?, |_| {})
+    let router = AuthrTestBuilder::new(create_pool().await?)
+        .auth_plugin()
         .build()
         .await?;
 
@@ -276,11 +278,12 @@ async fn sign_out_does_not_create_provider_logout_url_without_session()
 
     // ----- Setup
     let oidc = MockOidc::new().await;
-    let router = with_auth(create_authr(create_pool().await?, |_| {})?, |config| {
-        config.social_providers = SocialProviders::new([oidc.provider()]);
-    })
-    .build()
-    .await?;
+    let router = AuthrTestBuilder::new(create_pool().await?)
+        .auth_plugin_with(|config| {
+            config.social_providers = SocialProviders::new([oidc.provider()]);
+        })
+        .build()
+        .await?;
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
 
     let user = User::new("Test User".to_owned(), TEST_EMAIL.to_owned(), false, None);
@@ -309,15 +312,15 @@ async fn sign_out_returns_provider_logout_url_without_redirect()
 
     // ----- Setup
     let oidc = MockOidc::new().await;
-    let (router, response) = authenticated_router(with_auth(
-        create_authr(create_pool().await?, |_| {})?,
-        |config| {
+    let router = AuthrTestBuilder::new(create_pool().await?)
+        .auth_plugin_with(|config| {
             config.social_providers = SocialProviders::new([oidc.provider()]);
-        },
-    ))
-    .await?;
+        })
+        .build()
+        .await?;
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
 
+    let response = sign_up(&router).await?;
     let user = pool.find_user_by_email(TEST_EMAIL).await?.unwrap();
     seed_oidc_account(&pool, &user, "test-oidc").await?;
 
@@ -346,15 +349,15 @@ async fn sign_out_redirects_to_provider_logout_url() -> Result<(), Box<dyn Error
 
     // ----- Setup
     let oidc = MockOidc::new().await;
-    let (router, response) = authenticated_router(with_auth(
-        create_authr(create_pool().await?, |_| {})?,
-        |config| {
+    let router = AuthrTestBuilder::new(create_pool().await?)
+        .auth_plugin_with(|config| {
             config.social_providers = SocialProviders::new([oidc.provider()]);
-        },
-    ))
-    .await?;
+        })
+        .build()
+        .await?;
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
 
+    let response = sign_up(&router).await?;
     let user = pool.find_user_by_email(TEST_EMAIL).await?.unwrap();
     seed_oidc_account(&pool, &user, "test-oidc").await?;
 
@@ -386,15 +389,15 @@ async fn sign_out_passes_state_to_provider_logout() -> Result<(), Box<dyn Error 
 
     // ----- Setup
     let oidc = MockOidc::new().await;
-    let (router, response) = authenticated_router(with_auth(
-        create_authr(create_pool().await?, |_| {})?,
-        |config| {
+    let router = AuthrTestBuilder::new(create_pool().await?)
+        .auth_plugin_with(|config| {
             config.social_providers = SocialProviders::new([oidc.provider()]);
-        },
-    ))
-    .await?;
+        })
+        .build()
+        .await?;
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
 
+    let response = sign_up(&router).await?;
     let user = pool.find_user_by_email(TEST_EMAIL).await?.unwrap();
     seed_oidc_account(&pool, &user, "test-oidc").await?;
 
@@ -430,12 +433,12 @@ async fn sign_out_returns_success_without_provider_logout_url()
     init_tracing();
 
     // ----- Setup
-    let (router, response) = authenticated_router(with_auth(
-        create_authr(create_pool().await?, |_| {})?,
-        |_| {},
-    ))
-    .await?;
+    let router = AuthrTestBuilder::new(create_pool().await?)
+        .auth_plugin()
+        .build()
+        .await?;
 
+    let response = sign_up(&router).await?;
     let token = response.token.unwrap();
 
     // ----- Execute
@@ -460,15 +463,15 @@ async fn sign_out_returns_success_when_provider_logout_cannot_be_created()
 
     // ----- Setup
     let oidc = MockOidc::without_end_session_endpoint().await;
-    let (router, response) = authenticated_router(with_auth(
-        create_authr(create_pool().await?, |_| {})?,
-        |config| {
+    let router = AuthrTestBuilder::new(create_pool().await?)
+        .auth_plugin_with(|config| {
             config.social_providers = SocialProviders::new([oidc.provider()]);
-        },
-    ))
-    .await?;
+        })
+        .build()
+        .await?;
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
 
+    let response = sign_up(&router).await?;
     let user = pool.find_user_by_email(TEST_EMAIL).await?.unwrap();
     seed_oidc_account(&pool, &user, "test-oidc").await?;
 

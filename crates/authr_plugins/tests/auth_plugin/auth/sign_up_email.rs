@@ -1,7 +1,10 @@
 use std::{error::Error, sync::Arc};
 
 use authr_core::AuthrPool;
-use authr_plugins::{auth::database::operations::AuthDatabaseOperations, common::SqlxPool};
+use authr_plugins::{
+    auth::{database::operations::AuthDatabaseOperations, handlers::auth::SIGN_UP_EMAIL_PATH},
+    common::SqlxPool,
+};
 use chrono::{Duration, Utc};
 use serde_json::{Value, json};
 use uniroute::{
@@ -12,7 +15,7 @@ use uniroute::{
 use crate::{
     auth::verification_config,
     common::{
-        BACKEND_ORIGIN, FRONTEND_ORIGIN, TEST_EMAIL, TEST_NAME, TEST_PASSWORD, create_authr,
+        AuthrTestBuilder, BACKEND_ORIGIN, FRONTEND_ORIGIN, TEST_EMAIL, TEST_NAME, TEST_PASSWORD,
         create_pool,
     },
     utils::{
@@ -21,16 +24,13 @@ use crate::{
         log::init_tracing,
         pool::{account_count, email_verification_count, session_count, user_count},
         requests::{error_message, set_cookie},
-        with_auth,
     },
 };
-
-pub const SIGN_UP_PATH: &str = "/api/sign-up/email";
 
 pub async fn sign_up_email(router: &Router, body: Value) -> (StatusCode, HeaderMap, Value) {
     // ----- Execute request
     let request = TestRequest::post()
-        .uri(format!("{BACKEND_ORIGIN}{SIGN_UP_PATH}"))
+        .uri(format!("{}{}", BACKEND_ORIGIN, SIGN_UP_EMAIL_PATH))
         .insert_header(("origin", FRONTEND_ORIGIN))
         .set_json(body);
 
@@ -52,7 +52,8 @@ async fn sign_up_email_creates_user_and_credential_account()
     init_tracing();
 
     // ----- Setup
-    let router = with_auth(create_authr(create_pool().await?, |_| {})?, |_| {})
+    let router = AuthrTestBuilder::new(create_pool().await?)
+        .auth_plugin()
         .build()
         .await?;
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
@@ -108,7 +109,8 @@ async fn sign_up_email_normalizes_email() -> Result<(), Box<dyn Error + Send + S
     init_tracing();
 
     // ----- Setup
-    let router = with_auth(create_authr(create_pool().await?, |_| {})?, |_| {})
+    let router = AuthrTestBuilder::new(create_pool().await?)
+        .auth_plugin()
         .build()
         .await?;
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
@@ -145,7 +147,8 @@ async fn sign_up_email_trims_name() -> Result<(), Box<dyn Error + Send + Sync>> 
     init_tracing();
 
     // ----- Setup
-    let router = with_auth(create_authr(create_pool().await?, |_| {})?, |_| {})
+    let router = AuthrTestBuilder::new(create_pool().await?)
+        .auth_plugin()
         .build()
         .await?;
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
@@ -182,7 +185,8 @@ async fn sign_up_email_preserves_optional_image() -> Result<(), Box<dyn Error + 
     init_tracing();
 
     // ----- Setup
-    let router = with_auth(create_authr(create_pool().await?, |_| {})?, |_| {})
+    let router = AuthrTestBuilder::new(create_pool().await?)
+        .auth_plugin()
         .build()
         .await?;
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
@@ -226,11 +230,12 @@ async fn sign_up_email_rejects_when_email_password_auth_disabled()
     init_tracing();
 
     // ----- Setup
-    let router = with_auth(create_authr(create_pool().await?, |_| {})?, |config| {
-        config.authentication.email_and_password.enabled = false;
-    })
-    .build()
-    .await?;
+    let router = AuthrTestBuilder::new(create_pool().await?)
+        .auth_plugin_with(|config| {
+            config.authentication.email_and_password.enabled = false;
+        })
+        .build()
+        .await?;
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
 
     // ----- Execute
@@ -261,11 +266,12 @@ async fn sign_up_email_rejects_when_sign_up_disabled() -> Result<(), Box<dyn Err
     init_tracing();
 
     // ----- Setup
-    let router = with_auth(create_authr(create_pool().await?, |_| {})?, |config| {
-        config.authentication.email_and_password.disable_sign_up = true;
-    })
-    .build()
-    .await?;
+    let router = AuthrTestBuilder::new(create_pool().await?)
+        .auth_plugin_with(|config| {
+            config.authentication.email_and_password.disable_sign_up = true;
+        })
+        .build()
+        .await?;
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
 
     // ----- Execute
@@ -297,14 +303,15 @@ async fn sign_up_email_rejects_invalid_request_origin() -> Result<(), Box<dyn Er
     init_tracing();
 
     // ----- Setup
-    let router = with_auth(create_authr(create_pool().await?, |_| {})?, |_| {})
+    let router = AuthrTestBuilder::new(create_pool().await?)
+        .auth_plugin()
         .build()
         .await?;
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
 
     // ----- Execute
     let request = TestRequest::post()
-        .uri(format!("{BACKEND_ORIGIN}{SIGN_UP_PATH}"))
+        .uri(format!("{BACKEND_ORIGIN}{SIGN_UP_EMAIL_PATH}"))
         .insert_header(("origin", "https://evil.example"))
         .set_json(json!({
             "email": TEST_EMAIL,
@@ -330,7 +337,8 @@ async fn sign_up_email_rejects_disallowed_callback_url() -> Result<(), Box<dyn E
     init_tracing();
 
     // ----- Setup
-    let router = with_auth(create_authr(create_pool().await?, |_| {})?, |_| {})
+    let router = AuthrTestBuilder::new(create_pool().await?)
+        .auth_plugin()
         .build()
         .await?;
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
@@ -364,7 +372,8 @@ async fn sign_up_email_rejects_invalid_email() -> Result<(), Box<dyn Error + Sen
     init_tracing();
 
     // ----- Setup
-    let router = with_auth(create_authr(create_pool().await?, |_| {})?, |_| {})
+    let router = AuthrTestBuilder::new(create_pool().await?)
+        .auth_plugin()
         .build()
         .await?;
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
@@ -397,7 +406,8 @@ async fn sign_up_email_rejects_invalid_password() -> Result<(), Box<dyn Error + 
     init_tracing();
 
     // ----- Setup
-    let router = with_auth(create_authr(create_pool().await?, |_| {})?, |_| {})
+    let router = AuthrTestBuilder::new(create_pool().await?)
+        .auth_plugin()
         .build()
         .await?;
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
@@ -430,7 +440,8 @@ async fn sign_up_email_rejects_invalid_name() -> Result<(), Box<dyn Error + Send
     init_tracing();
 
     // ----- Setup
-    let router = with_auth(create_authr(create_pool().await?, |_| {})?, |_| {})
+    let router = AuthrTestBuilder::new(create_pool().await?)
+        .auth_plugin()
         .build()
         .await?;
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
@@ -466,7 +477,8 @@ async fn sign_up_email_returns_user_already_exists_for_duplicate_email()
     init_tracing();
 
     // ----- Setup
-    let router = with_auth(create_authr(create_pool().await?, |_| {})?, |_| {})
+    let router = AuthrTestBuilder::new(create_pool().await?)
+        .auth_plugin()
         .build()
         .await?;
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
@@ -505,11 +517,12 @@ async fn sign_up_email_returns_generic_response_for_duplicate_email()
     init_tracing();
 
     // ----- Setup
-    let router = with_auth(create_authr(create_pool().await?, |_| {})?, |config| {
-        config.authentication.email_and_password.auto_sign_in = false;
-    })
-    .build()
-    .await?;
+    let router = AuthrTestBuilder::new(create_pool().await?)
+        .auth_plugin_with(|config| {
+            config.authentication.email_and_password.auto_sign_in = false;
+        })
+        .build()
+        .await?;
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
 
     // ----- Execute
@@ -545,11 +558,12 @@ async fn sign_up_email_hashes_password_for_duplicate_email_response()
     init_tracing();
 
     // ----- Setup
-    let router = with_auth(create_authr(create_pool().await?, |_| {})?, |config| {
-        config.authentication.email_and_password.auto_sign_in = false;
-    })
-    .build()
-    .await?;
+    let router = AuthrTestBuilder::new(create_pool().await?)
+        .auth_plugin_with(|config| {
+            config.authentication.email_and_password.auto_sign_in = false;
+        })
+        .build()
+        .await?;
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
 
     seed_user(&pool, TEST_EMAIL).await;
@@ -607,16 +621,17 @@ async fn sign_up_email_requires_verification_sender_when_sending_verification()
     init_tracing();
 
     // ----- Setup
-    let router = with_auth(create_authr(create_pool().await?, |_| {})?, |config| {
-        config
-            .authentication
-            .email_and_password
-            .require_email_verification = true;
-        config.authentication.email_verification.enabled = true;
-        config.authentication.email_verification.send_on_sign_up = true;
-    })
-    .build()
-    .await?;
+    let router = AuthrTestBuilder::new(create_pool().await?)
+        .auth_plugin_with(|config| {
+            config
+                .authentication
+                .email_and_password
+                .require_email_verification = true;
+            config.authentication.email_verification.enabled = true;
+            config.authentication.email_verification.send_on_sign_up = true;
+        })
+        .build()
+        .await?;
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
 
     // ----- Execute
@@ -654,12 +669,10 @@ async fn sign_up_email_creates_verification_when_required()
     let sender = Arc::new(MockEmailVerificationSender::new());
     let sender_config = sender.clone();
 
-    let router = with_auth(
-        create_authr(create_pool().await?, |_| {})?,
-        verification_config(Some(sender_config), true),
-    )
-    .build()
-    .await?;
+    let router = AuthrTestBuilder::new(create_pool().await?)
+        .auth_plugin_with(verification_config(Some(sender_config), true))
+        .build()
+        .await?;
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
 
     // ----- Execute
@@ -703,12 +716,10 @@ async fn sign_up_email_does_not_send_verification_when_disabled()
     let sender = Arc::new(MockEmailVerificationSender::new());
     let sender_config = sender.clone();
 
-    let router = with_auth(
-        create_authr(create_pool().await?, |_| {})?,
-        verification_config(Some(sender_config), false),
-    )
-    .build()
-    .await?;
+    let router = AuthrTestBuilder::new(create_pool().await?)
+        .auth_plugin_with(verification_config(Some(sender_config), false))
+        .build()
+        .await?;
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
 
     // ----- Execute
@@ -746,12 +757,10 @@ async fn sign_up_email_removes_verification_when_email_delivery_fails()
     let sender = Arc::new(MockEmailVerificationSender::failing());
     let sender_config = sender.clone();
 
-    let router = with_auth(
-        create_authr(create_pool().await?, |_| {})?,
-        verification_config(Some(sender_config), true),
-    )
-    .build()
-    .await?;
+    let router = AuthrTestBuilder::new(create_pool().await?)
+        .auth_plugin_with(verification_config(Some(sender_config), true))
+        .build()
+        .await?;
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
 
     // ----- Execute
@@ -789,12 +798,10 @@ async fn sign_up_email_returns_delivery_error_when_email_fails()
     // ----- Setup
     let sender = Arc::new(MockEmailVerificationSender::failing());
 
-    let router = with_auth(
-        create_authr(create_pool().await?, |_| {})?,
-        verification_config(Some(sender.clone()), true),
-    )
-    .build()
-    .await?;
+    let router = AuthrTestBuilder::new(create_pool().await?)
+        .auth_plugin_with(verification_config(Some(sender.clone()), true))
+        .build()
+        .await?;
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
 
     // ----- Execute
@@ -831,12 +838,10 @@ async fn sign_up_email_does_not_create_session_when_verification_required()
     // ----- Setup
     let sender = Arc::new(MockEmailVerificationSender::new());
 
-    let router = with_auth(
-        create_authr(create_pool().await?, |_| {})?,
-        verification_config(Some(sender), false),
-    )
-    .build()
-    .await?;
+    let router = AuthrTestBuilder::new(create_pool().await?)
+        .auth_plugin_with(verification_config(Some(sender), false))
+        .build()
+        .await?;
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
 
     // ----- Execute
@@ -871,11 +876,12 @@ async fn sign_up_email_does_not_create_session_when_auto_sign_in_disabled()
     init_tracing();
 
     // ----- Setup
-    let router = with_auth(create_authr(create_pool().await?, |_| {})?, |config| {
-        config.authentication.email_and_password.auto_sign_in = false;
-    })
-    .build()
-    .await?;
+    let router = AuthrTestBuilder::new(create_pool().await?)
+        .auth_plugin_with(|config| {
+            config.authentication.email_and_password.auto_sign_in = false;
+        })
+        .build()
+        .await?;
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
 
     // ----- Execute
@@ -910,7 +916,8 @@ async fn sign_up_email_creates_session_when_auto_sign_in_enabled()
     init_tracing();
 
     // ----- Setup
-    let router = with_auth(create_authr(create_pool().await?, |_| {})?, |_| {})
+    let router = AuthrTestBuilder::new(create_pool().await?)
+        .auth_plugin()
         .build()
         .await?;
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
@@ -951,11 +958,12 @@ async fn sign_up_email_uses_remember_me_session_lifetime()
     init_tracing();
 
     // ----- Setup
-    let router = with_auth(create_authr(create_pool().await?, |_| {})?, |config| {
-        config.security.session.expires_in = Duration::days(30);
-    })
-    .build()
-    .await?;
+    let router = AuthrTestBuilder::new(create_pool().await?)
+        .auth_plugin_with(|config| {
+            config.security.session.expires_in = Duration::days(30);
+        })
+        .build()
+        .await?;
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
 
     // ----- Execute
@@ -988,11 +996,12 @@ async fn sign_up_email_uses_default_session_lifetime() -> Result<(), Box<dyn Err
     init_tracing();
 
     // ----- Setup
-    let router = with_auth(create_authr(create_pool().await?, |_| {})?, |config| {
-        config.security.session.expires_in = Duration::days(30);
-    })
-    .build()
-    .await?;
+    let router = AuthrTestBuilder::new(create_pool().await?)
+        .auth_plugin_with(|config| {
+            config.security.session.expires_in = Duration::days(30);
+        })
+        .build()
+        .await?;
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
 
     // ----- Execute
@@ -1050,7 +1059,8 @@ async fn sign_up_email_returns_session_token_and_cookie() -> Result<(), Box<dyn 
     init_tracing();
 
     // ----- Setup
-    let router = with_auth(create_authr(create_pool().await?, |_| {})?, |_| {})
+    let router = AuthrTestBuilder::new(create_pool().await?)
+        .auth_plugin()
         .build()
         .await?;
 
@@ -1088,14 +1098,15 @@ async fn sign_up_email_records_request_metadata() -> Result<(), Box<dyn Error + 
     init_tracing();
 
     // ----- Setup
-    let router = with_auth(create_authr(create_pool().await?, |_| {})?, |_| {})
+    let router = AuthrTestBuilder::new(create_pool().await?)
+        .auth_plugin()
         .build()
         .await?;
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
 
     // ----- Execute
     let request = TestRequest::post()
-        .uri(format!("{BACKEND_ORIGIN}{SIGN_UP_PATH}"))
+        .uri(format!("{BACKEND_ORIGIN}{SIGN_UP_EMAIL_PATH}"))
         .insert_header(("origin", FRONTEND_ORIGIN))
         .insert_header(("user-agent", "Authr Test Agent"))
         .set_json(json!({
@@ -1135,7 +1146,8 @@ async fn sign_up_email_propagates_database_errors() -> Result<(), Box<dyn Error 
     init_tracing();
 
     // ----- Setup
-    let router = with_auth(create_authr(create_pool().await?, |_| {})?, |_| {})
+    let router = AuthrTestBuilder::new(create_pool().await?)
+        .auth_plugin()
         .build()
         .await?;
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();

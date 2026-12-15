@@ -1,7 +1,10 @@
 use std::error::Error;
 
 use authr_core::AuthrPool;
-use authr_plugins::{auth::database::operations::AuthDatabaseOperations, common::SqlxPool};
+use authr_plugins::{
+    auth::{database::operations::AuthDatabaseOperations, handlers::user::UPDATE_USER_PATH},
+    common::SqlxPool,
+};
 use serde_json::{Value, json};
 use uniroute::{
     Router, StatusCode,
@@ -9,16 +12,14 @@ use uniroute::{
 };
 
 use crate::{
-    common::{BACKEND_ORIGIN, TEST_EMAIL, authenticated_router, create_authr, create_pool},
-    utils::{log::init_tracing, with_auth},
+    common::{AuthrTestBuilder, BACKEND_ORIGIN, TEST_EMAIL, create_pool, operations::sign_up},
+    utils::log::init_tracing,
 };
-
-const UPDATE_USER_PATH: &str = "/api/update-user";
 
 async fn update_user(router: &Router, token: &str, body: Value) -> (StatusCode, Value) {
     // ----- Execute request
     let request = TestRequest::patch()
-        .uri(format!("{BACKEND_ORIGIN}{UPDATE_USER_PATH}"))
+        .uri(format!("{}{}", BACKEND_ORIGIN, UPDATE_USER_PATH))
         .insert_header(("cookie", format!("authr_session={token}")))
         .set_json(body);
 
@@ -38,14 +39,13 @@ async fn update_user_updates_name() -> Result<(), Box<dyn Error + Send + Sync>> 
     init_tracing();
 
     // ----- Setup
-    let (router, response) = authenticated_router(with_auth(
-        create_authr(create_pool().await?, |_| {})?,
-        |_| {},
-    ))
-    .await?;
+    let router = AuthrTestBuilder::new(create_pool().await?)
+        .auth_plugin()
+        .build()
+        .await?;
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
 
-    let token = response.token.unwrap();
+    let token = sign_up(&router).await?.token.unwrap();
 
     // ----- Execute
     let (status, body) = update_user(&router, &token, json!({"name": "Updated User"})).await;
@@ -68,14 +68,13 @@ async fn update_user_updates_image() -> Result<(), Box<dyn Error + Send + Sync>>
     init_tracing();
 
     // ----- Setup
-    let (router, response) = authenticated_router(with_auth(
-        create_authr(create_pool().await?, |_| {})?,
-        |_| {},
-    ))
-    .await?;
+    let router = AuthrTestBuilder::new(create_pool().await?)
+        .auth_plugin()
+        .build()
+        .await?;
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
 
-    let token = response.token.unwrap();
+    let token = sign_up(&router).await?.token.unwrap();
 
     // ----- Execute
     let (status, body) = update_user(
@@ -106,14 +105,13 @@ async fn update_user_removes_image_when_null() -> Result<(), Box<dyn Error + Sen
     init_tracing();
 
     // ----- Setup
-    let (router, response) = authenticated_router(with_auth(
-        create_authr(create_pool().await?, |_| {})?,
-        |_| {},
-    ))
-    .await?;
+    let router = AuthrTestBuilder::new(create_pool().await?)
+        .auth_plugin()
+        .build()
+        .await?;
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
 
-    let token = response.token.unwrap();
+    let token = sign_up(&router).await?.token.unwrap();
 
     let (seed_status, _) = update_user(
         &router,
@@ -144,14 +142,13 @@ async fn update_user_preserves_image_when_omitted() -> Result<(), Box<dyn Error 
     init_tracing();
 
     // ----- Setup
-    let (router, response) = authenticated_router(with_auth(
-        create_authr(create_pool().await?, |_| {})?,
-        |_| {},
-    ))
-    .await?;
+    let router = AuthrTestBuilder::new(create_pool().await?)
+        .auth_plugin()
+        .build()
+        .await?;
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
 
-    let token = response.token.unwrap();
+    let token = sign_up(&router).await?.token.unwrap();
 
     let image = "https://example.com/avatar.png";
 
@@ -179,14 +176,13 @@ async fn update_user_updates_name_and_image_together() -> Result<(), Box<dyn Err
     init_tracing();
 
     // ----- Setup
-    let (router, response) = authenticated_router(with_auth(
-        create_authr(create_pool().await?, |_| {})?,
-        |_| {},
-    ))
-    .await?;
+    let router = AuthrTestBuilder::new(create_pool().await?)
+        .auth_plugin()
+        .build()
+        .await?;
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
 
-    let token = response.token.unwrap();
+    let token = sign_up(&router).await?.token.unwrap();
 
     // ----- Execute
     let (status, body) = update_user(
@@ -218,13 +214,12 @@ async fn update_user_rejects_empty_update() -> Result<(), Box<dyn Error + Send +
     init_tracing();
 
     // ----- Setup
-    let (router, response) = authenticated_router(with_auth(
-        create_authr(create_pool().await?, |_| {})?,
-        |_| {},
-    ))
-    .await?;
+    let router = AuthrTestBuilder::new(create_pool().await?)
+        .auth_plugin()
+        .build()
+        .await?;
 
-    let token = response.token.unwrap();
+    let token = sign_up(&router).await?.token.unwrap();
 
     // ----- Execute
     let (status, body) = update_user(&router, &token, json!({})).await;
@@ -243,13 +238,12 @@ async fn update_user_rejects_invalid_name() -> Result<(), Box<dyn Error + Send +
     init_tracing();
 
     // ----- Setup
-    let (router, response) = authenticated_router(with_auth(
-        create_authr(create_pool().await?, |_| {})?,
-        |_| {},
-    ))
-    .await?;
+    let router = AuthrTestBuilder::new(create_pool().await?)
+        .auth_plugin()
+        .build()
+        .await?;
 
-    let token = response.token.unwrap();
+    let token = sign_up(&router).await?.token.unwrap();
 
     // ----- Execute
     let (status, body) = update_user(&router, &token, json!({"name": "   "})).await;
@@ -268,13 +262,12 @@ async fn update_user_accepts_valid_name() -> Result<(), Box<dyn Error + Send + S
     init_tracing();
 
     // ----- Setup
-    let (router, response) = authenticated_router(with_auth(
-        create_authr(create_pool().await?, |_| {})?,
-        |_| {},
-    ))
-    .await?;
+    let router = AuthrTestBuilder::new(create_pool().await?)
+        .auth_plugin()
+        .build()
+        .await?;
 
-    let token = response.token.unwrap();
+    let token = sign_up(&router).await?.token.unwrap();
 
     // ----- Execute
     let (status, body) = update_user(&router, &token, json!({"name": "A Valid Name"})).await;
@@ -296,7 +289,8 @@ async fn update_user_rejects_missing_authenticated_session()
     init_tracing();
 
     // ----- Setup
-    let router = with_auth(create_authr(create_pool().await?, |_| {})?, |_| {})
+    let router = AuthrTestBuilder::new(create_pool().await?)
+        .auth_plugin()
         .build()
         .await?;
 
@@ -321,13 +315,12 @@ async fn update_user_returns_updated_user() -> Result<(), Box<dyn Error + Send +
     init_tracing();
 
     // ----- Setup
-    let (router, response) = authenticated_router(with_auth(
-        create_authr(create_pool().await?, |_| {})?,
-        |_| {},
-    ))
-    .await?;
+    let router = AuthrTestBuilder::new(create_pool().await?)
+        .auth_plugin()
+        .build()
+        .await?;
 
-    let token = response.token.unwrap();
+    let token = sign_up(&router).await?.token.unwrap();
 
     // ----- Execute
     let (status, body) = update_user(&router, &token, json!({"name": "Response User"})).await;

@@ -2,7 +2,10 @@ use std::error::Error;
 
 use authr_core::AuthrPool;
 use authr_oauth::SocialProviders;
-use authr_plugins::{auth::database::operations::AuthDatabaseOperations, common::SqlxPool};
+use authr_plugins::{
+    auth::{database::operations::AuthDatabaseOperations, handlers::auth::SIGN_IN_SOCIAL_PATH},
+    common::SqlxPool,
+};
 use serde_json::{Value, json};
 use uniroute::{
     HeaderMap, Router, StatusCode,
@@ -10,16 +13,14 @@ use uniroute::{
 };
 
 use crate::{
-    common::{BACKEND_ORIGIN, FRONTEND_ORIGIN, create_authr, create_pool},
-    utils::{log::init_tracing, oauth::MockOAuth, with_auth},
+    common::{AuthrTestBuilder, BACKEND_ORIGIN, FRONTEND_ORIGIN, create_pool},
+    utils::{log::init_tracing, oauth::MockOAuth},
 };
-
-pub const SIGN_IN_SOCIAL_PATH: &str = "/api/sign-in/social";
 
 pub async fn sign_in_social(router: &Router, body: Value) -> (StatusCode, HeaderMap, Value) {
     // ----- Execute request
     let request = TestRequest::post()
-        .uri(format!("{BACKEND_ORIGIN}{SIGN_IN_SOCIAL_PATH}"))
+        .uri(format!("{}{}", BACKEND_ORIGIN, SIGN_IN_SOCIAL_PATH))
         .insert_header(("origin", FRONTEND_ORIGIN))
         .set_json(body);
 
@@ -43,11 +44,12 @@ async fn sign_in_social_returns_authorization_url_without_redirect()
     // ----- Setup
     let oauth = MockOAuth::new().await;
 
-    let router = with_auth(create_authr(create_pool().await?, |_| {})?, |config| {
-        config.social_providers = SocialProviders::new([oauth.provider()]);
-    })
-    .build()
-    .await?;
+    let router = AuthrTestBuilder::new(create_pool().await?)
+        .auth_plugin_with(|config| {
+            config.social_providers = SocialProviders::new([oauth.provider()]);
+        })
+        .build()
+        .await?;
 
     // ----- Execute
     let (status, _, body) = sign_in_social(
@@ -76,11 +78,12 @@ async fn sign_in_social_redirects_to_provider() -> Result<(), Box<dyn Error + Se
     // ----- Setup
     let oauth = MockOAuth::new().await;
 
-    let router = with_auth(create_authr(create_pool().await?, |_| {})?, |config| {
-        config.social_providers = SocialProviders::new([oauth.provider()]);
-    })
-    .build()
-    .await?;
+    let router = AuthrTestBuilder::new(create_pool().await?)
+        .auth_plugin_with(|config| {
+            config.social_providers = SocialProviders::new([oauth.provider()]);
+        })
+        .build()
+        .await?;
 
     // ----- Execute
     let request = TestRequest::post()
@@ -107,11 +110,12 @@ async fn sign_in_social_stores_oauth_transaction() -> Result<(), Box<dyn Error +
 
     // ----- Setup
     let oauth = MockOAuth::new().await;
-    let router = with_auth(create_authr(create_pool().await?, |_| {})?, |config| {
-        config.social_providers = SocialProviders::new([oauth.provider()]);
-    })
-    .build()
-    .await?;
+    let router = AuthrTestBuilder::new(create_pool().await?)
+        .auth_plugin_with(|config| {
+            config.social_providers = SocialProviders::new([oauth.provider()]);
+        })
+        .build()
+        .await?;
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
 
     // ----- Execute
@@ -160,11 +164,12 @@ async fn sign_in_social_creates_browser_binding_cookie() -> Result<(), Box<dyn E
 
     // ----- Setup
     let oauth = MockOAuth::new().await;
-    let router = with_auth(create_authr(create_pool().await?, |_| {})?, |config| {
-        config.social_providers = SocialProviders::new([oauth.provider()]);
-    })
-    .build()
-    .await?;
+    let router = AuthrTestBuilder::new(create_pool().await?)
+        .auth_plugin_with(|config| {
+            config.social_providers = SocialProviders::new([oauth.provider()]);
+        })
+        .build()
+        .await?;
 
     // ----- Execute
     let (status, headers, body) = sign_in_social(
@@ -195,11 +200,12 @@ async fn sign_in_social_uses_custom_scopes() -> Result<(), Box<dyn Error + Send 
 
     // ----- Setup
     let oauth = MockOAuth::new().await;
-    let router = with_auth(create_authr(create_pool().await?, |_| {})?, |config| {
-        config.social_providers = SocialProviders::new([oauth.provider()]);
-    })
-    .build()
-    .await?;
+    let router = AuthrTestBuilder::new(create_pool().await?)
+        .auth_plugin_with(|config| {
+            config.social_providers = SocialProviders::new([oauth.provider()]);
+        })
+        .build()
+        .await?;
 
     // ----- Execute
     let (_, _, body) = sign_in_social(
@@ -232,11 +238,12 @@ async fn sign_in_social_uses_default_scopes() -> Result<(), Box<dyn Error + Send
 
     // ----- Setup
     let oauth = MockOAuth::new().await;
-    let router = with_auth(create_authr(create_pool().await?, |_| {})?, |config| {
-        config.social_providers = SocialProviders::new([oauth.provider()]);
-    })
-    .build()
-    .await?;
+    let router = AuthrTestBuilder::new(create_pool().await?)
+        .auth_plugin_with(|config| {
+            config.social_providers = SocialProviders::new([oauth.provider()]);
+        })
+        .build()
+        .await?;
 
     // ----- Execute
     let (_, _, body) = sign_in_social(
@@ -271,11 +278,12 @@ async fn sign_in_social_rejects_invalid_request_origin() -> Result<(), Box<dyn E
 
     // ----- Setup
     let oauth = MockOAuth::new().await;
-    let router = with_auth(create_authr(create_pool().await?, |_| {})?, |config| {
-        config.social_providers = SocialProviders::new([oauth.provider()]);
-    })
-    .build()
-    .await?;
+    let router = AuthrTestBuilder::new(create_pool().await?)
+        .auth_plugin_with(|config| {
+            config.social_providers = SocialProviders::new([oauth.provider()]);
+        })
+        .build()
+        .await?;
 
     // ----- Execute
     let request = TestRequest::post()
@@ -299,11 +307,12 @@ async fn sign_in_social_rejects_disallowed_callback_url() -> Result<(), Box<dyn 
 
     // ----- Setup
     let oauth = MockOAuth::new().await;
-    let router = with_auth(create_authr(create_pool().await?, |_| {})?, |config| {
-        config.social_providers = SocialProviders::new([oauth.provider()]);
-    })
-    .build()
-    .await?;
+    let router = AuthrTestBuilder::new(create_pool().await?)
+        .auth_plugin_with(|config| {
+            config.social_providers = SocialProviders::new([oauth.provider()]);
+        })
+        .build()
+        .await?;
 
     // ----- Execute
     let (status, _, body) = sign_in_social(
@@ -329,11 +338,12 @@ async fn sign_in_social_rejects_unknown_provider() -> Result<(), Box<dyn Error +
 
     // ----- Setup
     let oauth = MockOAuth::new().await;
-    let router = with_auth(create_authr(create_pool().await?, |_| {})?, |config| {
-        config.social_providers = SocialProviders::new([oauth.provider()]);
-    })
-    .build()
-    .await?;
+    let router = AuthrTestBuilder::new(create_pool().await?)
+        .auth_plugin_with(|config| {
+            config.social_providers = SocialProviders::new([oauth.provider()]);
+        })
+        .build()
+        .await?;
 
     // ----- Execute
     let (status, _, body) = sign_in_social(

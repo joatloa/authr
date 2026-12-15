@@ -5,7 +5,9 @@ use authr_oauth::{OAuthTransaction, SocialProviders};
 use authr_plugins::{
     auth::{
         database::operations::AuthDatabaseOperations,
-        handlers::auth::{OAuthCallbackFlow, identify_oauth_callback},
+        handlers::auth::{
+            OAUTH_CALLBACK_PATH, OAuthCallbackError, OAuthCallbackFlow, identify_oauth_callback,
+        },
         types::Verification,
     },
     common::SqlxPool,
@@ -18,16 +20,14 @@ use uniroute::{
 };
 
 use crate::{
-    common::{BACKEND_ORIGIN, FRONTEND_ORIGIN, create_authr, create_pool},
-    utils::{fixtures::seed_oauth_transaction, log::init_tracing, oauth::MockOAuth, with_auth},
+    common::{AuthrTestBuilder, BACKEND_ORIGIN, FRONTEND_ORIGIN, create_pool},
+    utils::{fixtures::seed_oauth_transaction, log::init_tracing, oauth::MockOAuth},
 };
-
-pub const CALLBACK_PATH: &str = "/api/callback/test";
 
 pub async fn oauth_callback(router: &Router, query: &str) -> (StatusCode, HeaderMap, Value) {
     // ----- Execute request
     let request = TestRequest::get()
-        .uri(format!("{BACKEND_ORIGIN}{CALLBACK_PATH}?{query}"))
+        .uri(format!("{}{}?{query}", BACKEND_ORIGIN, OAUTH_CALLBACK_PATH))
         .insert_header(("origin", FRONTEND_ORIGIN));
 
     let response = call_service(router, request).await.unwrap();
@@ -49,11 +49,12 @@ async fn callback_rejects_missing_state() -> Result<(), Box<dyn Error + Send + S
     // ----- Setup
     let oauth = MockOAuth::new().await;
 
-    let router = with_auth(create_authr(create_pool().await?, |_| {})?, |config| {
-        config.social_providers = SocialProviders::new([oauth.provider()]);
-    })
-    .build()
-    .await?;
+    let router = AuthrTestBuilder::new(create_pool().await?)
+        .auth_plugin_with(|config| {
+            config.social_providers = SocialProviders::new([oauth.provider()]);
+        })
+        .build()
+        .await?;
 
     // ----- Execute
     let (status, _, _) = oauth_callback(&router, "code=test-code").await;
@@ -73,16 +74,17 @@ async fn callback_rejects_invalid_request_origin() -> Result<(), Box<dyn Error +
     // ----- Setup
     let oauth = MockOAuth::new().await;
 
-    let router = with_auth(create_authr(create_pool().await?, |_| {})?, |config| {
-        config.social_providers = SocialProviders::new([oauth.provider()]);
-    })
-    .build()
-    .await?;
+    let router = AuthrTestBuilder::new(create_pool().await?)
+        .auth_plugin_with(|config| {
+            config.social_providers = SocialProviders::new([oauth.provider()]);
+        })
+        .build()
+        .await?;
 
     // ----- Execute
     let request = TestRequest::get()
         .uri(format!(
-            "{BACKEND_ORIGIN}{CALLBACK_PATH}?code=test-code&state=unknown"
+            "{BACKEND_ORIGIN}{OAUTH_CALLBACK_PATH}?code=test-code&state=unknown"
         ))
         .insert_header(("origin", "https://evil.example"));
     let response = call_service(&router, request).await.unwrap();
@@ -104,11 +106,12 @@ async fn callback_rejects_unknown_oauth_transaction() -> Result<(), Box<dyn Erro
     // ----- Setup
     let oauth = MockOAuth::new().await;
 
-    let router = with_auth(create_authr(create_pool().await?, |_| {})?, |config| {
-        config.social_providers = SocialProviders::new([oauth.provider()]);
-    })
-    .build()
-    .await?;
+    let router = AuthrTestBuilder::new(create_pool().await?)
+        .auth_plugin_with(|config| {
+            config.social_providers = SocialProviders::new([oauth.provider()]);
+        })
+        .build()
+        .await?;
 
     // ----- Execute
     let (status, _, _) = oauth_callback(&router, "code=test-code&state=unknown-state").await;
@@ -128,11 +131,12 @@ async fn oauth_callback_rejects_expired_transaction() -> Result<(), Box<dyn Erro
     // ----- Setup
     let oauth = MockOAuth::new().await;
 
-    let router = with_auth(create_authr(create_pool().await?, |_| {})?, |config| {
-        config.social_providers = SocialProviders::new([oauth.provider()]);
-    })
-    .build()
-    .await?;
+    let router = AuthrTestBuilder::new(create_pool().await?)
+        .auth_plugin_with(|config| {
+            config.social_providers = SocialProviders::new([oauth.provider()]);
+        })
+        .build()
+        .await?;
 
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
 
@@ -163,11 +167,12 @@ async fn oauth_callback_rejects_malformed_transaction() -> Result<(), Box<dyn Er
     // ----- Setup
     let oauth = MockOAuth::new().await;
 
-    let router = with_auth(create_authr(create_pool().await?, |_| {})?, |config| {
-        config.social_providers = SocialProviders::new([oauth.provider()]);
-    })
-    .build()
-    .await?;
+    let router = AuthrTestBuilder::new(create_pool().await?)
+        .auth_plugin_with(|config| {
+            config.social_providers = SocialProviders::new([oauth.provider()]);
+        })
+        .build()
+        .await?;
 
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
 
@@ -197,11 +202,12 @@ async fn oauth_callback_rejects_provider_mismatch() -> Result<(), Box<dyn Error 
     // ----- Setup
     let oauth = MockOAuth::new().await;
 
-    let router = with_auth(create_authr(create_pool().await?, |_| {})?, |config| {
-        config.social_providers = SocialProviders::new([oauth.provider()]);
-    })
-    .build()
-    .await?;
+    let router = AuthrTestBuilder::new(create_pool().await?)
+        .auth_plugin_with(|config| {
+            config.social_providers = SocialProviders::new([oauth.provider()]);
+        })
+        .build()
+        .await?;
 
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
 
@@ -242,11 +248,12 @@ async fn oauth_callback_rejects_missing_browser_binding() -> Result<(), Box<dyn 
     // ----- Setup
     let oauth = MockOAuth::new().await;
 
-    let router = with_auth(create_authr(create_pool().await?, |_| {})?, |config| {
-        config.social_providers = SocialProviders::new([oauth.provider()]);
-    })
-    .build()
-    .await?;
+    let router = AuthrTestBuilder::new(create_pool().await?)
+        .auth_plugin_with(|config| {
+            config.social_providers = SocialProviders::new([oauth.provider()]);
+        })
+        .build()
+        .await?;
 
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
 
@@ -285,11 +292,12 @@ async fn oauth_callback_rejects_invalid_browser_binding() -> Result<(), Box<dyn 
     // ----- Setup
     let oauth = MockOAuth::new().await;
 
-    let router = with_auth(create_authr(create_pool().await?, |_| {})?, |config| {
-        config.social_providers = SocialProviders::new([oauth.provider()]);
-    })
-    .build()
-    .await?;
+    let router = AuthrTestBuilder::new(create_pool().await?)
+        .auth_plugin_with(|config| {
+            config.social_providers = SocialProviders::new([oauth.provider()]);
+        })
+        .build()
+        .await?;
 
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
 
@@ -329,11 +337,12 @@ async fn oauth_callback_consumes_transaction() -> Result<(), Box<dyn Error + Sen
     // ----- Setup
     let oauth = MockOAuth::new().await;
 
-    let router = with_auth(create_authr(create_pool().await?, |_| {})?, |config| {
-        config.social_providers = SocialProviders::new([oauth.provider()]);
-    })
-    .build()
-    .await?;
+    let router = AuthrTestBuilder::new(create_pool().await?)
+        .auth_plugin_with(|config| {
+            config.social_providers = SocialProviders::new([oauth.provider()]);
+        })
+        .build()
+        .await?;
 
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
     let binding = "matching-browser-binding";
@@ -381,11 +390,12 @@ async fn oauth_callback_returns_provider_error() -> Result<(), Box<dyn Error + S
     // ----- Setup
     let oauth = MockOAuth::new().await;
 
-    let router = with_auth(create_authr(create_pool().await?, |_| {})?, |config| {
-        config.social_providers = SocialProviders::new([oauth.provider()]);
-    })
-    .build()
-    .await?;
+    let router = AuthrTestBuilder::new(create_pool().await?)
+        .auth_plugin_with(|config| {
+            config.social_providers = SocialProviders::new([oauth.provider()]);
+        })
+        .build()
+        .await?;
 
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
     seed_oauth_transaction(pool, "provider-error", "binding").await?;
@@ -415,11 +425,12 @@ async fn oauth_callback_removes_binding_cookie_on_provider_error()
     // ----- Setup
     let oauth = MockOAuth::new().await;
 
-    let router = with_auth(create_authr(create_pool().await?, |_| {})?, |config| {
-        config.social_providers = SocialProviders::new([oauth.provider()]);
-    })
-    .build()
-    .await?;
+    let router = AuthrTestBuilder::new(create_pool().await?)
+        .auth_plugin_with(|config| {
+            config.social_providers = SocialProviders::new([oauth.provider()]);
+        })
+        .build()
+        .await?;
 
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
     seed_oauth_transaction(pool, "provider-error-cookie", "binding").await?;
@@ -458,11 +469,12 @@ async fn oauth_callback_rejects_missing_authorization_code()
     // ----- Setup
     let oauth = MockOAuth::new().await;
 
-    let router = with_auth(create_authr(create_pool().await?, |_| {})?, |config| {
-        config.social_providers = SocialProviders::new([oauth.provider()]);
-    })
-    .build()
-    .await?;
+    let router = AuthrTestBuilder::new(create_pool().await?)
+        .auth_plugin_with(|config| {
+            config.social_providers = SocialProviders::new([oauth.provider()]);
+        })
+        .build()
+        .await?;
 
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
     seed_oauth_transaction(pool, "missing-code", "binding").await?;
@@ -494,11 +506,12 @@ async fn oauth_callback_handles_token_exchange_failure() -> Result<(), Box<dyn E
     let oauth =
         MockOAuth::with_responses(500, "{}", 200, crate::utils::oauth::USER_INFO_RESPONSE).await;
 
-    let router = with_auth(create_authr(create_pool().await?, |_| {})?, |config| {
-        config.social_providers = SocialProviders::new([oauth.provider()]);
-    })
-    .build()
-    .await?;
+    let router = AuthrTestBuilder::new(create_pool().await?)
+        .auth_plugin_with(|config| {
+            config.social_providers = SocialProviders::new([oauth.provider()]);
+        })
+        .build()
+        .await?;
 
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
     seed_oauth_transaction(pool, "token-exchange-failure", "binding").await?;
@@ -528,11 +541,12 @@ async fn oauth_callback_handles_provider_user_info_failure()
     let oauth =
         MockOAuth::with_responses(200, crate::utils::oauth::TOKEN_RESPONSE, 500, "{}").await;
 
-    let router = with_auth(create_authr(create_pool().await?, |_| {})?, |config| {
-        config.social_providers = SocialProviders::new([oauth.provider()]);
-    })
-    .build()
-    .await?;
+    let router = AuthrTestBuilder::new(create_pool().await?)
+        .auth_plugin_with(|config| {
+            config.social_providers = SocialProviders::new([oauth.provider()]);
+        })
+        .build()
+        .await?;
 
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
     seed_oauth_transaction(pool, "user-info-failure", "binding").await?;
@@ -561,7 +575,8 @@ async fn identify_oauth_callback_returns_sign_in_for_sign_in_transaction()
     init_tracing();
 
     // ----- Setup
-    let router = with_auth(create_authr(create_pool().await?, |_| {})?, |_| {})
+    let router = AuthrTestBuilder::new(create_pool().await?)
+        .auth_plugin()
         .build()
         .await?;
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
@@ -584,7 +599,8 @@ async fn identify_oauth_callback_returns_link_account_for_link_transaction()
     init_tracing();
 
     // ----- Setup
-    let router = with_auth(create_authr(create_pool().await?, |_| {})?, |_| {})
+    let router = AuthrTestBuilder::new(create_pool().await?)
+        .auth_plugin()
         .build()
         .await?;
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
@@ -623,7 +639,8 @@ async fn identify_oauth_callback_rejects_unknown_state() -> Result<(), Box<dyn E
     init_tracing();
 
     // ----- Setup
-    let router = with_auth(create_authr(create_pool().await?, |_| {})?, |_| {})
+    let router = AuthrTestBuilder::new(create_pool().await?)
+        .auth_plugin()
         .build()
         .await?;
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
@@ -636,7 +653,7 @@ async fn identify_oauth_callback_rejects_unknown_state() -> Result<(), Box<dyn E
     // Response
     assert!(matches!(
         result,
-        Err(authr_plugins::auth::error::ServerError::InvalidVerificationToken)
+        Err(OAuthCallbackError::InvalidVerificationToken)
     ));
 
     Ok(())
@@ -648,7 +665,8 @@ async fn identify_oauth_callback_rejects_malformed_transaction()
     init_tracing();
 
     // ----- Setup
-    let router = with_auth(create_authr(create_pool().await?, |_| {})?, |_| {})
+    let router = AuthrTestBuilder::new(create_pool().await?)
+        .auth_plugin()
         .build()
         .await?;
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
@@ -667,7 +685,7 @@ async fn identify_oauth_callback_rejects_malformed_transaction()
     // Response
     assert!(matches!(
         result,
-        Err(authr_plugins::auth::error::ServerError::InvalidVerificationToken)
+        Err(OAuthCallbackError::InvalidVerificationToken)
     ));
 
     Ok(())
@@ -679,7 +697,8 @@ async fn identify_oauth_callback_rejects_expired_transaction()
     init_tracing();
 
     // ----- Setup
-    let router = with_auth(create_authr(create_pool().await?, |_| {})?, |_| {})
+    let router = AuthrTestBuilder::new(create_pool().await?)
+        .auth_plugin()
         .build()
         .await?;
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
@@ -706,7 +725,7 @@ async fn identify_oauth_callback_rejects_expired_transaction()
     // Response
     assert!(matches!(
         result,
-        Err(authr_plugins::auth::error::ServerError::InvalidVerificationToken)
+        Err(OAuthCallbackError::InvalidVerificationToken)
     ));
 
     Ok(())
