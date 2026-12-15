@@ -1,12 +1,14 @@
 use argon2::Argon2;
 use serde::{Deserialize, Serialize};
-use uniroute::{HttpRequest, HttpResponse, StatusCode, ToResponse, extract};
+use uniroute::{HttpRequest, HttpResponse, StatusCode, extract};
 use utoipa::ToSchema;
 
 use authr_core::{AuthrPool, crypto};
 
 use crate::auth::{
-    AuthPluginContext, database::operations::AuthDatabaseOperations, handlers::ErrorResponse,
+    AuthPluginContext,
+    database::operations::AuthDatabaseOperations,
+    handlers::{ErrorResponse, types::impl_auth_error_response},
     utils::get_authenticated_session,
 };
 
@@ -70,14 +72,7 @@ impl ChangePasswordError {
     }
 }
 
-impl ToResponse for ChangePasswordError {
-    type Body = uniroute::types::BoxBody;
-
-    fn to_response(self) -> uniroute::HttpResponse<Self::Body> {
-        HttpResponse::build(self.status_code())
-            .json(serde_json::json!({ "error": self.to_string() }))
-    }
-}
+impl_auth_error_response!(ChangePasswordError);
 
 // -------------------- Handler --------------------
 

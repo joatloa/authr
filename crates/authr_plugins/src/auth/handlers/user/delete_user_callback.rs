@@ -1,15 +1,17 @@
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
-use uniroute::{HttpRequest, HttpResponse, StatusCode, ToResponse, extract};
+use uniroute::{HttpRequest, HttpResponse, StatusCode, extract};
 use utoipa::ToSchema;
 
 use authr_core::{AuthrConfig, AuthrPool, middleware::get_request_origin};
 
 use super::VERIFICATION_PREFIX_DELETE_USER;
 use crate::auth::{
-    AuthPluginContext, cookies::build_removal_session_cookie,
-    database::operations::AuthDatabaseOperations, handlers::ErrorResponse,
-    utils::get_authenticated_session, utils::resolve_callback_url,
+    AuthPluginContext,
+    cookies::build_removal_session_cookie,
+    database::operations::AuthDatabaseOperations,
+    handlers::{ErrorResponse, types::impl_auth_error_response},
+    utils::{get_authenticated_session, resolve_callback_url},
 };
 
 // -------------------- Constants --------------------
@@ -69,14 +71,7 @@ impl DeleteUserCallbackError {
     }
 }
 
-impl ToResponse for DeleteUserCallbackError {
-    type Body = uniroute::types::BoxBody;
-
-    fn to_response(self) -> uniroute::HttpResponse<Self::Body> {
-        HttpResponse::build(self.status_code())
-            .json(serde_json::json!({ "error": self.to_string() }))
-    }
-}
+impl_auth_error_response!(DeleteUserCallbackError);
 
 // -------------------- Handler --------------------
 

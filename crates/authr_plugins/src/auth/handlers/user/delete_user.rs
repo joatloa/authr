@@ -1,7 +1,7 @@
 use argon2::Argon2;
 use chrono::{Duration, Utc};
 use serde::{Deserialize, Serialize};
-use uniroute::{HttpRequest, HttpResponse, StatusCode, ToResponse, extract};
+use uniroute::{HttpRequest, HttpResponse, StatusCode, extract};
 use utoipa::ToSchema;
 
 use authr_core::{
@@ -15,10 +15,9 @@ use crate::auth::{
     AuthPluginContext,
     cookies::build_removal_session_cookie,
     database::operations::AuthDatabaseOperations,
-    handlers::ErrorResponse,
+    handlers::{ErrorResponse, types::impl_auth_error_response},
     types::Verification,
-    utils::get_authenticated_session,
-    utils::{build_delete_user_url, resolve_callback_url},
+    utils::{build_delete_user_url, get_authenticated_session, resolve_callback_url},
 };
 
 // -------------------- Constants --------------------
@@ -96,14 +95,7 @@ impl DeleteUserError {
     }
 }
 
-impl ToResponse for DeleteUserError {
-    type Body = uniroute::types::BoxBody;
-
-    fn to_response(self) -> uniroute::HttpResponse<Self::Body> {
-        HttpResponse::build(self.status_code())
-            .json(serde_json::json!({ "error": self.to_string() }))
-    }
-}
+impl_auth_error_response!(DeleteUserError);
 
 // -------------------- Handler --------------------
 

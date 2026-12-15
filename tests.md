@@ -1,11 +1,5 @@
 ## Auth::Social - `handlers/auth/social.rs`
 
-`sign_in_social`
-
-- `sign_in_social_rejects_missing_provider_client` — Returns `ProviderClientMissing`.
-- `sign_in_social_returns_error_when_authorization_url_fails` — Handles provider authorization URL generation errors.
-- `sign_in_social_returns_error_when_transaction_persistence_fails` — Handles database failures when storing the OAuth transaction.
-
 `callback`
 
 - `callback_rejects_invalid_provider_callback_url` — Handles an invalid provider callback URL.

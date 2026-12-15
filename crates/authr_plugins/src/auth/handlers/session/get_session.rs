@@ -1,7 +1,7 @@
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use uniroute::{HttpRequest, HttpResponse, StatusCode, ToResponse, extract};
+use uniroute::{HttpRequest, HttpResponse, StatusCode, extract};
 use utoipa::ToSchema;
 
 use authr_core::AuthrPool;
@@ -11,7 +11,7 @@ use crate::auth::{
     AuthPluginContext,
     cookies::{build_removal_session_cookie, extract_session_token},
     database::operations::AuthDatabaseOperations,
-    handlers::ErrorResponse,
+    handlers::{ErrorResponse, types::impl_auth_error_response},
     types::User,
     utils::{is_session_fresh, refresh_session},
 };
@@ -46,14 +46,7 @@ impl GetSessionError {
     }
 }
 
-impl ToResponse for GetSessionError {
-    type Body = uniroute::types::BoxBody;
-
-    fn to_response(self) -> uniroute::HttpResponse<Self::Body> {
-        HttpResponse::build(self.status_code())
-            .json(serde_json::json!({ "error": self.to_string() }))
-    }
-}
+impl_auth_error_response!(GetSessionError);
 
 // -------------------- Handler --------------------
 

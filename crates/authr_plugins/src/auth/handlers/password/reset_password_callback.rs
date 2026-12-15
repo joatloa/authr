@@ -1,6 +1,6 @@
 use chrono::Utc;
 use serde::Deserialize;
-use uniroute::{HttpRequest, HttpResponse, StatusCode, ToResponse, extract, header};
+use uniroute::{HttpRequest, HttpResponse, StatusCode, extract, header};
 use url::Url;
 use utoipa::ToSchema;
 
@@ -8,7 +8,8 @@ use authr_core::{AuthrConfig, AuthrPool, middleware::get_request_origin};
 
 use super::VERIFICATION_PREFIX_RESET_PASSWORD;
 use crate::auth::{
-    database::operations::AuthDatabaseOperations, handlers::ErrorResponse,
+    database::operations::AuthDatabaseOperations,
+    handlers::{ErrorResponse, types::impl_auth_error_response},
     utils::resolve_callback_url,
 };
 
@@ -52,14 +53,7 @@ impl ResetPasswordCallbackError {
     }
 }
 
-impl ToResponse for ResetPasswordCallbackError {
-    type Body = uniroute::types::BoxBody;
-
-    fn to_response(self) -> uniroute::HttpResponse<Self::Body> {
-        HttpResponse::build(self.status_code())
-            .json(serde_json::json!({ "error": self.to_string() }))
-    }
-}
+impl_auth_error_response!(ResetPasswordCallbackError);
 
 // -------------------- Handler --------------------
 

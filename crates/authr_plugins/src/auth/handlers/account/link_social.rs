@@ -1,6 +1,6 @@
 use chrono::{Duration, Utc};
 use serde::{Deserialize, Serialize};
-use uniroute::{HttpRequest, HttpResponse, StatusCode, ToResponse, extract, header};
+use uniroute::{HttpRequest, HttpResponse, StatusCode, extract, header};
 use utoipa::ToSchema;
 
 use authr_core::{
@@ -13,7 +13,7 @@ use crate::auth::{
     AuthPluginContext,
     cookies::build_oauth_binding_cookie,
     database::operations::AuthDatabaseOperations,
-    handlers::ErrorResponse,
+    handlers::{ErrorResponse, types::impl_auth_error_response},
     types::Verification,
     utils::{
         get_authenticated_session, get_provider_callback_url, resolve_callback_url,
@@ -90,14 +90,7 @@ impl LinkSocialAccountError {
     }
 }
 
-impl ToResponse for LinkSocialAccountError {
-    type Body = uniroute::types::BoxBody;
-
-    fn to_response(self) -> uniroute::HttpResponse<Self::Body> {
-        HttpResponse::build(self.status_code())
-            .json(serde_json::json!({ "error": self.to_string() }))
-    }
-}
+impl_auth_error_response!(LinkSocialAccountError);
 
 // -------------------- Handler --------------------
 

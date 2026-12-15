@@ -1,10 +1,7 @@
-
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use uniroute::{
-    HttpRequest, HttpResponse, StatusCode, ToResponse, extract, header, types::BoxBody,
-};
+use uniroute::{HttpRequest, HttpResponse, StatusCode, extract, header, types::BoxBody};
 use url::Url;
 use utoipa::ToSchema;
 
@@ -18,7 +15,7 @@ use crate::auth::{
         build_removal_oauth_binding_cookie, build_session_cookie, oauth_binding_cookie_name,
     },
     database::operations::AuthDatabaseOperations,
-    handlers::ErrorResponse,
+    handlers::{ErrorResponse, types::impl_auth_error_response},
     types::{Account, Session, User},
     utils::{
         get_provider_callback_url, parse_scopes, request_metadata, serialize_scopes,
@@ -109,7 +106,8 @@ pub enum OAuthCallbackError {
     #[error("Account is already linked to another user")]
     AccountAlreadyLinked,
     #[error("Failed to process the OAuth callback redirect")]
-    CallbackRedirectFailed,}
+    CallbackRedirectFailed,
+}
 
 impl OAuthCallbackError {
     fn status_code(&self) -> StatusCode {
@@ -137,13 +135,7 @@ impl OAuthCallbackError {
     }
 }
 
-impl ToResponse for OAuthCallbackError {
-    type Body = BoxBody;
-
-    fn to_response(self) -> uniroute::HttpResponse<Self::Body> {
-        HttpResponse::build(self.status_code()).json(json!({ "error": self.to_string() }))
-    }
-}
+impl_auth_error_response!(OAuthCallbackError);
 
 // -------------------- Handler --------------------
 

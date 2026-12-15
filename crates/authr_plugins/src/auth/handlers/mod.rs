@@ -1,26 +1,25 @@
-mod account;
-mod auth;
-mod email;
-mod password;
-mod session;
-mod types;
-mod user;
+pub mod account;
+pub mod auth;
+pub mod email;
+pub mod password;
+pub mod session;
+pub mod types;
+pub mod user;
 
-pub use account::*;
-pub use auth::*;
-pub use email::*;
-pub use password::*;
-pub use session::*;
-pub use types::*;
-pub use user::*;
+use account::*;
+use auth::*;
+use email::*;
+use password::*;
+use session::*;
+use types::*;
+use user::*;
 
+// -------------------- Endpoints --------------------
 use uniroute::Endpoint;
 
 use authr_core::AuthrPool;
 
 use crate::{auth::database::AuthDatabaseOperations, endpoint, protected_endpoint};
-
-// -------------------- Endpoints --------------------
 
 pub fn auth_endpoints<P>(base_path: &str) -> Vec<Endpoint>
 where

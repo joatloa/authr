@@ -1,7 +1,6 @@
-
 use authr_core::{AuthrConfig, AuthrPool, middleware::get_request_origin};
 use serde::{Deserialize, Serialize};
-use uniroute::{HttpRequest, HttpResponse, StatusCode, ToResponse, extract, header};
+use uniroute::{HttpRequest, HttpResponse, StatusCode, extract, header};
 use url::Url;
 use utoipa::ToSchema;
 
@@ -9,7 +8,7 @@ use crate::auth::{
     AuthPluginContext,
     cookies::{build_removal_session_cookie, extract_session_token},
     database::operations::AuthDatabaseOperations,
-    handlers::ErrorResponse,
+    handlers::{ErrorResponse, types::impl_auth_error_response},
     utils::{create_provider_logout_url, resolve_callback_url},
 };
 
@@ -48,7 +47,8 @@ pub enum SignOutError {
     #[error("Invalid request origin")]
     InvalidRequestOrigin,
     #[error("Invalid callback URL")]
-    InvalidCallbackUrl,}
+    InvalidCallbackUrl,
+}
 
 impl SignOutError {
     fn status_code(&self) -> StatusCode {
@@ -58,14 +58,7 @@ impl SignOutError {
     }
 }
 
-impl ToResponse for SignOutError {
-    type Body = uniroute::types::BoxBody;
-
-    fn to_response(self) -> uniroute::HttpResponse<Self::Body> {
-        HttpResponse::build(self.status_code())
-            .json(serde_json::json!({ "error": self.to_string() }))
-    }
-}
+impl_auth_error_response!(SignOutError);
 
 // -------------------- Handler --------------------
 

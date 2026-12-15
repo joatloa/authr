@@ -10,5 +10,4 @@ pub use sign_in_social::*;
 pub use sign_out::*;
 pub use sign_up_email::*;
 
-const VERIFICATION_PREFIX_EMAIL: &str = "email-verification:";
-const VERIFICATION_PREFIX_OAUTH: &str = "oauth:";
+pub const VERIFICATION_PREFIX_OAUTH: &str = "oauth:";

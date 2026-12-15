@@ -2,7 +2,7 @@ use std::error::Error;
 
 use authr_core::AuthrPool;
 use authr_plugins::{
-    auth::{database::AuthDatabaseOperations, handlers::VERIFICATION_PREFIX_EMAIL},
+    auth::{database::AuthDatabaseOperations, handlers::email::VERIFICATION_PREFIX_EMAIL},
     common::SqlxPool,
 };
 

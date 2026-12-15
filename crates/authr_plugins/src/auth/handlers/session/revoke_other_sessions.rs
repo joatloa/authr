@@ -1,13 +1,15 @@
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
-use uniroute::{HttpRequest, HttpResponse, StatusCode, ToResponse, extract};
+use uniroute::{HttpRequest, HttpResponse, StatusCode, extract};
 use utoipa::ToSchema;
 
 use authr_core::AuthrPool;
 
 use crate::auth::{
-    AuthPluginContext, database::operations::AuthDatabaseOperations, handlers::ErrorResponse,
-    utils::ensure_fresh_session, utils::get_authenticated_session,
+    AuthPluginContext,
+    database::operations::AuthDatabaseOperations,
+    handlers::{ErrorResponse, types::impl_auth_error_response},
+    utils::{ensure_fresh_session, get_authenticated_session},
 };
 
 // -------------------- Constants --------------------
@@ -45,14 +47,7 @@ impl RevokeOtherSessionsError {
     }
 }
 
-impl ToResponse for RevokeOtherSessionsError {
-    type Body = uniroute::types::BoxBody;
-
-    fn to_response(self) -> uniroute::HttpResponse<Self::Body> {
-        HttpResponse::build(self.status_code())
-            .json(serde_json::json!({ "error": self.to_string() }))
-    }
-}
+impl_auth_error_response!(RevokeOtherSessionsError);
 
 // -------------------- Handler --------------------
 

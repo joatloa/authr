@@ -1,7 +1,7 @@
 use chrono::Utc;
 use serde::Deserialize;
 use serde_json::json;
-use uniroute::{HttpRequest, HttpResponse, StatusCode, ToResponse, extract, header};
+use uniroute::{HttpRequest, HttpResponse, StatusCode, extract, header};
 use url::Url;
 use utoipa::ToSchema;
 
@@ -9,13 +9,15 @@ use authr_core::{
     AuthrConfig, AuthrPool, crypto::generate_random_token, middleware::get_request_origin,
 };
 
-use super::{EMAIL_CHANGE_CONFIRMATION, EMAIL_CHANGE_VERIFICATION, EmailChangeVerification};
+use super::{
+    EMAIL_CHANGE_CONFIRMATION, EMAIL_CHANGE_VERIFICATION, EmailChangeVerification,
+    VERIFICATION_PREFIX_EMAIL,
+};
 use crate::auth::{
     AuthPluginContext,
     cookies::{build_session_cookie, extract_session_token},
     database::operations::AuthDatabaseOperations,
-    handlers::ErrorResponse,
-    handlers::VERIFICATION_PREFIX_EMAIL,
+    handlers::{ErrorResponse, types::impl_auth_error_response},
     types::{Session, User, Verification},
     utils::{build_verify_email_url, request_metadata, resolve_callback_url, session_lifetime},
 };
@@ -79,14 +81,7 @@ impl VerifyEmailError {
     }
 }
 
-impl ToResponse for VerifyEmailError {
-    type Body = uniroute::types::BoxBody;
-
-    fn to_response(self) -> uniroute::HttpResponse<Self::Body> {
-        HttpResponse::build(self.status_code())
-            .json(serde_json::json!({ "error": self.to_string() }))
-    }
-}
+impl_auth_error_response!(VerifyEmailError);
 
 // -------------------- Handler --------------------
 

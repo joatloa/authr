@@ -1,7 +1,7 @@
 use argon2::Argon2;
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
-use uniroute::{HttpRequest, HttpResponse, StatusCode, ToResponse, extract};
+use uniroute::{HttpRequest, HttpResponse, StatusCode, extract};
 use utoipa::ToSchema;
 
 use authr_core::{
@@ -10,12 +10,11 @@ use authr_core::{
     middleware::get_request_origin,
 };
 
-use super::VERIFICATION_PREFIX_EMAIL;
 use crate::auth::{
     AuthPluginContext,
     cookies::build_session_cookie,
     database::operations::AuthDatabaseOperations,
-    handlers::ErrorResponse,
+    handlers::{ErrorResponse, VERIFICATION_PREFIX_EMAIL, types::impl_auth_error_response},
     types::{Session, User, Verification},
     utils::{build_verify_email_url, request_metadata, resolve_callback_url, session_lifetime},
 };
@@ -107,14 +106,7 @@ impl SignUpError {
     }
 }
 
-impl ToResponse for SignUpError {
-    type Body = uniroute::types::BoxBody;
-
-    fn to_response(self) -> uniroute::HttpResponse<Self::Body> {
-        HttpResponse::build(self.status_code())
-            .json(serde_json::json!({ "error": self.to_string() }))
-    }
-}
+impl_auth_error_response!(SignUpError);
 
 // -------------------- Handler --------------------
 

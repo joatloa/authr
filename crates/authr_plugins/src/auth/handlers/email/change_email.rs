@@ -1,7 +1,7 @@
 use chrono::{Duration, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use uniroute::{HttpRequest, HttpResponse, StatusCode, ToResponse, extract, types::BoxBody};
+use uniroute::{HttpRequest, HttpResponse, StatusCode, extract};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -13,10 +13,9 @@ use super::{EMAIL_CHANGE_CONFIRMATION, EMAIL_CHANGE_VERIFICATION, VERIFICATION_P
 use crate::auth::{
     AuthPluginContext,
     database::operations::AuthDatabaseOperations,
-    handlers::ErrorResponse,
+    handlers::{ErrorResponse, types::impl_auth_error_response},
     types::{User, Verification},
-    utils::get_authenticated_session,
-    utils::{build_verify_email_url, resolve_callback_url},
+    utils::{build_verify_email_url, get_authenticated_session, resolve_callback_url},
 };
 
 // -------------------- Constants --------------------
@@ -102,13 +101,7 @@ impl ChangeEmailError {
     }
 }
 
-impl ToResponse for ChangeEmailError {
-    type Body = BoxBody;
-
-    fn to_response(self) -> HttpResponse<Self::Body> {
-        HttpResponse::build(self.status_code()).json(json!({ "error": self.to_string() }))
-    }
-}
+impl_auth_error_response!(ChangeEmailError);
 
 // -------------------- Handler --------------------
 

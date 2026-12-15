@@ -3,7 +3,11 @@ use std::error::Error;
 use authr_core::AuthrPool;
 use authr_oauth::{OAuthTransaction, SocialProviders};
 use authr_plugins::{
-    auth::{database::operations::AuthDatabaseOperations, types::Verification},
+    auth::{
+        database::operations::AuthDatabaseOperations,
+        handlers::auth::{OAuthCallbackFlow, identify_oauth_callback},
+        types::Verification,
+    },
     common::SqlxPool,
 };
 use chrono::{Duration, Utc};
@@ -552,31 +556,37 @@ async fn oauth_callback_handles_provider_user_info_failure()
 // -------------------- OAuth Callback Flow Identification --------------------
 
 #[tokio::test]
-async fn identify_oauth_callback_returns_sign_in_for_sign_in_transaction() -> Result<(), Box<dyn Error + Send + Sync>> {
+async fn identify_oauth_callback_returns_sign_in_for_sign_in_transaction()
+-> Result<(), Box<dyn Error + Send + Sync>> {
     init_tracing();
 
     // ----- Setup
-    let router = with_auth(create_authr(create_pool().await?, |_| {})?, |_| {}).build().await?;
+    let router = with_auth(create_authr(create_pool().await?, |_| {})?, |_| {})
+        .build()
+        .await?;
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
     seed_oauth_transaction(&pool, "sign-in-state", "binding-token").await?;
 
     // ----- Execute
-    let flow = authr_plugins::auth::handlers::identify_oauth_callback(&pool, "sign-in-state").await?;
+    let flow = identify_oauth_callback(&pool, "sign-in-state").await?;
 
     // ----- Verify
 
     // OAuth callback flow
-    assert_eq!(flow, authr_plugins::auth::handlers::OAuthCallbackFlow::SignIn);
+    assert_eq!(flow, OAuthCallbackFlow::SignIn);
 
     Ok(())
 }
 
 #[tokio::test]
-async fn identify_oauth_callback_returns_link_account_for_link_transaction() -> Result<(), Box<dyn Error + Send + Sync>> {
+async fn identify_oauth_callback_returns_link_account_for_link_transaction()
+-> Result<(), Box<dyn Error + Send + Sync>> {
     init_tracing();
 
     // ----- Setup
-    let router = with_auth(create_authr(create_pool().await?, |_| {})?, |_| {}).build().await?;
+    let router = with_auth(create_authr(create_pool().await?, |_| {})?, |_| {})
+        .build()
+        .await?;
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
     let transaction = OAuthTransaction {
         provider_id: "test".to_owned(),
@@ -590,67 +600,88 @@ async fn identify_oauth_callback_returns_link_account_for_link_transaction() -> 
         browser_binding_hash: "binding-hash".to_owned(),
     };
     pool.create_verification(Verification::new(
-        "oauth:link-state".to_owned(), serde_json::to_string(&transaction)?, Utc::now() + Duration::minutes(5),
-    )).await?;
+        "oauth:link-state".to_owned(),
+        serde_json::to_string(&transaction)?,
+        Utc::now() + Duration::minutes(5),
+    ))
+    .await?;
 
     // ----- Execute
-    let flow = authr_plugins::auth::handlers::identify_oauth_callback(&pool, "link-state").await?;
+    let flow = identify_oauth_callback(&pool, "link-state").await?;
 
     // ----- Verify
 
     // OAuth callback flow
-    assert_eq!(flow, authr_plugins::auth::handlers::OAuthCallbackFlow::LinkAccount);
+    assert_eq!(flow, OAuthCallbackFlow::LinkAccount);
 
     Ok(())
 }
 
 #[tokio::test]
-async fn identify_oauth_callback_rejects_unknown_state() -> Result<(), Box<dyn Error + Send + Sync>> {
+async fn identify_oauth_callback_rejects_unknown_state() -> Result<(), Box<dyn Error + Send + Sync>>
+{
     init_tracing();
 
     // ----- Setup
-    let router = with_auth(create_authr(create_pool().await?, |_| {})?, |_| {}).build().await?;
+    let router = with_auth(create_authr(create_pool().await?, |_| {})?, |_| {})
+        .build()
+        .await?;
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
 
     // ----- Execute
-    let result = authr_plugins::auth::handlers::identify_oauth_callback(&pool, "unknown-state").await;
+    let result = identify_oauth_callback(&pool, "unknown-state").await;
 
     // ----- Verify
 
     // Response
-    assert!(matches!(result, Err(authr_plugins::auth::error::ServerError::InvalidVerificationToken)));
+    assert!(matches!(
+        result,
+        Err(authr_plugins::auth::error::ServerError::InvalidVerificationToken)
+    ));
 
     Ok(())
 }
 
 #[tokio::test]
-async fn identify_oauth_callback_rejects_malformed_transaction() -> Result<(), Box<dyn Error + Send + Sync>> {
+async fn identify_oauth_callback_rejects_malformed_transaction()
+-> Result<(), Box<dyn Error + Send + Sync>> {
     init_tracing();
 
     // ----- Setup
-    let router = with_auth(create_authr(create_pool().await?, |_| {})?, |_| {}).build().await?;
+    let router = with_auth(create_authr(create_pool().await?, |_| {})?, |_| {})
+        .build()
+        .await?;
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
     pool.create_verification(Verification::new(
-        "oauth:malformed-identify".to_owned(), "not-json".to_owned(), Utc::now() + Duration::minutes(5),
-    )).await?;
+        "oauth:malformed-identify".to_owned(),
+        "not-json".to_owned(),
+        Utc::now() + Duration::minutes(5),
+    ))
+    .await?;
 
     // ----- Execute
-    let result = authr_plugins::auth::handlers::identify_oauth_callback(&pool, "malformed-identify").await;
+    let result = identify_oauth_callback(&pool, "malformed-identify").await;
 
     // ----- Verify
 
     // Response
-    assert!(matches!(result, Err(authr_plugins::auth::error::ServerError::InvalidVerificationToken)));
+    assert!(matches!(
+        result,
+        Err(authr_plugins::auth::error::ServerError::InvalidVerificationToken)
+    ));
 
     Ok(())
 }
 
 #[tokio::test]
-async fn identify_oauth_callback_rejects_expired_transaction() -> Result<(), Box<dyn Error + Send + Sync>> {
+async fn identify_oauth_callback_rejects_expired_transaction()
+-> Result<(), Box<dyn Error + Send + Sync>> {
     init_tracing();
 
     // ----- Setup
-    let router = with_auth(create_authr(create_pool().await?, |_| {})?, |_| {}).build().await?;
+    let router = with_auth(create_authr(create_pool().await?, |_| {})?, |_| {})
+        .build()
+        .await?;
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
     let transaction = OAuthTransaction {
         provider_id: "test".to_owned(),
@@ -661,16 +692,22 @@ async fn identify_oauth_callback_rejects_expired_transaction() -> Result<(), Box
         browser_binding_hash: "binding-hash".to_owned(),
     };
     pool.create_verification(Verification::new(
-        "oauth:expired-identify".to_owned(), serde_json::to_string(&transaction)?, Utc::now() - Duration::minutes(1),
-    )).await?;
+        "oauth:expired-identify".to_owned(),
+        serde_json::to_string(&transaction)?,
+        Utc::now() - Duration::minutes(1),
+    ))
+    .await?;
 
     // ----- Execute
-    let result = authr_plugins::auth::handlers::identify_oauth_callback(&pool, "expired-identify").await;
+    let result = identify_oauth_callback(&pool, "expired-identify").await;
 
     // ----- Verify
 
     // Response
-    assert!(matches!(result, Err(authr_plugins::auth::error::ServerError::InvalidVerificationToken)));
+    assert!(matches!(
+        result,
+        Err(authr_plugins::auth::error::ServerError::InvalidVerificationToken)
+    ));
 
     Ok(())
 }

@@ -1,6 +1,5 @@
-
 use serde::{Deserialize, Serialize};
-use uniroute::{HttpRequest, HttpResponse, StatusCode, ToResponse, extract, header};
+use uniroute::{HttpRequest, HttpResponse, StatusCode, extract, header};
 use utoipa::ToSchema;
 
 use authr_core::{
@@ -13,7 +12,7 @@ use crate::auth::{
     AuthPluginContext,
     cookies::build_oauth_binding_cookie,
     database::operations::AuthDatabaseOperations,
-    handlers::ErrorResponse,
+    handlers::{ErrorResponse, types::impl_auth_error_response},
     types::Verification,
     utils::{get_provider_callback_url, resolve_callback_url},
 };
@@ -30,20 +29,21 @@ pub struct SignInSocialRequest {
     /// ID of the configured OAuth provider.
     pub provider: String,
 
-    /// Unvalidated application URL to redirect to after authentication.
+    /// Application URL to redirect to after successful authentication.
     #[serde(rename = "callbackURL")]
     pub callback_url: Option<String>,
 
-    /// Return the authorization URL without redirecting.
+    /// Whether to return the authorization URL instead of redirecting.
     #[serde(default)]
     pub disable_redirect: bool,
 
-    /// Override the provider's default OAuth scopes.
+    /// Overrides the provider's default scopes when provided.
     pub scopes: Option<Vec<String>>,
 }
 
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct SignInSocialResponse {
+    /// Authorization URL to redirect the user to for authentication.
     pub url: String,
 }
 
@@ -64,7 +64,8 @@ pub enum SignInSocialError {
     #[error("Failed to serialize OAuth transaction")]
     TransactionSerializationFailed,
     #[error("Database operation failed")]
-    DatabaseError,}
+    DatabaseError,
+}
 
 impl SignInSocialError {
     fn status_code(&self) -> StatusCode {
@@ -80,14 +81,7 @@ impl SignInSocialError {
     }
 }
 
-impl ToResponse for SignInSocialError {
-    type Body = uniroute::types::BoxBody;
-
-    fn to_response(self) -> uniroute::HttpResponse<Self::Body> {
-        HttpResponse::build(self.status_code())
-            .json(serde_json::json!({ "error": self.to_string() }))
-    }
-}
+impl_auth_error_response!(SignInSocialError);
 
 // -------------------- Handler --------------------
 

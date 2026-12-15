@@ -1,17 +1,17 @@
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
-use uniroute::{HttpRequest, HttpResponse, StatusCode, ToResponse, extract};
+use uniroute::{HttpRequest, HttpResponse, StatusCode, extract};
 use utoipa::ToSchema;
 
 use authr_core::{
     AuthrConfig, AuthrPool, crypto::generate_random_token, middleware::get_request_origin,
 };
 
+use super::VERIFICATION_PREFIX_EMAIL;
 use crate::auth::{
     AuthPluginContext,
     database::operations::AuthDatabaseOperations,
-    handlers::ErrorResponse,
-    handlers::VERIFICATION_PREFIX_EMAIL,
+    handlers::{ErrorResponse, types::impl_auth_error_response},
     types::Verification,
     utils::{build_verify_email_url, resolve_callback_url},
 };
@@ -72,14 +72,7 @@ impl SendVerificationEmailError {
     }
 }
 
-impl ToResponse for SendVerificationEmailError {
-    type Body = uniroute::types::BoxBody;
-
-    fn to_response(self) -> uniroute::HttpResponse<Self::Body> {
-        HttpResponse::build(self.status_code())
-            .json(serde_json::json!({ "error": self.to_string() }))
-    }
-}
+impl_auth_error_response!(SendVerificationEmailError);
 
 // -------------------- Handler --------------------
 

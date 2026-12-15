@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use uniroute::{HttpRequest, HttpResponse, StatusCode, ToResponse, extract};
+use uniroute::{HttpRequest, HttpResponse, StatusCode, extract};
 use utoipa::ToSchema;
 
 use authr_core::AuthrPool;
@@ -7,7 +7,7 @@ use authr_core::AuthrPool;
 use crate::auth::{
     AuthPluginContext,
     database::operations::AuthDatabaseOperations,
-    handlers::ErrorResponse,
+    handlers::{ErrorResponse, types::impl_auth_error_response},
     utils::{get_authenticated_session, needs_token_refresh, refresh_account},
 };
 
@@ -65,14 +65,7 @@ impl AccountInfoError {
     }
 }
 
-impl ToResponse for AccountInfoError {
-    type Body = uniroute::types::BoxBody;
-
-    fn to_response(self) -> uniroute::HttpResponse<Self::Body> {
-        HttpResponse::build(self.status_code())
-            .json(serde_json::json!({ "error": self.to_string() }))
-    }
-}
+impl_auth_error_response!(AccountInfoError);
 
 // -------------------- Handler --------------------
 
