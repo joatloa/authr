@@ -36,7 +36,7 @@ pub struct SetPasswordRequest {
 
 #[derive(Debug, thiserror::Error)]
 pub enum SetPasswordError {
-    #[error("Verify password is disabled")]
+    #[error("Password setting is disabled")]
     FeatureDisabled,
     #[error("Unauthenticated")]
     Unauthenticated,
@@ -61,9 +61,8 @@ impl SetPasswordError {
             Self::Unauthenticated => StatusCode::UNAUTHORIZED,
             Self::InvalidPassword | Self::InvalidCredentials => StatusCode::BAD_REQUEST,
             Self::CredentialAccountNotFound => StatusCode::NOT_FOUND,
-            Self::DatabaseError | Self::PasswordAlreadySet | Self::PasswordHashingFailed => {
-                StatusCode::INTERNAL_SERVER_ERROR
-            }
+            Self::DatabaseError | Self::PasswordHashingFailed => StatusCode::INTERNAL_SERVER_ERROR,
+            Self::PasswordAlreadySet => StatusCode::CONFLICT,
         }
     }
 }
@@ -85,7 +84,8 @@ impl_auth_error_response!(SetPasswordError);
         (status = 401, description = "Authentication required.", body = ErrorResponse),
         (status = 403, description = "Password authentication is disabled.", body = ErrorResponse),
         (status = 404, description = "Credential account not found.", body = ErrorResponse),
-        (status = 500, description = "Password is already set or an internal operation failed.", body = ErrorResponse)
+        (status = 409, description = "A password is already set.", body = ErrorResponse),
+        (status = 500, description = "Aan internal operation failed.", body = ErrorResponse)
     )
 )]
 #[tracing::instrument(name = "auth.set_password", skip_all)]

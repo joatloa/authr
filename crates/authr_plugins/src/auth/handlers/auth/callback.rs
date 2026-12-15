@@ -317,42 +317,121 @@ where
             })));
     }
 
-    // ----- Exchange authorization code
+    // ----- Resolve provider configuration
+    let provider = plugin_ctx
+        .config
+        .social_providers
+        .get(provider_id)
+        .ok_or(OAuthCallbackError::ProviderClientMissing)?;
+
+    let provider_uses_oidc = provider.oidc_config().is_some();
+
+    // Prevent switching between OIDC and generic OAuth transactions.
+    if provider_uses_oidc != transaction.nonce.is_some() {
+        return Err(OAuthCallbackError::InvalidVerificationToken);
+    }
+
+    // ----- Exchange authorization code and retrieve provider identity
     let code = query
         .code
         .ok_or(OAuthCallbackError::InvalidVerificationToken)?;
 
-    let oauth = plugin_ctx
-        .oauth2_client(provider_id)
-        .ok_or(OAuthCallbackError::ProviderClientMissing)?;
+    let (provider_user, access_token, refresh_token, expires_at, scopes, id_token) =
+        if provider_uses_oidc {
+            let nonce = transaction
+                .nonce
+                .as_deref()
+                .ok_or(OAuthCallbackError::InvalidVerificationToken)?;
 
-    let verifier = PkceCodeVerifier::new(transaction.code_verifier);
+            let identity = plugin_ctx
+                .oidc_client(provider_id)
+                .ok_or(OAuthCallbackError::ProviderClientMissing)?
+                .exchange_code(
+                    &code,
+                    &transaction.code_verifier,
+                    provider_callback_url,
+                    nonce,
+                )
+                .await
+                .map_err(|_| OAuthCallbackError::OAuthOperationFailed)?;
 
-    let tokens = match oauth
-        .exchange_code(&code, verifier.secret(), provider_callback_url)
-        .await
-    {
-        Ok(tokens) => tokens,
-        Err(error) => {
-            tracing::error!(error = %error, "OAuth token exchange failed");
+            let claims = identity.claims;
 
-            return Ok(HttpResponse::BadRequest()
-                .cookie(build_removal_oauth_binding_cookie(state))
-                .json(json!({"error": "token_exchange_failed"})));
-        }
-    };
+            let provider_user = ProviderUser {
+                id: claims.subject,
+                name: claims.name,
+                email: claims.email,
+                image: claims.picture,
+                email_verified: claims.email_verified.unwrap_or(false),
+            };
 
-    // ----- Retrieve provider profile
-    let provider_user = match oauth.get_user_info(tokens.access_token().secret()).await {
-        Ok(user) => user,
-        Err(error) => {
-            tracing::error!(error = %error, "Failed to retrieve provider user");
+            let expires_at = identity.expires_in.map(|duration| {
+                Utc::now() + Duration::seconds(duration.min(i64::MAX as u64) as i64)
+            });
 
-            return Ok(HttpResponse::BadRequest()
-                .cookie(build_removal_oauth_binding_cookie(state))
-                .json(json!({"error": "user_info_failed"})));
-        }
-    };
+            (
+                provider_user,
+                identity.access_token,
+                identity.refresh_token,
+                expires_at,
+                serialize_scopes(&identity.scopes),
+                Some(identity.id_token),
+            )
+        } else {
+            let oauth = plugin_ctx
+                .oauth2_client(provider_id)
+                .ok_or(OAuthCallbackError::ProviderClientMissing)?;
+
+            let verifier = PkceCodeVerifier::new(transaction.code_verifier);
+
+            let tokens = match oauth
+                .exchange_code(&code, verifier.secret(), provider_callback_url)
+                .await
+            {
+                Ok(tokens) => tokens,
+                Err(error) => {
+                    tracing::error!(error = %error, "OAuth token exchange failed");
+
+                    return Ok(HttpResponse::BadRequest()
+                        .cookie(build_removal_oauth_binding_cookie(state))
+                        .json(json!({"error": "token_exchange_failed"})));
+                }
+            };
+
+            let provider_user = match oauth.get_user_info(tokens.access_token().secret()).await {
+                Ok(user) => user,
+                Err(error) => {
+                    tracing::error!(error = %error, "Failed to retrieve provider user");
+
+                    return Ok(HttpResponse::BadRequest()
+                        .cookie(build_removal_oauth_binding_cookie(state))
+                        .json(json!({"error": "user_info_failed"})));
+                }
+            };
+
+            let expires_at = tokens.expires_in().map(|duration| {
+                Utc::now() + Duration::seconds(duration.as_secs().min(i64::MAX as u64) as i64)
+            });
+
+            let scopes = tokens.scopes().map(|scopes| {
+                scopes
+                    .iter()
+                    .map(|scope| scope.as_str().to_owned())
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            });
+
+            (
+                provider_user,
+                tokens.access_token().secret().to_owned(),
+                tokens
+                    .refresh_token()
+                    .map(|token| token.secret().to_owned()),
+                expires_at,
+                scopes,
+                None,
+            )
+        };
 
     // ----- Resolve local account configuration
     let account_cfg = &plugin_ctx.config.security.account;
@@ -371,29 +450,14 @@ where
             None => Err("user_not_found".to_owned()),
             Some(user) => {
                 if account_cfg.update_account_on_sign_in {
-                    let expires_at = tokens.expires_in().map(|duration| {
-                        Utc::now()
-                            + Duration::seconds(duration.as_secs().min(i64::MAX as u64) as i64)
-                    });
-
-                    let scopes = tokens.scopes().map(|scopes| {
-                        scopes
-                            .iter()
-                            .map(|scope| scope.as_str().to_owned())
-                            .collect::<Vec<_>>()
-                            .join(",")
-                    });
-
                     update_account_tokens(
                         &mut account,
-                        Some(tokens.access_token().secret().to_owned()),
-                        tokens
-                            .refresh_token()
-                            .map(|token| token.secret().to_owned()),
+                        Some(access_token.clone()),
+                        refresh_token.clone(),
                         expires_at,
                         None,
-                        scopes,
-                        None,
+                        scopes.clone(),
+                        id_token.clone(),
                     );
 
                     store
@@ -428,25 +492,6 @@ where
                 .json(json!({"error": "invalid_email"})));
         }
 
-        // ----- Extract provider tokens
-        let access_token = tokens.access_token().secret().to_owned();
-
-        let refresh_token = tokens
-            .refresh_token()
-            .map(|token| token.secret().to_owned());
-
-        let expires_at = tokens.expires_in().map(|duration| {
-            Utc::now() + Duration::seconds(duration.as_secs().min(i64::MAX as u64) as i64)
-        });
-
-        let scopes = tokens.scopes().map(|scopes| {
-            scopes
-                .iter()
-                .map(|scope| scope.as_str())
-                .collect::<Vec<_>>()
-                .join(",")
-        });
-
         // ----- Find or create local user
         match store
             .find_user_by_email(&email)
@@ -466,12 +511,12 @@ where
                             user.id,
                             provider_id.to_string(),
                             provider_user.id.clone(),
-                            Some(access_token),
-                            refresh_token,
+                            Some(access_token.clone()),
+                            refresh_token.clone(),
                             expires_at,
                             None,
-                            scopes,
-                            None,
+                            scopes.clone(),
+                            id_token.clone(),
                         ))
                         .await
                         .map_err(|_| OAuthCallbackError::DatabaseError)?;
@@ -503,7 +548,7 @@ where
                         expires_at,
                         None,
                         scopes,
-                        None,
+                        id_token,
                     )
                     .await
                     .map_err(|_| OAuthCallbackError::DatabaseError)?)

@@ -88,14 +88,14 @@ pub enum SignInEmailError {
 impl SignInEmailError {
     fn status_code(&self) -> StatusCode {
         match self {
-            Self::InvalidEmail | Self::InvalidPassword | Self::InvalidCallbackUrl => {
-                StatusCode::BAD_REQUEST
-            }
+            Self::InvalidEmail
+            | Self::InvalidPassword
+            | Self::InvalidCallbackUrl
+            | Self::InvalidRequestOrigin => StatusCode::BAD_REQUEST,
+            Self::FeatureDisabled => StatusCode::FORBIDDEN,
             Self::InvalidCredentials => StatusCode::UNAUTHORIZED,
             Self::EmailNotVerified => StatusCode::FORBIDDEN,
-            Self::FeatureDisabled
-            | Self::InvalidRequestOrigin
-            | Self::PasswordVerificationFailed
+            Self::PasswordVerificationFailed
             | Self::EmailVerificationSenderMissing
             | Self::DatabaseError
             | Self::SessionCreationFailed => StatusCode::INTERNAL_SERVER_ERROR,

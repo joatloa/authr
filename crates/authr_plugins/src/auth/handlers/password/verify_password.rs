@@ -104,6 +104,9 @@ where
     if !email_and_password_cfg.enabled {
         return Err(VerifyPasswordError::FeatureDisabled);
     }
+    if !plugin_ctx.is_password_valid(&body.password) {
+        return Err(VerifyPasswordError::InvalidPassword);
+    }
 
     // ----- Get authenticated user
     let user_id = {

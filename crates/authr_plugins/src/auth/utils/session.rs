@@ -78,8 +78,11 @@ where
 // -------------------- Session Freshness --------------------
 
 /// Determines whether a session is still considered fresh.
+///
+/// A zero `fresh_age` disables freshness validation.
 pub fn is_session_fresh(session: &Session, fresh_age: Duration) -> bool {
-    Utc::now().signed_duration_since(session.created_at) < fresh_age
+    fresh_age == Duration::zero()
+        || Utc::now().signed_duration_since(session.created_at) < fresh_age
 }
 
 /// A zero `fresh_age` disables freshness validation.
@@ -137,9 +140,7 @@ where
         return Err(AuthUtilityError::AccountLinkSessionInvalid);
     }
 
-    if session.created_at < now - plugin_cfg.security.session.fresh_age {
-        return Err(AuthUtilityError::SessionNotFresh);
-    }
+    ensure_fresh_session(plugin_cfg, &session)?;
 
     Ok(session)
 }

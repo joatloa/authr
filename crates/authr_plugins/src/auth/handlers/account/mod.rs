@@ -12,4 +12,4 @@ pub use list_accounts::*;
 pub use refresh_token::*;
 pub use unlink_account::*;
 
-pub const VERIFICATION_PREFIX_ACCOUNT_LINKING: &str = "oauth:";
+pub const VERIFICATION_PREFIX_ACCOUNT_LINKING: &str = "oauth:link:";

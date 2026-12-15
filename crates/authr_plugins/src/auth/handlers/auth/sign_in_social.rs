@@ -70,9 +70,8 @@ pub enum SignInSocialError {
 impl SignInSocialError {
     fn status_code(&self) -> StatusCode {
         match self {
-            Self::InvalidRequestOrigin | Self::InvalidCallbackUrl | Self::ProviderNotFound => {
-                StatusCode::BAD_REQUEST
-            }
+            Self::InvalidRequestOrigin | Self::InvalidCallbackUrl => StatusCode::BAD_REQUEST,
+            Self::ProviderNotFound => StatusCode::NOT_FOUND,
             Self::ProviderClientMissing
             | Self::TransactionSerializationFailed
             | Self::DatabaseError => StatusCode::INTERNAL_SERVER_ERROR,
@@ -95,7 +94,8 @@ impl_auth_error_response!(SignInSocialError);
     responses(
         (status = 200, description = "Authorization URL returned when redirection is disabled.", body = SignInSocialResponse),
         (status = 302, description = "Redirect to the provider authorization URL."),
-        (status = 400, description = "The request origin, callback URL, or OAuth provider is invalid.", body = ErrorResponse),
+        (status = 400, description = "The request origin or callback URL is invalid.", body = ErrorResponse),
+        (status = 404, description = "The OAuth provider was not found.", body = ErrorResponse),
         (status = 500, description = "Provider client, transaction serialization, or database operation failed.", body = ErrorResponse),
         (status = 502, description = "OAuth provider authorization URL generation failed.", body = ErrorResponse)
     )
@@ -147,10 +147,6 @@ where
 
     let provider_id = provider.id().to_owned();
 
-    let oauth = plugin_ctx
-        .oauth2_client(&provider_id)
-        .ok_or(SignInSocialError::ProviderClientMissing)?;
-
     // ----- Create OAuth transaction
     let (code_challenge, code_verifier) = generate_pkce_pair();
     let state = generate_random_token();
@@ -158,20 +154,47 @@ where
     let browser_binding_token = generate_random_token();
     let browser_binding_hash = store.hash_session_token(&browser_binding_token);
 
-    let authorization_url = oauth
-        .authorization_url_with_scopes(
-            &state,
-            code_challenge,
-            &provider_callback_url,
-            body.scopes.as_deref(),
-        )
-        .map_err(|_| SignInSocialError::OAuthOperationFailed)?;
+    // ----- Build authorization URL
+    let (authorization_url, nonce) = if provider.oidc_config().is_some() {
+        let nonce = generate_random_token();
+
+        let oidc = plugin_ctx
+            .oidc_client(&provider_id)
+            .ok_or(SignInSocialError::ProviderClientMissing)?;
+
+        let authorization = oidc
+            .authorization_url_with_scopes(
+                &state,
+                &nonce,
+                code_challenge,
+                &provider_callback_url,
+                body.scopes.as_deref(),
+            )
+            .map_err(|_| SignInSocialError::OAuthOperationFailed)?;
+
+        (authorization.url, Some(authorization.nonce))
+    } else {
+        let oauth = plugin_ctx
+            .oauth2_client(&provider_id)
+            .ok_or(SignInSocialError::ProviderClientMissing)?;
+
+        let authorization_url = oauth
+            .authorization_url_with_scopes(
+                &state,
+                code_challenge,
+                &provider_callback_url,
+                body.scopes.as_deref(),
+            )
+            .map_err(|_| SignInSocialError::OAuthOperationFailed)?;
+
+        (authorization_url, None)
+    };
 
     let transaction = OAuthTransaction {
         provider_id: provider_id.clone(),
         code_verifier: code_verifier.secret().to_owned(),
         callback_url,
-        nonce: None,
+        nonce,
         link: None,
         browser_binding_hash,
     };
