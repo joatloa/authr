@@ -53,8 +53,6 @@ pub enum SendVerificationEmailError {
     InvalidEmail,
     #[error("Database operation failed")]
     DatabaseError,
-    #[error("Verification email delivery failed")]
-    VerificationEmailDeliveryFailed,
 }
 
 impl SendVerificationEmailError {
@@ -67,7 +65,6 @@ impl SendVerificationEmailError {
             Self::EmailVerificationSenderMissing | Self::DatabaseError => {
                 StatusCode::INTERNAL_SERVER_ERROR
             }
-            Self::VerificationEmailDeliveryFailed => StatusCode::BAD_GATEWAY,
         }
     }
 }
@@ -88,7 +85,6 @@ impl_auth_error_response!(SendVerificationEmailError);
         (status = 400, description = "The request origin, callback URL, or email address is invalid.", body = ErrorResponse),
         (status = 403, description = "Email verification is disabled.", body = ErrorResponse),
         (status = 500, description = "Verification sender configuration or database operation failed.", body = ErrorResponse),
-        (status = 502, description = "Verification email delivery failed.", body = ErrorResponse)
     )
 )]
 #[tracing::instrument(name = "auth.send_verification_email", skip_all, err)]
@@ -179,12 +175,14 @@ where
     {
         tracing::error!(error = %error, "Failed to send verification email");
 
-        store
-            .delete_verifications_by_identifier(&identifier)
-            .await
-            .map_err(|_| SendVerificationEmailError::DatabaseError)?;
+        if let Err(cleanup_error) = store.delete_verifications_by_identifier(&identifier).await {
+            tracing::error!(
+                error = %cleanup_error,
+                "Failed to clean up email verification"
+            );
+        }
 
-        return Err(SendVerificationEmailError::VerificationEmailDeliveryFailed);
+        return Ok(HttpResponse::Ok().json(SendVerificationEmailResponse { status: true }));
     }
 
     tracing::info!("Verification email sent successfully");

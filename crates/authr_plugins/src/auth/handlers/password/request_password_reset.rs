@@ -54,8 +54,6 @@ pub enum RequestPasswordResetError {
     InvalidRedirectUrl,
     #[error("Database operation failed")]
     DatabaseError,
-    #[error("Failed to send password reset email")]
-    PasswordResetDeliveryFailed,
 }
 
 impl RequestPasswordResetError {
@@ -65,9 +63,7 @@ impl RequestPasswordResetError {
             Self::InvalidEmail | Self::InvalidRequestOrigin | Self::InvalidRedirectUrl => {
                 StatusCode::BAD_REQUEST
             }
-            Self::SenderMissing | Self::DatabaseError | Self::PasswordResetDeliveryFailed => {
-                StatusCode::INTERNAL_SERVER_ERROR
-            }
+            Self::SenderMissing | Self::DatabaseError => StatusCode::INTERNAL_SERVER_ERROR,
         }
     }
 }
@@ -190,12 +186,18 @@ where
     {
         tracing::error!(error = %error, "Failed to send password reset email");
 
-        store
-            .delete_verifications_by_identifier(&identifier)
-            .await
-            .map_err(|_| RequestPasswordResetError::DatabaseError)?;
+        if let Err(cleanup_error) = store.delete_verifications_by_identifier(&identifier).await {
+            tracing::error!(
+                error = %cleanup_error,
+                "Failed to clean up password reset verification"
+            );
+        }
 
-        return Err(RequestPasswordResetError::PasswordResetDeliveryFailed);
+        return Ok(HttpResponse::Ok().json(RequestPasswordResetResponse {
+            status: true,
+            message: "If this email exists in our system, check your email for the reset link"
+                .to_string(),
+        }));
     }
 
     tracing::info!("Password reset requested");

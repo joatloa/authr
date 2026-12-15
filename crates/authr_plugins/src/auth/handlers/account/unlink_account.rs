@@ -113,6 +113,7 @@ where
     }
 
     // ----- Delete Account
+    // TODO: Under concurent requests, the last account could also be deleted.
     let success = store
         .delete_account_by_id(&account.id.to_string())
         .await
