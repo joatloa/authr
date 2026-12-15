@@ -15,14 +15,19 @@ use uniroute::{
 };
 
 use crate::{
-    common::{AuthrTestBuilder, BACKEND_ORIGIN, TEST_EMAIL, create_pool, operations::sign_up},
+    common::{
+        AuthrTestBuilder, BACKEND_ORIGIN, BASE_PATH, TEST_EMAIL, create_pool, operations::sign_up,
+    },
     utils::{fixtures::seed_user, log::init_tracing},
 };
 
 async fn unlink_account(router: &Router, token: &str, body: Value) -> (StatusCode, Value) {
     // ----- Execute request
     let request = TestRequest::post()
-        .uri(format!("{}{}", BACKEND_ORIGIN, UNLINK_ACCOUNT_PATH))
+        .uri(format!(
+            "{}{}{}",
+            BACKEND_ORIGIN, BASE_PATH, UNLINK_ACCOUNT_PATH
+        ))
         .insert_header(("cookie", format!("authr_session={token}")))
         .set_json(body);
 

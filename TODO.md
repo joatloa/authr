@@ -16,6 +16,29 @@
 - `crates/authr_plugins/src/auth/handlers/email/verify_email.rs`
 - `crates/authr_plugins/src/auth/handlers/auth/callback.rs`
 
+## **TODO — Runtime schema definition and validation crate**
+
+**Goal:** Create a reusable crate that allows applications to define, inspect, and validate schemas dynamically at runtime.
+
+- Research existing Rust crates and approaches for runtime-defined schemas.
+- Define the schema representation and supported data types.
+- Support defining schemas programmatically at runtime.
+- Support nested objects, arrays, optional fields, and constraints.
+- Implement runtime validation of values against defined schemas.
+- Provide structured validation errors, including field paths and failure reasons.
+- Support serializing and deserializing schema definitions.
+- Consider schema composition and reusable definitions.
+- Evaluate JSON Schema compatibility and potential interoperability.
+- Add comprehensive unit and integration tests.
+- Document the public API and usage examples.
+
+**Potential use cases in Authr:**
+
+- Runtime-defined user fields.
+- Custom user metadata.
+- Plugin-defined configuration.
+- Dynamic validation of application-specific data.
+- Extensible schemas without requiring compile-time Rust types.
 
 ### F-10 — Rate limiting is proxy-blind and per-process
 

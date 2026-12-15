@@ -16,7 +16,9 @@ use uniroute::{
 };
 
 use crate::{
-    common::{AuthrTestBuilder, BACKEND_ORIGIN, TEST_EMAIL, create_pool, operations::sign_up},
+    common::{
+        AuthrTestBuilder, BACKEND_ORIGIN, BASE_PATH, TEST_EMAIL, create_pool, operations::sign_up,
+    },
     utils::{log::init_tracing, oauth::MockOAuth},
 };
 
@@ -24,8 +26,8 @@ async fn account_info(router: &Router, token: &str, account_id: &str) -> (Status
     // ----- Execute request
     let request = TestRequest::get()
         .uri(format!(
-            "{}{}?accountId={account_id}",
-            BACKEND_ORIGIN, ACCOUNT_INFO_PATH
+            "{}{}{}?accountId={account_id}",
+            BACKEND_ORIGIN, BASE_PATH, ACCOUNT_INFO_PATH
         ))
         .insert_header(("cookie", format!("authr_session={token}")));
 

@@ -1,7 +1,7 @@
 pub const APP_NAME: &str = "Authr Tests";
-pub const BASE_PATH: &str = "/api";
 
 pub const BACKEND_ORIGIN: &str = "https://auth.example.com";
+pub const BASE_PATH: &str = "/api";
 pub const FRONTEND_ORIGIN: &str = "https://app.example.com";
 
 pub const TEST_PASSWORD: &str = "password123";

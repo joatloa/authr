@@ -16,14 +16,19 @@ use uniroute::{
 };
 
 use crate::{
-    common::{AuthrTestBuilder, BACKEND_ORIGIN, TEST_EMAIL, create_pool, operations::sign_up},
+    common::{
+        AuthrTestBuilder, BACKEND_ORIGIN, BASE_PATH, TEST_EMAIL, create_pool, operations::sign_up,
+    },
     utils::{log::init_tracing, oauth::MockOAuth},
 };
 
 async fn get_access_token(router: &Router, token: &str, body: Value) -> (StatusCode, Value) {
     // ----- Execute request
     let request = TestRequest::post()
-        .uri(format!("{}{}", BACKEND_ORIGIN, GET_ACCESS_TOKEN_PATH))
+        .uri(format!(
+            "{}{}{}",
+            BACKEND_ORIGIN, BASE_PATH, GET_ACCESS_TOKEN_PATH
+        ))
         .insert_header(("cookie", format!("authr_session={token}")))
         .set_json(body);
 

@@ -13,7 +13,10 @@ use uniroute::{
 };
 
 use crate::{
-    common::{AuthrTestBuilder, BACKEND_ORIGIN, FRONTEND_ORIGIN, create_pool, operations::sign_up},
+    common::{
+        AuthrTestBuilder, BACKEND_ORIGIN, BASE_PATH, FRONTEND_ORIGIN, create_pool,
+        operations::sign_up,
+    },
     utils::{log::init_tracing, oauth::MockOAuth},
 };
 
@@ -25,7 +28,10 @@ async fn request_link_social(
 ) -> (StatusCode, HeaderMap, Value) {
     // ----- Execute request
     let request = TestRequest::post()
-        .uri(format!("{}{}", BACKEND_ORIGIN, LINK_SOCIAL_PATH))
+        .uri(format!(
+            "{}{}{}",
+            BACKEND_ORIGIN, BASE_PATH, LINK_SOCIAL_PATH
+        ))
         .insert_header(("origin", origin))
         .insert_header(("cookie", format!("authr_session={token}")))
         .set_json(body);

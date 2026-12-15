@@ -12,14 +12,19 @@ use uniroute::{
 };
 
 use crate::{
-    common::{AuthrTestBuilder, BACKEND_ORIGIN, TEST_EMAIL, create_pool, operations::sign_up},
+    common::{
+        AuthrTestBuilder, BACKEND_ORIGIN, BASE_PATH, TEST_EMAIL, create_pool, operations::sign_up,
+    },
     utils::log::init_tracing,
 };
 
 async fn update_user(router: &Router, token: &str, body: Value) -> (StatusCode, Value) {
     // ----- Execute request
     let request = TestRequest::patch()
-        .uri(format!("{}{}", BACKEND_ORIGIN, UPDATE_USER_PATH))
+        .uri(format!(
+            "{}{}{}",
+            BACKEND_ORIGIN, BASE_PATH, UPDATE_USER_PATH
+        ))
         .insert_header(("cookie", format!("authr_session={token}")))
         .set_json(body);
 

@@ -13,14 +13,17 @@ use uniroute::{
 };
 
 use crate::{
-    common::{AuthrTestBuilder, BACKEND_ORIGIN, FRONTEND_ORIGIN, create_pool},
+    common::{AuthrTestBuilder, BACKEND_ORIGIN, BASE_PATH, FRONTEND_ORIGIN, create_pool},
     utils::{log::init_tracing, oauth::MockOAuth},
 };
 
 pub async fn sign_in_social(router: &Router, body: Value) -> (StatusCode, HeaderMap, Value) {
     // ----- Execute request
     let request = TestRequest::post()
-        .uri(format!("{}{}", BACKEND_ORIGIN, SIGN_IN_SOCIAL_PATH))
+        .uri(format!(
+            "{}{}{}",
+            BACKEND_ORIGIN, BASE_PATH, SIGN_IN_SOCIAL_PATH
+        ))
         .insert_header(("origin", FRONTEND_ORIGIN))
         .set_json(body);
 

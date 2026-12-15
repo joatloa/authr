@@ -16,7 +16,7 @@ use uniroute::{
 
 use crate::{
     common::{
-        AuthrTestBuilder, BACKEND_ORIGIN, FRONTEND_ORIGIN, TEST_EMAIL, create_pool,
+        AuthrTestBuilder, BACKEND_ORIGIN, BASE_PATH, FRONTEND_ORIGIN, TEST_EMAIL, create_pool,
         operations::sign_up,
     },
     utils::{fixtures::seed_oidc_account, log::init_tracing, oidc::MockOidc, requests::set_cookie},
@@ -29,7 +29,7 @@ pub async fn sign_out(
 ) -> (StatusCode, HeaderMap, Value) {
     // ----- Execute request
     let mut request = TestRequest::post()
-        .uri(format!("{}{}", BACKEND_ORIGIN, SIGN_OUT_PATH))
+        .uri(format!("{}{}{}", BACKEND_ORIGIN, BASE_PATH, SIGN_OUT_PATH))
         .insert_header(("origin", FRONTEND_ORIGIN))
         .set_json(body);
 

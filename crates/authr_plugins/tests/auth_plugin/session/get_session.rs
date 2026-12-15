@@ -16,13 +16,16 @@ use uniroute::{
 };
 
 use crate::{
-    common::{AuthrTestBuilder, BACKEND_ORIGIN, create_pool},
+    common::{AuthrTestBuilder, BACKEND_ORIGIN, BASE_PATH, create_pool},
     utils::{fixtures::seed_user, log::init_tracing},
 };
 
 async fn get_session(router: &Router, token: Option<&str>) -> (StatusCode, Value) {
     // ----- Execute request
-    let mut request = TestRequest::get().uri(format!("{}{}", BACKEND_ORIGIN, GET_SESSION_PATH));
+    let mut request = TestRequest::get().uri(format!(
+        "{}{}{}",
+        BACKEND_ORIGIN, BASE_PATH, GET_SESSION_PATH
+    ));
     if let Some(token) = token {
         request = request.insert_header(("cookie", format!("authr_session={token}")));
     }

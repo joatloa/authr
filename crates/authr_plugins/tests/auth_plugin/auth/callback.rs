@@ -20,14 +20,17 @@ use uniroute::{
 };
 
 use crate::{
-    common::{AuthrTestBuilder, BACKEND_ORIGIN, FRONTEND_ORIGIN, create_pool},
+    common::{AuthrTestBuilder, BACKEND_ORIGIN, BASE_PATH, FRONTEND_ORIGIN, create_pool},
     utils::{fixtures::seed_oauth_transaction, log::init_tracing, oauth::MockOAuth},
 };
 
 pub async fn oauth_callback(router: &Router, query: &str) -> (StatusCode, HeaderMap, Value) {
     // ----- Execute request
     let request = TestRequest::get()
-        .uri(format!("{}{}?{query}", BACKEND_ORIGIN, OAUTH_CALLBACK_PATH))
+        .uri(format!(
+            "{}{}{}?{query}",
+            BACKEND_ORIGIN, BASE_PATH, OAUTH_CALLBACK_PATH
+        ))
         .insert_header(("origin", FRONTEND_ORIGIN));
 
     let response = call_service(router, request).await.unwrap();

@@ -15,14 +15,19 @@ use uniroute::{
 };
 
 use crate::{
-    common::{AuthrTestBuilder, BACKEND_ORIGIN, TEST_EMAIL, create_pool, operations::sign_up},
+    common::{
+        AuthrTestBuilder, BACKEND_ORIGIN, BASE_PATH, TEST_EMAIL, create_pool, operations::sign_up,
+    },
     utils::log::init_tracing,
 };
 
 async fn list_accounts(router: &Router, token: &str) -> (StatusCode, Value) {
     // ----- Execute request
     let request = TestRequest::get()
-        .uri(format!("{}{}", BACKEND_ORIGIN, LIST_ACCOUNTS_PATH))
+        .uri(format!(
+            "{}{}{}",
+            BACKEND_ORIGIN, BASE_PATH, LIST_ACCOUNTS_PATH
+        ))
         .insert_header(("cookie", format!("authr_session={token}")));
 
     let response = call_service(router, request).await.unwrap();

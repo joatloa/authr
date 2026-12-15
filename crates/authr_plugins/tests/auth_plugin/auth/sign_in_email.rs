@@ -19,8 +19,8 @@ use uniroute::{
 use crate::{
     auth::sign_up_email::sign_up_email,
     common::{
-        AuthrTestBuilder, BACKEND_ORIGIN, FRONTEND_ORIGIN, TEST_EMAIL, TEST_NAME, TEST_PASSWORD,
-        create_pool,
+        AuthrTestBuilder, BACKEND_ORIGIN, BASE_PATH, FRONTEND_ORIGIN, TEST_EMAIL, TEST_NAME,
+        TEST_PASSWORD, create_pool,
     },
     utils::{
         integrations::MockEmailVerificationSender, log::init_tracing, requests::error_message,
@@ -33,7 +33,10 @@ pub async fn sign_in_email(
 ) -> (StatusCode, uniroute::HeaderMap, serde_json::Value) {
     // ----- Execute request
     let request = TestRequest::post()
-        .uri(format!("{}{}", BACKEND_ORIGIN, SIGN_IN_EMAIL_PATH))
+        .uri(format!(
+            "{}{}{}",
+            BACKEND_ORIGIN, BASE_PATH, SIGN_IN_EMAIL_PATH
+        ))
         .insert_header(("origin", FRONTEND_ORIGIN))
         .set_json(body);
 

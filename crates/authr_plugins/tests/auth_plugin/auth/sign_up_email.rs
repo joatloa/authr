@@ -15,8 +15,8 @@ use uniroute::{
 use crate::{
     auth::verification_config,
     common::{
-        AuthrTestBuilder, BACKEND_ORIGIN, FRONTEND_ORIGIN, TEST_EMAIL, TEST_NAME, TEST_PASSWORD,
-        create_pool,
+        AuthrTestBuilder, BACKEND_ORIGIN, BASE_PATH, FRONTEND_ORIGIN, TEST_EMAIL, TEST_NAME,
+        TEST_PASSWORD, create_pool,
     },
     utils::{
         fixtures::seed_user,
@@ -30,7 +30,10 @@ use crate::{
 pub async fn sign_up_email(router: &Router, body: Value) -> (StatusCode, HeaderMap, Value) {
     // ----- Execute request
     let request = TestRequest::post()
-        .uri(format!("{}{}", BACKEND_ORIGIN, SIGN_UP_EMAIL_PATH))
+        .uri(format!(
+            "{}{}{}",
+            BACKEND_ORIGIN, BASE_PATH, SIGN_UP_EMAIL_PATH
+        ))
         .insert_header(("origin", FRONTEND_ORIGIN))
         .set_json(body);
 
