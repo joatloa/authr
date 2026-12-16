@@ -17,7 +17,8 @@ use uniroute::{
 
 use crate::{
     common::{
-        AuthrTestBuilder, BACKEND_ORIGIN, BASE_PATH, TEST_EMAIL, create_pool, operations::sign_up,
+        AuthrTestBuilder, BACKEND_ORIGIN, BASE_PATH, FRONTEND_ORIGIN, TEST_EMAIL, create_pool,
+        operations::sign_up,
     },
     utils::{fixtures::seed_user, log::init_tracing, oauth::MockOAuth},
 };
@@ -29,6 +30,7 @@ async fn refresh_token(router: &Router, token: &str, body: Value) -> (StatusCode
             "{}{}{}",
             BACKEND_ORIGIN, BASE_PATH, REFRESH_TOKEN_PATH
         ))
+        .insert_header(("origin", FRONTEND_ORIGIN))
         .insert_header(("cookie", format!("authr_session={token}")))
         .set_json(body);
 

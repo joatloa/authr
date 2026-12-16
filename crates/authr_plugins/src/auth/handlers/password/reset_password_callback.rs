@@ -73,7 +73,7 @@ impl_auth_error_response!(ResetPasswordCallbackError);
         (status = 500, description = "Database operation failed.", body = ErrorResponse)
     )
 )]
-#[tracing::instrument(name = "auth.reset_password_callback", skip_all, err)]
+#[tracing::instrument(name = "reset_password_callback", skip_all, err)]
 pub async fn reset_password_callback<P>(
     req: HttpRequest,
     store: extract::Data<AuthrPool<P>>,

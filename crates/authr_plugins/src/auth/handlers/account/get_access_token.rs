@@ -77,7 +77,7 @@ impl_auth_error_response!(GetAccessTokenError);
         (status = 502, description = "Refreshing the access token failed.", body = ErrorResponse)
     )
 )]
-#[tracing::instrument(name = "auth.get_access_token", skip_all, err)]
+#[tracing::instrument(name = "get_access_token", skip_all, err)]
 pub async fn get_access_token<P>(
     req: HttpRequest,
     store: extract::Data<AuthrPool<P>>,

@@ -80,7 +80,7 @@ impl_auth_error_response!(VerifyPasswordError);
         (status = 500, description = "Database or password verification failed.", body = ErrorResponse)
     )
 )]
-#[tracing::instrument(name = "auth.verify_password", skip_all)]
+#[tracing::instrument(name = "verify_password", skip_all)]
 pub async fn verify_password<P>(
     req: HttpRequest,
     store: extract::Data<AuthrPool<P>>,

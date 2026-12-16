@@ -61,7 +61,7 @@ impl_auth_error_response!(GetSessionError);
         (status = 500, description = "Database operation or session refresh failed.", body = ErrorResponse)
     )
 )]
-#[tracing::instrument(name = "auth.get_session", skip_all, err)]
+#[tracing::instrument(name = "get_session", skip_all, err)]
 pub async fn get_session<P>(
     req: HttpRequest,
     store: extract::Data<AuthrPool<P>>,

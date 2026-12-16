@@ -86,7 +86,7 @@ impl_auth_error_response!(RequestPasswordResetError);
         (status = 500, description = "Password reset sender, database, or email delivery failed.", body = ErrorResponse)
     )
 )]
-#[tracing::instrument(name = "auth.request_password_reset", skip_all, err)]
+#[tracing::instrument(name = "request_password_reset", skip_all, err)]
 pub async fn request_password_reset<P>(
     req: HttpRequest,
     store: extract::Data<AuthrPool<P>>,

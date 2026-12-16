@@ -8,10 +8,10 @@ use authr_core::{AuthrConfig, AuthrPool, middleware::get_request_origin};
 use super::VERIFICATION_PREFIX_DELETE_USER;
 use crate::auth::{
     AuthPluginContext,
-    cookies::build_removal_session_cookie,
+    cookies::{build_removal_session_cookie, extract_session_token},
     database::operations::AuthDatabaseOperations,
     handlers::{ErrorResponse, types::impl_auth_error_response},
-    utils::{get_authenticated_session, resolve_callback_url},
+    utils::{resolve_callback_url, resolve_session},
 };
 
 // -------------------- Constants --------------------
@@ -95,7 +95,7 @@ impl_auth_error_response!(DeleteUserCallbackError);
         (status = 500, description = "Database operation failed.", body = ErrorResponse)
     )
 )]
-#[tracing::instrument(name = "auth.delete_user_callback", skip_all, err)]
+#[tracing::instrument(name = "delete_user_callback", skip_all, err)]
 pub async fn delete_user_callback<P>(
     req: HttpRequest,
     store: extract::Data<AuthrPool<P>>,
@@ -116,14 +116,16 @@ where
         return Err(DeleteUserCallbackError::FeatureDisabled);
     }
 
-    // ----- Get authenticated user
-    let user_id = {
-        let extensions = req.extensions();
-        let authenticated = get_authenticated_session(&extensions)
-            .ok_or(DeleteUserCallbackError::Unauthenticated)?;
+    // ----- Resolve authenticated session
+    let session_token =
+        extract_session_token(&req).ok_or(DeleteUserCallbackError::Unauthenticated)?;
 
-        authenticated.user.id.to_string()
-    };
+    let authenticated = resolve_session(&store, &plugin_ctx.config, &session_token)
+        .await
+        .map_err(|_| DeleteUserCallbackError::DatabaseError)?
+        .ok_or(DeleteUserCallbackError::Unauthenticated)?;
+
+    let user_id = authenticated.user.id.to_string();
 
     // ----- Resolve callback URL
     let request_origin =

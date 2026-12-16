@@ -5,7 +5,7 @@ use uniroute::{
     test::{TestRequest, call_service, read_body_json},
 };
 
-use crate::common::{BACKEND_ORIGIN, BASE_PATH};
+use crate::common::{BACKEND_ORIGIN, BASE_PATH, FRONTEND_ORIGIN};
 
 pub async fn verify_password(
     router: &Router,
@@ -18,6 +18,7 @@ pub async fn verify_password(
             "{}{}{}",
             BACKEND_ORIGIN, BASE_PATH, VERIFY_PASSWORD_PATH
         ))
+        .insert_header(("origin", FRONTEND_ORIGIN))
         .set_json(body);
 
     if let Some(token) = token {

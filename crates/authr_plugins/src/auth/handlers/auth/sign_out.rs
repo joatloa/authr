@@ -75,7 +75,7 @@ impl_auth_error_response!(SignOutError);
     )
 )]
 #[tracing::instrument(
-    name = "auth.sign_out",
+    name = "sign_out",
     skip_all,
     fields(
         disable_redirect = body.disable_redirect,

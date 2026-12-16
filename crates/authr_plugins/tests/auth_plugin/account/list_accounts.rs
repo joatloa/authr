@@ -16,19 +16,24 @@ use uniroute::{
 
 use crate::{
     common::{
-        AuthrTestBuilder, BACKEND_ORIGIN, BASE_PATH, TEST_EMAIL, create_pool, operations::sign_up,
+        AuthrTestBuilder, BACKEND_ORIGIN, BASE_PATH, FRONTEND_ORIGIN, TEST_EMAIL, create_pool,
+        operations::sign_up,
     },
     utils::log::init_tracing,
 };
 
-async fn list_accounts(router: &Router, token: &str) -> (StatusCode, Value) {
+async fn list_accounts(router: &Router, token: Option<&str>) -> (StatusCode, Value) {
     // ----- Execute request
-    let request = TestRequest::get()
+    let mut request = TestRequest::get()
         .uri(format!(
             "{}{}{}",
             BACKEND_ORIGIN, BASE_PATH, LIST_ACCOUNTS_PATH
         ))
-        .insert_header(("cookie", format!("authr_session={token}")));
+        .insert_header(("origin", FRONTEND_ORIGIN));
+
+    if let Some(token) = token {
+        request = request.insert_header(("cookie", format!("authr_session={token}")));
+    }
 
     let response = call_service(router, request).await.unwrap();
 
@@ -70,7 +75,7 @@ async fn list_accounts_returns_accounts_for_authenticated_user()
     .await?;
 
     // ----- Execute
-    let (status, body) = list_accounts(&router, &token).await;
+    let (status, body) = list_accounts(&router, Some(&token)).await;
 
     // ----- Verify
 
@@ -101,7 +106,7 @@ async fn list_accounts_returns_empty_list_when_no_accounts_exist()
     let token = response.token.unwrap();
 
     // ----- Execute
-    let (status, body) = list_accounts(&router, &token).await;
+    let (status, body) = list_accounts(&router, Some(&token)).await;
 
     // ----- Verify
 
@@ -142,7 +147,7 @@ async fn list_accounts_maps_account_fields() -> Result<(), Box<dyn Error + Send 
     pool.create_account(account).await?;
 
     // ----- Execute
-    let (status, body) = list_accounts(&router, &token).await;
+    let (status, body) = list_accounts(&router, Some(&token)).await;
 
     // ----- Verify
 
@@ -186,7 +191,7 @@ async fn list_accounts_parses_scopes() -> Result<(), Box<dyn Error + Send + Sync
     .await?;
 
     // ----- Execute
-    let (status, body) = list_accounts(&router, &token).await;
+    let (status, body) = list_accounts(&router, Some(&token)).await;
 
     // ----- Verify
 
@@ -229,7 +234,7 @@ async fn list_accounts_returns_null_scopes_when_absent() -> Result<(), Box<dyn E
     .await?;
 
     // ----- Execute
-    let (status, body) = list_accounts(&router, &token).await;
+    let (status, body) = list_accounts(&router, Some(&token)).await;
 
     // ----- Verify
 
@@ -252,13 +257,12 @@ async fn list_accounts_rejects_missing_authenticated_session()
         .await?;
 
     // ----- Execute
-    let request = TestRequest::get().uri(format!("{BACKEND_ORIGIN}{LIST_ACCOUNTS_PATH}"));
-    let response = call_service(&router, request).await.unwrap();
+    let (status, _) = list_accounts(&router, None).await;
 
     // ----- Verify
 
     // Response
-    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
 
     Ok(())
 }

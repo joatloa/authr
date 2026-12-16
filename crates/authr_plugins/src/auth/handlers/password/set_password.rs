@@ -88,7 +88,7 @@ impl_auth_error_response!(SetPasswordError);
         (status = 500, description = "Aan internal operation failed.", body = ErrorResponse)
     )
 )]
-#[tracing::instrument(name = "auth.set_password", skip_all)]
+#[tracing::instrument(name = "set_password", skip_all)]
 pub async fn set_password<P>(
     req: HttpRequest,
     store: extract::Data<AuthrPool<P>>,

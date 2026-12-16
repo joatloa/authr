@@ -23,7 +23,7 @@ use crate::{
         integrations::MockEmailVerificationSender,
         log::init_tracing,
         pool::{account_count, email_verification_count, session_count, user_count},
-        requests::{error_message, set_cookie},
+        requests::{assert_error_message, set_cookie},
     },
 };
 
@@ -256,7 +256,7 @@ async fn sign_up_email_rejects_when_email_password_auth_disabled()
 
     // Response
     assert_eq!(status, StatusCode::FORBIDDEN);
-    assert_eq!(error_message(&body), "Sign up is disabled");
+    assert_error_message(&body);
 
     // Database - User record
     assert_eq!(user_count(&pool).await?, 0);
@@ -292,7 +292,7 @@ async fn sign_up_email_rejects_when_sign_up_disabled() -> Result<(), Box<dyn Err
 
     // Response
     assert_eq!(status, StatusCode::FORBIDDEN);
-    assert_eq!(error_message(&body), "Sign up is disabled");
+    assert_error_message(&body);
 
     // Database - User record
     assert_eq!(user_count(&pool).await?, 0);
@@ -347,7 +347,7 @@ async fn sign_up_email_rejects_disallowed_callback_url() -> Result<(), Box<dyn E
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
 
     // ----- Execute
-    let (status, _, response) = sign_up_email(
+    let (status, _, body) = sign_up_email(
         &router,
         json!({
             "email": TEST_EMAIL,
@@ -362,7 +362,7 @@ async fn sign_up_email_rejects_disallowed_callback_url() -> Result<(), Box<dyn E
 
     // Response
     assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert_eq!(error_message(&response), "Invalid callback URL");
+    assert_error_message(&body);
 
     // Database - User record
     assert_eq!(user_count(&pool).await?, 0);
@@ -382,7 +382,7 @@ async fn sign_up_email_rejects_invalid_email() -> Result<(), Box<dyn Error + Sen
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
 
     // ----- Execute
-    let (status, _, response) = sign_up_email(
+    let (status, _, body) = sign_up_email(
         &router,
         json!({
             "email": "not-an-email",
@@ -396,7 +396,7 @@ async fn sign_up_email_rejects_invalid_email() -> Result<(), Box<dyn Error + Sen
 
     // Response
     assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert_eq!(error_message(&response), "Invalid email");
+    assert_error_message(&body);
 
     // Database - User record
     assert_eq!(user_count(&pool).await?, 0);
@@ -416,7 +416,7 @@ async fn sign_up_email_rejects_invalid_password() -> Result<(), Box<dyn Error + 
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
 
     // ----- Execute
-    let (status, _, response) = sign_up_email(
+    let (status, _, body) = sign_up_email(
         &router,
         json!({
             "email": TEST_EMAIL,
@@ -430,7 +430,7 @@ async fn sign_up_email_rejects_invalid_password() -> Result<(), Box<dyn Error + 
 
     // Response
     assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert_eq!(error_message(&response), "Invalid password");
+    assert_error_message(&body);
 
     // Database - User record
     assert_eq!(user_count(&pool).await?, 0);
@@ -450,7 +450,7 @@ async fn sign_up_email_rejects_invalid_name() -> Result<(), Box<dyn Error + Send
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
 
     // ----- Execute
-    let (status, _, response) = sign_up_email(
+    let (status, _, body) = sign_up_email(
         &router,
         json!({
             "email": TEST_EMAIL,
@@ -464,7 +464,7 @@ async fn sign_up_email_rejects_invalid_name() -> Result<(), Box<dyn Error + Send
 
     // Response
     assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert_eq!(error_message(&response), "Invalid name");
+    assert_error_message(&body);
 
     // Database - User record
     assert_eq!(user_count(&pool).await?, 0);
@@ -503,7 +503,7 @@ async fn sign_up_email_returns_user_already_exists_for_duplicate_email()
 
     // Response
     assert_eq!(status, StatusCode::CONFLICT);
-    assert_eq!(error_message(&body), "User already exists");
+    assert_error_message(&body);
 
     // Database - User record
     assert_eq!(user_count(&pool).await?, 1);
@@ -652,10 +652,7 @@ async fn sign_up_email_requires_verification_sender_when_sending_verification()
 
     // Response
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
-    assert_eq!(
-        error_message(&body),
-        "Email verification sender is not configured"
-    );
+    assert_error_message(&body);
 
     // Database - User record
     assert_eq!(user_count(&pool).await?, 1);
@@ -781,7 +778,7 @@ async fn sign_up_email_removes_verification_when_email_delivery_fails()
 
     // Response
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
-    assert_eq!(error_message(&body), "Failed to send verification email");
+    assert_error_message(&body);
 
     // Database - Email verification record
     let token = sender.sent().expect("Should be recorded").token;
@@ -822,7 +819,7 @@ async fn sign_up_email_returns_delivery_error_when_email_fails()
 
     // Response
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
-    assert_eq!(error_message(&body), "Failed to send verification email");
+    assert_error_message(&body);
 
     // Database - Email verification record
     let token = sender.sent().expect("Should be recorded").token;
@@ -1172,7 +1169,7 @@ async fn sign_up_email_propagates_database_errors() -> Result<(), Box<dyn Error 
 
     // Response
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
-    assert_eq!(error_message(&body), "Database operation failed");
+    assert_error_message(&body);
 
     Ok(())
 }

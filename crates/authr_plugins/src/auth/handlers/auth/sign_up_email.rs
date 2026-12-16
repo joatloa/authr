@@ -127,7 +127,7 @@ impl_auth_error_response!(SignUpError);
     )
 )]
 #[tracing::instrument(
-    name = "auth.sign_up",
+    name = "sign_up",
     skip_all,
     fields(
         remember_me = body.remember_me,

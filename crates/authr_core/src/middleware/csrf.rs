@@ -14,6 +14,7 @@ pub async fn csrf_protection(
     payload: Payload,
     next: Next,
 ) -> Result<HttpResponse, UnirouteError> {
+    // ----- Skip Safe Methods
     if !is_unsafe_method(req.method()) {
         return next.call(req, payload).await;
     }
@@ -69,6 +70,8 @@ pub async fn csrf_protection(
     next.call(req, payload).await
 }
 
+// -------------------- Origin Validation --------------------
+
 #[derive(Debug)]
 pub enum OriginValidationError {
     MultipleOriginHeaders,
@@ -89,6 +92,7 @@ pub fn validate_request_origin(
     headers: &HeaderMap,
     authr_cfg: &AuthrConfig,
 ) -> Result<(), OriginValidationError> {
+    // ----- Validate Origin Header
     let origin_values = headers.get_all(header::ORIGIN).iter().collect::<Vec<_>>();
 
     if origin_values.len() > 1 {
@@ -111,6 +115,7 @@ pub fn validate_request_origin(
         };
     }
 
+    // ----- Validate Referer Header
     let referer_values = headers.get_all(header::REFERER).iter().collect::<Vec<_>>();
 
     if referer_values.len() != 1 {
@@ -131,6 +136,8 @@ pub fn validate_request_origin(
         Err(OriginValidationError::UntrustedReferer(origin))
     }
 }
+
+// -------------------- Helpers --------------------
 
 fn header_value<'a>(headers: &'a header::HeaderMap, name: &str) -> Option<&'a str> {
     headers.get(name).and_then(|value| value.to_str().ok())

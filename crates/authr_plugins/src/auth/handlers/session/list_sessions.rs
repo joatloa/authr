@@ -65,7 +65,7 @@ impl_auth_error_response!(ListSessionsError);
         (status = 500, description = "Database operation failed.", body = ErrorResponse)
     )
 )]
-#[tracing::instrument(name = "auth.list_sessions", skip_all, err)]
+#[tracing::instrument(name = "list_sessions", skip_all, err)]
 pub async fn list_sessions<P>(
     req: HttpRequest,
     store: extract::Data<AuthrPool<P>>,

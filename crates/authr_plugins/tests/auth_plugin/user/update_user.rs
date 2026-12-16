@@ -2,7 +2,10 @@ use std::error::Error;
 
 use authr_core::AuthrPool;
 use authr_plugins::{
-    auth::{database::operations::AuthDatabaseOperations, handlers::user::UPDATE_USER_PATH},
+    auth::{
+        cookies::SESSION_COOKIE_NAME, database::operations::AuthDatabaseOperations,
+        handlers::user::UPDATE_USER_PATH,
+    },
     common::SqlxPool,
 };
 use serde_json::{Value, json};
@@ -13,20 +16,27 @@ use uniroute::{
 
 use crate::{
     common::{
-        AuthrTestBuilder, BACKEND_ORIGIN, BASE_PATH, TEST_EMAIL, create_pool, operations::sign_up,
+        AuthrTestBuilder, BACKEND_ORIGIN, BASE_PATH, FRONTEND_ORIGIN, TEST_EMAIL, create_pool,
     },
-    utils::log::init_tracing,
+    utils::{
+        fixtures::{seed_session, seed_user},
+        log::init_tracing,
+    },
 };
 
-async fn update_user(router: &Router, token: &str, body: Value) -> (StatusCode, Value) {
+async fn update_user(router: &Router, token: Option<&str>, body: Value) -> (StatusCode, Value) {
     // ----- Execute request
-    let request = TestRequest::patch()
+    let mut request = TestRequest::patch()
         .uri(format!(
             "{}{}{}",
             BACKEND_ORIGIN, BASE_PATH, UPDATE_USER_PATH
         ))
-        .insert_header(("cookie", format!("authr_session={token}")))
+        .insert_header(("origin", FRONTEND_ORIGIN))
         .set_json(body);
+
+    if let Some(token) = token {
+        request = request.insert_header(("cookie", format!("{SESSION_COOKIE_NAME}={token}")));
+    }
 
     let response = call_service(router, request).await.unwrap();
 
@@ -50,10 +60,11 @@ async fn update_user_updates_name() -> Result<(), Box<dyn Error + Send + Sync>> 
         .await?;
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
 
-    let token = sign_up(&router).await?.token.unwrap();
+    let user = seed_user(pool, TEST_EMAIL).await;
+    let token = seed_session(pool, &user).await;
 
     // ----- Execute
-    let (status, body) = update_user(&router, &token, json!({"name": "Updated User"})).await;
+    let (status, body) = update_user(&router, Some(&token), json!({"name": "Updated User"})).await;
 
     // ----- Verify
 
@@ -79,12 +90,13 @@ async fn update_user_updates_image() -> Result<(), Box<dyn Error + Send + Sync>>
         .await?;
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
 
-    let token = sign_up(&router).await?.token.unwrap();
+    let user = seed_user(pool, TEST_EMAIL).await;
+    let token = seed_session(pool, &user).await;
 
     // ----- Execute
     let (status, body) = update_user(
         &router,
-        &token,
+        Some(&token),
         json!({"image": "https://example.com/avatar.png"}),
     )
     .await;
@@ -116,18 +128,19 @@ async fn update_user_removes_image_when_null() -> Result<(), Box<dyn Error + Sen
         .await?;
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
 
-    let token = sign_up(&router).await?.token.unwrap();
+    let user = seed_user(pool, TEST_EMAIL).await;
+    let token = seed_session(pool, &user).await;
 
     let (seed_status, _) = update_user(
         &router,
-        &token,
+        Some(&token),
         json!({"image": "https://example.com/avatar.png"}),
     )
     .await;
     assert_eq!(seed_status, StatusCode::OK);
 
     // ----- Execute
-    let (status, body) = update_user(&router, &token, json!({"image": null})).await;
+    let (status, body) = update_user(&router, Some(&token), json!({"image": null})).await;
 
     // ----- Verify
 
@@ -153,15 +166,16 @@ async fn update_user_preserves_image_when_omitted() -> Result<(), Box<dyn Error 
         .await?;
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
 
-    let token = sign_up(&router).await?.token.unwrap();
+    let user = seed_user(pool, TEST_EMAIL).await;
+    let token = seed_session(pool, &user).await;
 
     let image = "https://example.com/avatar.png";
 
-    let (seed_status, _) = update_user(&router, &token, json!({"image": image})).await;
+    let (seed_status, _) = update_user(&router, Some(&token), json!({"image": image})).await;
     assert_eq!(seed_status, StatusCode::OK);
 
     // ----- Execute
-    let (status, body) = update_user(&router, &token, json!({"name": "Updated User"})).await;
+    let (status, body) = update_user(&router, Some(&token), json!({"name": "Updated User"})).await;
 
     // ----- Verify
 
@@ -187,12 +201,13 @@ async fn update_user_updates_name_and_image_together() -> Result<(), Box<dyn Err
         .await?;
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
 
-    let token = sign_up(&router).await?.token.unwrap();
+    let user = seed_user(pool, TEST_EMAIL).await;
+    let token = seed_session(pool, &user).await;
 
     // ----- Execute
     let (status, body) = update_user(
         &router,
-        &token,
+        Some(&token),
         json!({"name": "Updated User", "image": "https://example.com/new.png"}),
     )
     .await;
@@ -223,11 +238,13 @@ async fn update_user_rejects_empty_update() -> Result<(), Box<dyn Error + Send +
         .auth_plugin()
         .build()
         .await?;
+    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
 
-    let token = sign_up(&router).await?.token.unwrap();
+    let user = seed_user(pool, TEST_EMAIL).await;
+    let token = seed_session(pool, &user).await;
 
     // ----- Execute
-    let (status, body) = update_user(&router, &token, json!({})).await;
+    let (status, body) = update_user(&router, Some(&token), json!({})).await;
 
     // ----- Verify
 
@@ -247,11 +264,13 @@ async fn update_user_rejects_invalid_name() -> Result<(), Box<dyn Error + Send +
         .auth_plugin()
         .build()
         .await?;
+    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
 
-    let token = sign_up(&router).await?.token.unwrap();
+    let user = seed_user(pool, TEST_EMAIL).await;
+    let token = seed_session(pool, &user).await;
 
     // ----- Execute
-    let (status, body) = update_user(&router, &token, json!({"name": "   "})).await;
+    let (status, body) = update_user(&router, Some(&token), json!({"name": "   "})).await;
 
     // ----- Verify
 
@@ -271,11 +290,13 @@ async fn update_user_accepts_valid_name() -> Result<(), Box<dyn Error + Send + S
         .auth_plugin()
         .build()
         .await?;
+    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
 
-    let token = sign_up(&router).await?.token.unwrap();
+    let user = seed_user(pool, TEST_EMAIL).await;
+    let token = seed_session(pool, &user).await;
 
     // ----- Execute
-    let (status, body) = update_user(&router, &token, json!({"name": "A Valid Name"})).await;
+    let (status, body) = update_user(&router, Some(&token), json!({"name": "A Valid Name"})).await;
 
     // ----- Verify
 
@@ -300,15 +321,12 @@ async fn update_user_rejects_missing_authenticated_session()
         .await?;
 
     // ----- Execute
-    let request = TestRequest::patch()
-        .uri(format!("{BACKEND_ORIGIN}{UPDATE_USER_PATH}"))
-        .set_json(json!({"name": "Updated User"}));
-    let response = call_service(&router, request).await.unwrap();
+    let (status, _) = update_user(&router, None, json!({"name": "Updated User"})).await;
 
     // ----- Verify
 
     // Response
-    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
 
     Ok(())
 }
@@ -324,11 +342,13 @@ async fn update_user_returns_updated_user() -> Result<(), Box<dyn Error + Send +
         .auth_plugin()
         .build()
         .await?;
+    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
 
-    let token = sign_up(&router).await?.token.unwrap();
+    let user = seed_user(pool, TEST_EMAIL).await;
+    let token = seed_session(pool, &user).await;
 
     // ----- Execute
-    let (status, body) = update_user(&router, &token, json!({"name": "Response User"})).await;
+    let (status, body) = update_user(&router, Some(&token), json!({"name": "Response User"})).await;
 
     // ----- Verify
 

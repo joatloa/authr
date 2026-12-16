@@ -17,20 +17,33 @@ use uniroute::{
 
 use crate::{
     common::{
-        AuthrTestBuilder, BACKEND_ORIGIN, BASE_PATH, TEST_EMAIL, create_pool, operations::sign_up,
+        AuthrTestBuilder, BACKEND_ORIGIN, BASE_PATH, FRONTEND_ORIGIN, TEST_EMAIL, create_pool,
+        operations::sign_up,
     },
-    utils::{log::init_tracing, oauth::MockOAuth},
+    utils::{
+        fixtures::{seed_social_account, seed_user},
+        log::init_tracing,
+        oauth::{MockOAuth, USER_INFO_RESPONSE},
+    },
 };
 
-async fn get_access_token(router: &Router, token: &str, body: Value) -> (StatusCode, Value) {
+async fn get_access_token(
+    router: &Router,
+    token: Option<&str>,
+    body: Value,
+) -> (StatusCode, Value) {
     // ----- Execute request
-    let request = TestRequest::post()
+    let mut request = TestRequest::post()
         .uri(format!(
             "{}{}{}",
             BACKEND_ORIGIN, BASE_PATH, GET_ACCESS_TOKEN_PATH
         ))
-        .insert_header(("cookie", format!("authr_session={token}")))
+        .insert_header(("origin", FRONTEND_ORIGIN))
         .set_json(body);
+
+    if let Some(token) = token {
+        request = request.insert_header(("cookie", format!("authr_session={token}")));
+    }
 
     let response = call_service(router, request).await.unwrap();
 
@@ -72,7 +85,8 @@ async fn get_access_token_returns_existing_tokens() -> Result<(), Box<dyn Error 
     pool.create_account(account).await?;
 
     // ----- Execute
-    let (status, body) = get_access_token(&router, &token, json!({"accountId": account_id})).await;
+    let (status, body) =
+        get_access_token(&router, Some(&token), json!({"accountId": account_id})).await;
 
     // ----- Verify
 
@@ -116,7 +130,8 @@ async fn get_access_token_returns_null_optional_values() -> Result<(), Box<dyn E
     pool.create_account(account).await?;
 
     // ----- Execute
-    let (status, body) = get_access_token(&router, &token, json!({"accountId": account_id})).await;
+    let (status, body) =
+        get_access_token(&router, Some(&token), json!({"accountId": account_id})).await;
 
     // ----- Verify
 
@@ -143,8 +158,12 @@ async fn get_access_token_rejects_unknown_account() -> Result<(), Box<dyn Error 
     let token = response.token.unwrap();
 
     // ----- Execute
-    let (status, _) =
-        get_access_token(&router, &token, json!({"accountId": "unknown-account"})).await;
+    let (status, _) = get_access_token(
+        &router,
+        Some(&token),
+        json!({"accountId": "unknown-account"}),
+    )
+    .await;
 
     // ----- Verify
 
@@ -168,23 +187,16 @@ async fn get_access_token_rejects_account_owned_by_another_user()
     let token = response.token.unwrap();
 
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
-    let other = crate::utils::fixtures::seed_user(pool, "other@example.com").await;
-    let account = Account::new_social(
-        other.id,
-        "test".to_owned(),
-        "provider-user".to_owned(),
-        None,
-        None,
-        None,
-        None,
-        None,
-        None,
-    );
-    let account_id = account.id.to_string();
-    pool.create_account(account).await?;
+    let other_user = seed_user(pool, "other@example.com").await;
+    let other_account = seed_social_account(pool, &other_user, "test", "provider-user").await;
 
     // ----- Execute
-    let (status, _) = get_access_token(&router, &token, json!({"accountId": account_id})).await;
+    let (status, _) = get_access_token(
+        &router,
+        Some(&token),
+        json!({"accountId": other_account.id}),
+    )
+    .await;
 
     // ----- Verify
 
@@ -193,7 +205,7 @@ async fn get_access_token_rejects_account_owned_by_another_user()
 
     // Database - Account record
     assert_eq!(
-        pool.find_accounts_by_user_id(&other.id.to_string())
+        pool.find_accounts_by_user_id(&other_user.id.to_string())
             .await?
             .len(),
         1
@@ -236,7 +248,8 @@ async fn get_access_token_refreshes_expiring_token() -> Result<(), Box<dyn Error
     pool.create_account(account).await?;
 
     // ----- Execute
-    let (status, body) = get_access_token(&router, &token, json!({"accountId": account_id})).await;
+    let (status, body) =
+        get_access_token(&router, Some(&token), json!({"accountId": account_id})).await;
 
     // ----- Verify
 
@@ -276,7 +289,7 @@ async fn get_access_token_does_not_refresh_valid_token() -> Result<(), Box<dyn E
         user.id,
         "test".to_owned(),
         "provider-user".to_owned(),
-        Some("still-valid-token".to_owned()),
+        Some("test-valid-token".to_owned()),
         Some("test-refresh-token".to_owned()),
         Some(chrono::Utc::now() + chrono::Duration::hours(1)),
         None,
@@ -287,17 +300,18 @@ async fn get_access_token_does_not_refresh_valid_token() -> Result<(), Box<dyn E
     pool.create_account(account).await?;
 
     // ----- Execute
-    let (status, body) = get_access_token(&router, &token, json!({"accountId": account_id})).await;
+    let (status, body) =
+        get_access_token(&router, Some(&token), json!({"accountId": account_id})).await;
 
     // ----- Verify
 
     // Response
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(body["accessToken"], "test-access-token");
+    assert_eq!(body["accessToken"], "test-valid-token");
 
     // Database - Account record
     let account = pool.find_account_by_id(&account_id).await?.unwrap();
-    assert_eq!(account.access_token.as_deref(), Some("still-valid-token"));
+    assert_eq!(account.access_token.as_deref(), Some("test-valid-token"));
 
     Ok(())
 }
@@ -334,7 +348,8 @@ async fn get_access_token_returns_refreshed_token() -> Result<(), Box<dyn Error 
     pool.create_account(account).await?;
 
     // ----- Execute
-    let (status, body) = get_access_token(&router, &token, json!({"accountId": account_id})).await;
+    let (status, body) =
+        get_access_token(&router, Some(&token), json!({"accountId": account_id})).await;
 
     // ----- Verify
 
@@ -351,8 +366,7 @@ async fn get_access_token_propagates_refresh_errors() -> Result<(), Box<dyn Erro
     init_tracing();
 
     // ----- Setup
-    let oauth =
-        MockOAuth::with_responses(500, "{}", 200, crate::utils::oauth::USER_INFO_RESPONSE).await;
+    let oauth = MockOAuth::with_responses(500, "{}", 200, USER_INFO_RESPONSE).await;
     let router = AuthrTestBuilder::new(create_pool().await?)
         .auth_plugin_with(|config| {
             config.social_providers = SocialProviders::new([oauth.provider()]);
@@ -379,12 +393,13 @@ async fn get_access_token_propagates_refresh_errors() -> Result<(), Box<dyn Erro
     pool.create_account(account).await?;
 
     // ----- Execute
-    let (status, _) = get_access_token(&router, &token, json!({"accountId": account_id})).await;
+    let (status, _) =
+        get_access_token(&router, Some(&token), json!({"accountId": account_id})).await;
 
     // ----- Verify
 
     // Response
-    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(status, StatusCode::BAD_GATEWAY);
 
     Ok(())
 }

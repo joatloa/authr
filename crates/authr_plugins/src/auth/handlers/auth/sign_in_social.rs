@@ -101,7 +101,7 @@ impl_auth_error_response!(SignInSocialError);
     )
 )]
 #[tracing::instrument(
-    name = "auth.sign_in_social",
+    name = "sign_in_social",
     skip_all,
     fields(
         provider = %body.provider,

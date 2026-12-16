@@ -122,7 +122,7 @@ impl_auth_error_response!(ChangeEmailError);
         (status = 502, description = "Verification email delivery failed.", body = ErrorResponse)
     )
 )]
-#[tracing::instrument(name = "auth.change_email", skip_all, err)]
+#[tracing::instrument(name = "change_email", skip_all, err)]
 pub async fn change_email<P>(
     req: HttpRequest,
     store: extract::Data<AuthrPool<P>>,

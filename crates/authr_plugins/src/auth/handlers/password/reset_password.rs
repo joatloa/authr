@@ -98,7 +98,7 @@ impl_auth_error_response!(ResetPasswordError);
         (status = 500, description = "Password hashing or database operation failed.", body = ErrorResponse)
     )
 )]
-#[tracing::instrument(name = "auth.reset_password", skip_all, err)]
+#[tracing::instrument(name = "reset_password", skip_all, err)]
 pub async fn reset_password<P>(
     store: extract::Data<AuthrPool<P>>,
     argon2: extract::Data<Argon2<'static>>,

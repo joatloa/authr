@@ -92,7 +92,7 @@ impl_auth_error_response!(ChangePasswordError);
         (status = 500, description = "Password operation or database failed.", body = ErrorResponse)
     )
 )]
-#[tracing::instrument(name = "auth.change_password", skip_all, err)]
+#[tracing::instrument(name = "change_password", skip_all, err)]
 pub async fn change_password<P>(
     req: HttpRequest,
     store: extract::Data<AuthrPool<P>>,

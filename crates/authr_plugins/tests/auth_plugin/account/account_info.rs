@@ -17,9 +17,14 @@ use uniroute::{
 
 use crate::{
     common::{
-        AuthrTestBuilder, BACKEND_ORIGIN, BASE_PATH, TEST_EMAIL, create_pool, operations::sign_up,
+        AuthrTestBuilder, BACKEND_ORIGIN, BASE_PATH, FRONTEND_ORIGIN, TEST_EMAIL, create_pool,
+        operations::sign_up,
     },
-    utils::{log::init_tracing, oauth::MockOAuth},
+    utils::{
+        fixtures::{seed_social_account, seed_user},
+        log::init_tracing,
+        oauth::MockOAuth,
+    },
 };
 
 async fn account_info(router: &Router, token: &str, account_id: &str) -> (StatusCode, Value) {
@@ -29,6 +34,7 @@ async fn account_info(router: &Router, token: &str, account_id: &str) -> (Status
             "{}{}{}?accountId={account_id}",
             BACKEND_ORIGIN, BASE_PATH, ACCOUNT_INFO_PATH
         ))
+        .insert_header(("origin", FRONTEND_ORIGIN))
         .insert_header(("cookie", format!("authr_session={token}")));
 
     let response = call_service(router, request).await.unwrap();
@@ -126,27 +132,15 @@ async fn account_info_rejects_account_owned_by_another_user()
         .auth_plugin()
         .build()
         .await?;
-    let response = sign_up(&router).await?;
-    let token = response.token.unwrap();
-
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
-    let other = crate::utils::fixtures::seed_user(pool, "other@example.com").await;
-    let account = Account::new_social(
-        other.id,
-        "test".to_owned(),
-        "provider-user".to_owned(),
-        Some("access-token".to_owned()),
-        None,
-        None,
-        None,
-        None,
-        None,
-    );
-    let account_id = account.id.to_string();
-    pool.create_account(account).await?;
+
+    let token = sign_up(&router).await?.token.unwrap();
+
+    let other_user = seed_user(pool, "other@example.com").await;
+    let other_account = seed_social_account(pool, &other_user, "test", "provider-user").await;
 
     // ----- Execute
-    let (status, _) = account_info(&router, &token, &account_id).await;
+    let (status, _) = account_info(&router, &token, &other_account.id.to_string()).await;
 
     // ----- Verify
 
@@ -190,7 +184,7 @@ async fn account_info_rejects_missing_access_token() -> Result<(), Box<dyn Error
     // ----- Verify
 
     // Response
-    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
 
     Ok(())
 }
@@ -274,7 +268,7 @@ async fn account_info_returns_oauth_error_when_profile_lookup_fails()
     // ----- Verify
 
     // Response
-    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(status, StatusCode::BAD_GATEWAY);
 
     Ok(())
 }

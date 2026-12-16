@@ -79,7 +79,7 @@ impl_auth_error_response!(RefreshTokenError);
         (status = 502, description = "Refreshing the OAuth tokens failed.", body = ErrorResponse)
     )
 )]
-#[tracing::instrument(name = "auth.refresh_token", skip_all, err)]
+#[tracing::instrument(name = "refresh_token", skip_all, err)]
 pub async fn refresh_token<P>(
     req: HttpRequest,
     store: extract::Data<AuthrPool<P>>,

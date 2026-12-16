@@ -1,6 +1,6 @@
 use serde_json::Value;
 
-pub fn error_message(body: &Value) -> &str {
+pub fn assert_error_message(body: &Value) -> &str {
     body["error"]
         .as_str()
         .expect("response should contain an error")

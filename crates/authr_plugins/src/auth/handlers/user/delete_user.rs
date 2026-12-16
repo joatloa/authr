@@ -117,7 +117,7 @@ impl_auth_error_response!(DeleteUserError);
         (status = 502, description = "Verification email delivery failed.", body = ErrorResponse)
     )
 )]
-#[tracing::instrument(name = "auth.delete_user", skip_all, err)]
+#[tracing::instrument(name = "delete_user", skip_all, err)]
 pub async fn delete_user<P>(
     req: HttpRequest,
     store: extract::Data<AuthrPool<P>>,

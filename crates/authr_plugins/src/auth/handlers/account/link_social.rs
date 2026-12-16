@@ -112,7 +112,7 @@ impl_auth_error_response!(LinkSocialAccountError);
     )
 )]
 #[tracing::instrument(
-    name = "auth.link_social_account",
+    name = "link_social_account",
     skip_all,
     fields(
         provider = %body.provider,

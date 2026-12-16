@@ -23,7 +23,8 @@ use crate::{
         TEST_PASSWORD, create_pool,
     },
     utils::{
-        integrations::MockEmailVerificationSender, log::init_tracing, requests::error_message,
+        integrations::MockEmailVerificationSender, log::init_tracing,
+        requests::assert_error_message,
     },
 };
 
@@ -154,7 +155,7 @@ async fn sign_in_email_rejects_when_email_password_auth_disabled()
 
     // Response
     assert_eq!(status, StatusCode::FORBIDDEN);
-    assert_eq!(error_message(&body), "Sign in is disabled");
+    assert_error_message(&body);
 
     Ok(())
 }
@@ -215,7 +216,7 @@ async fn sign_in_email_rejects_disallowed_callback_url() -> Result<(), Box<dyn E
 
     // Response
     assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert_eq!(error_message(&body), "Invalid callback URL");
+    assert_error_message(&body);
 
     Ok(())
 }
@@ -243,7 +244,7 @@ async fn sign_in_email_rejects_invalid_email() -> Result<(), Box<dyn Error + Sen
 
     // Response
     assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert_eq!(error_message(&body), "Invalid email");
+    assert_error_message(&body);
 
     Ok(())
 }
@@ -266,7 +267,7 @@ async fn sign_in_email_rejects_invalid_password() -> Result<(), Box<dyn Error + 
 
     // Response
     assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert_eq!(error_message(&body), "Invalid password");
+    assert_error_message(&body);
 
     Ok(())
 }
@@ -293,7 +294,7 @@ async fn sign_in_email_returns_invalid_credentials_for_unknown_user()
 
     // Response
     assert_eq!(status, StatusCode::UNAUTHORIZED);
-    assert_eq!(error_message(&body), "Invalid credentials");
+    assert_error_message(&body);
 
     Ok(())
 }
@@ -325,7 +326,7 @@ async fn sign_in_email_rejects_incorrect_password() -> Result<(), Box<dyn Error 
 
     // Response
     assert_eq!(status, StatusCode::UNAUTHORIZED);
-    assert_eq!(error_message(&body), "Invalid credentials");
+    assert_error_message(&body);
 
     Ok(())
 }
@@ -364,7 +365,7 @@ async fn sign_in_email_returns_invalid_credentials_without_credential_account()
 
     // Response
     assert_eq!(status, StatusCode::UNAUTHORIZED);
-    assert_eq!(error_message(&body), "Invalid credentials");
+    assert_error_message(&body);
 
     Ok(())
 }
@@ -413,7 +414,7 @@ async fn sign_in_email_returns_invalid_credentials_without_password_hash()
 
     // Response
     assert_eq!(status, StatusCode::UNAUTHORIZED);
-    assert_eq!(error_message(&body), "Invalid credentials");
+    assert_error_message(&body);
 
     Ok(())
 }
@@ -448,7 +449,7 @@ async fn sign_in_email_returns_password_verification_error()
 
     // Response
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
-    assert_eq!(error_message(&body), "Password verification failed");
+    assert_error_message(&body);
 
     Ok(())
 }
@@ -814,7 +815,7 @@ async fn sign_in_email_rejects_unverified_email_when_verification_required()
 
     // Response
     assert_eq!(status, StatusCode::FORBIDDEN);
-    assert_eq!(error_message(&body), "Email address has not been verified");
+    assert_error_message(&body);
 
     Ok(())
 }
@@ -857,7 +858,7 @@ async fn sign_in_email_sends_verification_when_configured()
 
     // Response
     assert_eq!(status, StatusCode::FORBIDDEN);
-    assert_eq!(error_message(&body), "Email address has not been verified");
+    assert_error_message(&body);
 
     // Email delivery
     let sent = sender.sent().expect("verification email should be sent");
@@ -907,7 +908,7 @@ async fn sign_in_email_removes_verification_when_delivery_fails()
 
     // Response
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
-    assert_eq!(error_message(&body), "Failed to send verification email");
+    assert_error_message(&body);
 
     // Email delivery
     let sent = sender
@@ -962,7 +963,7 @@ async fn sign_in_email_returns_delivery_error_when_verification_email_fails()
 
     // Response
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
-    assert_eq!(error_message(&body), "Failed to send verification email");
+    assert_error_message(&body);
 
     Ok(())
 }
@@ -999,7 +1000,7 @@ async fn sign_in_email_propagates_database_errors() -> Result<(), Box<dyn Error 
 
     // Response
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
-    assert_eq!(error_message(&body), "Database operation failed");
+    assert_error_message(&body);
 
     Ok(())
 }

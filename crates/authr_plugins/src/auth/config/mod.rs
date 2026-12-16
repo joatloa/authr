@@ -29,6 +29,7 @@ impl AuthPluginConfig {
                 authr_core::error::AuthrError::InvalidConfiguration(message) => message,
                 _ => "invalid authentication settings",
             })?;
+
         self.security.validate().map_err(|error| match error {
             authr_core::error::AuthrError::InvalidConfiguration(message) => message,
             _ => "invalid security settings",

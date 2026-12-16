@@ -72,7 +72,7 @@ impl_auth_error_response!(UnlinkAccountError);
         (status = 500, description = "A database operation failed.", body = ErrorResponse)
     )
 )]
-#[tracing::instrument(name = "auth.unlink_account", skip_all, err)]
+#[tracing::instrument(name = "unlink_account", skip_all, err)]
 pub async fn unlink_account<P>(
     req: HttpRequest,
     store: extract::Data<AuthrPool<P>>,

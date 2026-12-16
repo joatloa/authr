@@ -125,7 +125,7 @@ impl_auth_error_response!(SignInEmailError);
     )
 )]
 #[tracing::instrument(
-    name = "auth.sign_in_email",
+    name = "sign_in_email",
     skip_all,
     fields(remember_me = body.remember_me),
     err

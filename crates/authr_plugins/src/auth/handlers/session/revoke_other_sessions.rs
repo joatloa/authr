@@ -63,7 +63,7 @@ impl_auth_error_response!(RevokeOtherSessionsError);
         (status = 500, description = "Database operation failed.", body = ErrorResponse)
     )
 )]
-#[tracing::instrument(name = "auth.revoke_other_sessions", skip_all, err)]
+#[tracing::instrument(name = "revoke_other_sessions", skip_all, err)]
 pub async fn revoke_other_sessions<P>(
     req: HttpRequest,
     store: extract::Data<AuthrPool<P>>,

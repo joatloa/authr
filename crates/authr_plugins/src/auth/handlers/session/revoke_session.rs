@@ -73,7 +73,7 @@ impl_auth_error_response!(RevokeSessionError);
     )
 )]
 #[tracing::instrument(
-    name = "auth.revoke_session",
+    name = "revoke_session",
     skip_all,
     fields(has_token = !body.token.is_empty()),
     err

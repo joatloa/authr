@@ -16,9 +16,13 @@ use uniroute::{
 
 use crate::{
     common::{
-        AuthrTestBuilder, BACKEND_ORIGIN, BASE_PATH, TEST_EMAIL, create_pool, operations::sign_up,
+        AuthrTestBuilder, BACKEND_ORIGIN, BASE_PATH, FRONTEND_ORIGIN, TEST_EMAIL, create_pool,
+        operations::sign_up,
     },
-    utils::{fixtures::seed_user, log::init_tracing},
+    utils::{
+        fixtures::{seed_session, seed_social_account, seed_user},
+        log::init_tracing,
+    },
 };
 
 async fn unlink_account(router: &Router, token: &str, body: Value) -> (StatusCode, Value) {
@@ -28,6 +32,7 @@ async fn unlink_account(router: &Router, token: &str, body: Value) -> (StatusCod
             "{}{}{}",
             BACKEND_ORIGIN, BASE_PATH, UNLINK_ACCOUNT_PATH
         ))
+        .insert_header(("origin", FRONTEND_ORIGIN))
         .insert_header(("cookie", format!("authr_session={token}")))
         .set_json(body);
 
@@ -94,27 +99,14 @@ async fn unlink_account_returns_success_when_deleted() -> Result<(), Box<dyn Err
         .auth_plugin()
         .build()
         .await?;
-    let response = sign_up(&router).await?;
-    let token = response.token.unwrap();
-
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
-    let user = pool.find_user_by_email(TEST_EMAIL).await?.unwrap();
-    let account = Account::new_social(
-        user.id,
-        "test".to_owned(),
-        "provider-user".to_owned(),
-        None,
-        None,
-        None,
-        None,
-        None,
-        None,
-    );
-    let account_id = account.id.to_string();
-    pool.create_account(account).await?;
+
+    let user = seed_user(pool, TEST_EMAIL).await;
+    let token = seed_session(pool, &user).await;
+    let account = seed_social_account(pool, &user, "test", "provider-user").await;
 
     // ----- Execute
-    let (status, body) = unlink_account(&router, &token, json!({"accountId": account_id})).await;
+    let (status, body) = unlink_account(&router, &token, json!({"accountId": account.id})).await;
 
     // ----- Verify
 
@@ -163,23 +155,12 @@ async fn unlink_account_rejects_account_owned_by_another_user()
     let token = response.token.unwrap();
 
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
-    let other = seed_user(pool, "other@example.com").await;
-    let account = Account::new_social(
-        other.id,
-        "test".to_owned(),
-        "provider-user".to_owned(),
-        None,
-        None,
-        None,
-        None,
-        None,
-        None,
-    );
-    let account_id = account.id.to_string();
-    pool.create_account(account).await?;
+
+    let other_user = seed_user(pool, "other@example.com").await;
+    let other_account = seed_social_account(pool, &other_user, "test", "provider-user").await;
 
     // ----- Execute
-    let (status, _) = unlink_account(&router, &token, json!({"accountId": account_id})).await;
+    let (status, _) = unlink_account(&router, &token, json!({"accountId": other_account.id})).await;
 
     // ----- Verify
 
@@ -187,7 +168,11 @@ async fn unlink_account_rejects_account_owned_by_another_user()
     assert_eq!(status, StatusCode::NOT_FOUND);
 
     // Database - Account record
-    assert!(pool.find_account_by_id(&account_id).await?.is_some());
+    assert!(
+        pool.find_account_by_id(&other_account.id.to_string())
+            .await?
+            .is_some()
+    );
 
     Ok(())
 }

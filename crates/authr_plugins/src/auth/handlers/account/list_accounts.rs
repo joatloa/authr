@@ -70,7 +70,7 @@ impl_auth_error_response!(ListAccountsError);
         (status = 500, description = "Failed to retrieve linked accounts.", body = ErrorResponse)
     )
 )]
-#[tracing::instrument(name = "auth.list_accounts", skip_all, err)]
+#[tracing::instrument(name = "list_accounts", skip_all, err)]
 pub async fn list_accounts<P>(
     req: HttpRequest,
     store: extract::Data<AuthrPool<P>>,

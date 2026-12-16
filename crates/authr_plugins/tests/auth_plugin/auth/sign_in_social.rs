@@ -13,7 +13,9 @@ use uniroute::{
 };
 
 use crate::{
-    common::{AuthrTestBuilder, BACKEND_ORIGIN, BASE_PATH, FRONTEND_ORIGIN, create_pool},
+    common::{
+        AuthrTestBuilder, BACKEND_ORIGIN, BASE_PATH, CALLBACK_URL, FRONTEND_ORIGIN, create_pool,
+    },
     utils::{log::init_tracing, oauth::MockOAuth},
 };
 
@@ -90,18 +92,24 @@ async fn sign_in_social_redirects_to_provider() -> Result<(), Box<dyn Error + Se
 
     // ----- Execute
     let request = TestRequest::post()
-        .uri(format!("{BACKEND_ORIGIN}{SIGN_IN_SOCIAL_PATH}"))
+        .uri(format!(
+            "{}{}{}",
+            BACKEND_ORIGIN, BASE_PATH, SIGN_IN_SOCIAL_PATH
+        ))
         .insert_header(("origin", FRONTEND_ORIGIN))
         .set_json(json!({"provider": "test"}));
+
     let response = call_service(&router, request).await.unwrap();
+    let status = response.status();
+    let headers = response.headers().clone();
 
     // ----- Verify
 
     // Response
-    assert_eq!(response.status(), StatusCode::FOUND);
+    assert_eq!(status, StatusCode::FOUND);
 
     // Redirect
-    let location = response.headers().get("location").unwrap().to_str()?;
+    let location = headers.get("location").unwrap().to_str()?;
     assert!(location.starts_with(&format!("{}/authorize", oauth.url())));
 
     Ok(())
@@ -124,7 +132,7 @@ async fn sign_in_social_stores_oauth_transaction() -> Result<(), Box<dyn Error +
     // ----- Execute
     let (_, _, body) = sign_in_social(
         &router,
-        json!({"provider": "test", "disableRedirect": true, "callbackURL": "https://app.example.com/after"}),
+        json!({"provider": "test", "disableRedirect": true, "callbackURL": CALLBACK_URL}),
     )
     .await;
 
@@ -145,7 +153,7 @@ async fn sign_in_social_stores_oauth_transaction() -> Result<(), Box<dyn Error +
     let value: Value = serde_json::from_str(&transaction.value)?;
 
     assert_eq!(value["providerId"], "test");
-    assert_eq!(value["callback_url"], "https://app.example.com/after");
+    assert_eq!(value["callbackUrl"], CALLBACK_URL);
     assert!(
         value["codeVerifier"]
             .as_str()

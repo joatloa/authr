@@ -5,7 +5,7 @@ use uniroute::{
     test::{TestRequest, call_service, read_body_json},
 };
 
-use crate::common::{BACKEND_ORIGIN, BASE_PATH};
+use crate::common::{BACKEND_ORIGIN, BASE_PATH, FRONTEND_ORIGIN};
 
 pub async fn reset_password(router: &Router, body: Value, query: &str) -> (StatusCode, Value) {
     // ----- Execute request
@@ -14,6 +14,7 @@ pub async fn reset_password(router: &Router, body: Value, query: &str) -> (Statu
             "{}{}{}?{query}",
             BACKEND_ORIGIN, BASE_PATH, RESET_PASSWORD_PATH
         ))
+        .insert_header(("origin", FRONTEND_ORIGIN))
         .set_json(body);
 
     let response = call_service(router, request).await.unwrap();

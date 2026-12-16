@@ -105,7 +105,7 @@ impl_auth_error_response!(VerifyEmailError);
         (status = 502, description = "Verification email delivery failed.", body = ErrorResponse)
     )
 )]
-#[tracing::instrument(name = "auth.verify_email", skip_all, err)]
+#[tracing::instrument(name = "verify_email", skip_all, err)]
 pub async fn verify_email<P>(
     req: HttpRequest,
     store: extract::Data<AuthrPool<P>>,

@@ -16,16 +16,21 @@ use uniroute::{
 };
 
 use crate::{
-    common::{AuthrTestBuilder, BACKEND_ORIGIN, BASE_PATH, create_pool},
+    common::{
+        AuthrTestBuilder, BACKEND_ORIGIN, BASE_PATH, FRONTEND_ORIGIN, TEST_EMAIL, create_pool,
+    },
     utils::{fixtures::seed_user, log::init_tracing},
 };
 
 async fn get_session(router: &Router, token: Option<&str>) -> (StatusCode, Value) {
     // ----- Execute request
-    let mut request = TestRequest::get().uri(format!(
-        "{}{}{}",
-        BACKEND_ORIGIN, BASE_PATH, GET_SESSION_PATH
-    ));
+    let mut request = TestRequest::get()
+        .uri(format!(
+            "{}{}{}",
+            BACKEND_ORIGIN, BASE_PATH, GET_SESSION_PATH
+        ))
+        .insert_header(("origin", FRONTEND_ORIGIN));
+
     if let Some(token) = token {
         request = request.insert_header(("cookie", format!("authr_session={token}")));
     }
@@ -99,7 +104,7 @@ async fn get_session_returns_null_for_expired_session() -> Result<(), Box<dyn Er
         .await?;
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
 
-    let user = seed_user(pool, "session-user@example.com").await;
+    let user = seed_user(pool, TEST_EMAIL).await;
     let session = Session::new(user.id, None, None);
     let token = session.token.clone();
     pool.create_session(session, Duration::seconds(-1)).await?;

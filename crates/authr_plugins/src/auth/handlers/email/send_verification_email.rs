@@ -87,7 +87,7 @@ impl_auth_error_response!(SendVerificationEmailError);
         (status = 500, description = "Verification sender configuration or database operation failed.", body = ErrorResponse),
     )
 )]
-#[tracing::instrument(name = "auth.send_verification_email", skip_all, err)]
+#[tracing::instrument(name = "send_verification_email", skip_all, err)]
 pub async fn send_verification_email<P>(
     req: HttpRequest,
     store: extract::Data<AuthrPool<P>>,

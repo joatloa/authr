@@ -8,6 +8,23 @@ use authr_plugins::{
 
 use crate::common::TEST_EMAIL;
 
+pub async fn execute_sql(
+    pool: &AuthrPool<SqlxPool>,
+    sql: &str,
+) -> Result<(), Box<dyn Error + Send + Sync>> {
+    let pool: &SqlxPool = pool.pool();
+
+    match pool {
+        SqlxPool::Sqlite(pool) => {
+            sqlx::query(sql).execute(pool).await?;
+        }
+        #[allow(unreachable_patterns)]
+        _ => unreachable!("tests run against SQLite"),
+    }
+
+    Ok(())
+}
+
 pub async fn user_count(pool: &AuthrPool<SqlxPool>) -> Result<usize, Box<dyn Error + Send + Sync>> {
     Ok(if pool.find_user_by_email(TEST_EMAIL).await?.is_some() {
         1

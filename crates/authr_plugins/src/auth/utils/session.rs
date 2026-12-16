@@ -17,6 +17,7 @@ use super::AuthUtilityError;
 /// Returns the lifetime for a newly created session.
 ///
 /// When `remember_me` is disabled, the lifetime is capped at one day.
+/// A zero lifetime causes the session to expire immediately.
 pub fn session_lifetime(plugin_cfg: &AuthPluginConfig, remember_me: bool) -> Duration {
     if remember_me {
         plugin_cfg.security.session.expires_in
@@ -32,6 +33,9 @@ pub fn session_lifetime(plugin_cfg: &AuthPluginConfig, remember_me: bool) -> Dur
 // -------------------- Session Refresh --------------------
 
 /// Refreshes a session when its update age has elapsed.
+///
+/// A zero `update_age` makes the session eligible for refresh on every request.
+/// A zero `expires_in` causes the refreshed session to expire immediately.
 ///
 /// Returns `None` if the session no longer exists or has expired.
 pub async fn refresh_session<P>(
@@ -190,6 +194,18 @@ where
     else {
         return Ok(None);
     };
+
+    // ----- Check Session Expiration After Refresh
+    if session.expires_at <= Utc::now() {
+        store.delete_session_by_token(session_token).await?;
+
+        tracing::debug!(
+            session_id = %session.id,
+            "Deleted session that expired during refresh"
+        );
+
+        return Ok(None);
+    }
 
     // ----- Check Session Freshness
     let is_fresh = is_session_fresh(&session, cfg.security.session.fresh_age);

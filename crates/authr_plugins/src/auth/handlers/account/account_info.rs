@@ -86,7 +86,7 @@ impl_auth_error_response!(AccountInfoError);
         (status = 502, description = "Provider token refresh or OAuth operation failed.", body = ErrorResponse)
     )
 )]
-#[tracing::instrument(name = "auth.account_info", skip_all, err)]
+#[tracing::instrument(name = "account_info", skip_all, err)]
 pub async fn account_info<P>(
     req: HttpRequest,
     store: extract::Data<AuthrPool<P>>,

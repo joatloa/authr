@@ -88,7 +88,7 @@ impl_auth_error_response!(UpdateUserError);
         (status = 500, description = "Database operation failed.", body = ErrorResponse)
     )
 )]
-#[tracing::instrument(name = "auth.update_user", skip_all, err)]
+#[tracing::instrument(name = "update_user", skip_all, err)]
 pub async fn update_user<P>(
     req: HttpRequest,
     store: extract::Data<AuthrPool<P>>,

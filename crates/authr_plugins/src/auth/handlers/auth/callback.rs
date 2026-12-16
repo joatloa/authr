@@ -165,7 +165,7 @@ impl_auth_error_response!(OAuthCallbackError);
     )
 )]
 #[tracing::instrument(
-    name = "auth.oauth_callback",
+    name = "oauth_callback",
     skip_all,
     fields(
         provider = %path.provider,
