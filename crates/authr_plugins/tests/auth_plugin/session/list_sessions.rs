@@ -7,7 +7,7 @@ use uniroute::{
 
 use crate::common::{BACKEND_ORIGIN, BASE_PATH};
 
-pub async fn list_sessions(router: &Router, token: Option<&str>) -> (StatusCode, Value) {
+pub async fn request_list_sessions(router: &Router, token: Option<&str>) -> (StatusCode, Value) {
     // ----- Execute request
     let mut request = TestRequest::get().uri(format!(
         "{}{}{}",

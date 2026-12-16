@@ -30,7 +30,7 @@ use crate::{
     },
 };
 
-pub async fn delete_user_callback(
+pub async fn request_delete_user_callback(
     router: &Router,
     token: Option<&str>,
     query: &str,
@@ -102,7 +102,7 @@ async fn delete_user_callback_deletes_user_with_valid_token()
 
     // ----- Execute
     let (status, _, _) =
-        delete_user_callback(&router, Some(&session_token), "token=valid-token").await;
+        request_delete_user_callback(&router, Some(&session_token), "token=valid-token").await;
 
     // ----- Verify
 
@@ -135,7 +135,7 @@ async fn delete_user_callback_consumes_verification() -> Result<(), Box<dyn Erro
 
     // ----- Execute
     let (status, _, _) =
-        delete_user_callback(&router, Some(&session_token), "token=valid-token").await;
+        request_delete_user_callback(&router, Some(&session_token), "token=valid-token").await;
 
     // ----- Verify
 
@@ -171,7 +171,7 @@ async fn delete_user_callback_rejects_disabled_feature() -> Result<(), Box<dyn E
 
     // ----- Execute
     let (status, _, body) =
-        delete_user_callback(&router, Some(&session_token), "token=valid-token").await;
+        request_delete_user_callback(&router, Some(&session_token), "token=valid-token").await;
 
     // ----- Verify
 
@@ -202,7 +202,7 @@ async fn delete_user_callback_rejects_missing_authenticated_session()
     sign_up_with_verification(&router, "valid-token").await?;
 
     // ----- Execute
-    let (status, _, _) = delete_user_callback(&router, None, "token=valid-token").await;
+    let (status, _, _) = request_delete_user_callback(&router, None, "token=valid-token").await;
 
     // ----- Verify
 
@@ -239,7 +239,7 @@ async fn delete_user_callback_rejects_disallowed_callback_url()
     let session_token = sign_up_with_verification(&router, "valid-token").await?;
 
     // ----- Execute
-    let (status, _, body) = delete_user_callback(
+    let (status, _, body) = request_delete_user_callback(
         &router,
         Some(&session_token),
         "token=valid-token&callbackURL=https%3A%2F%2Fevil.example%2Fafter",
@@ -284,7 +284,7 @@ async fn delete_user_callback_rejects_unknown_token() -> Result<(), Box<dyn Erro
 
     // ----- Execute
     let (status, _, body) =
-        delete_user_callback(&router, Some(&session_token), "token=unknown-token").await;
+        request_delete_user_callback(&router, Some(&session_token), "token=unknown-token").await;
 
     // ----- Verify
 
@@ -324,7 +324,7 @@ async fn delete_user_callback_rejects_expired_token() -> Result<(), Box<dyn Erro
 
     // ----- Execute
     let (status, _, body) =
-        delete_user_callback(&router, Some(&session_token), "token=expired-token").await;
+        request_delete_user_callback(&router, Some(&session_token), "token=expired-token").await;
 
     // ----- Verify
 
@@ -366,7 +366,7 @@ async fn delete_user_callback_rejects_token_for_another_user()
 
     // ----- Execute
     let (status, _, body) =
-        delete_user_callback(&router, Some(&session_token), "token=other-user-token").await;
+        request_delete_user_callback(&router, Some(&session_token), "token=other-user-token").await;
 
     // ----- Verify
 
@@ -404,7 +404,7 @@ async fn delete_user_callback_redirects_after_deletion() -> Result<(), Box<dyn E
     let session_token = sign_up_with_verification(&router, "valid-token").await?;
 
     // ----- Execute
-    let (status, headers, _) = delete_user_callback(
+    let (status, headers, _) = request_delete_user_callback(
         &router,
         Some(&session_token),
         &format!("token=valid-token&callbackURL={ENCODED_CALLBACK_URL}"),
@@ -444,7 +444,7 @@ async fn delete_user_callback_clears_session_cookie_after_redirect()
     let session_token = sign_up_with_verification(&router, "valid-token").await?;
 
     // ----- Execute
-    let (status, headers, _) = delete_user_callback(
+    let (status, headers, _) = request_delete_user_callback(
         &router,
         Some(&session_token),
         &format!("token=valid-token&callbackURL={ENCODED_CALLBACK_URL}"),
@@ -481,7 +481,7 @@ async fn delete_user_callback_returns_json_without_callback_url()
 
     // ----- Execute
     let (status, headers, body) =
-        delete_user_callback(&router, Some(&session_token), "token=valid-token").await;
+        request_delete_user_callback(&router, Some(&session_token), "token=valid-token").await;
 
     // ----- Verify
 
@@ -510,7 +510,7 @@ async fn delete_user_callback_clears_session_cookie_without_redirect()
 
     // ----- Execute
     let (status, headers, _) =
-        delete_user_callback(&router, Some(&session_token), "token=valid-token").await;
+        request_delete_user_callback(&router, Some(&session_token), "token=valid-token").await;
 
     // ----- Verify
 
@@ -547,7 +547,7 @@ async fn delete_user_callback_propagates_verification_consumption_errors()
 
     // ----- Execute
     let (status, _, body) =
-        delete_user_callback(&router, Some(&session_token), "token=valid-token").await;
+        request_delete_user_callback(&router, Some(&session_token), "token=valid-token").await;
 
     // ----- Verify
 
@@ -581,7 +581,7 @@ async fn delete_user_callback_propagates_user_deletion_errors()
 
     // ----- Execute
     let (status, headers, body) =
-        delete_user_callback(&router, Some(&session_token), "token=valid-token").await;
+        request_delete_user_callback(&router, Some(&session_token), "token=valid-token").await;
 
     // ----- Verify
 

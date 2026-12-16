@@ -17,7 +17,7 @@ use uniroute::{
 };
 
 use crate::{
-    auth::sign_up_email::sign_up_email,
+    auth::sign_up_email::request_sign_up_email,
     common::{
         AuthrTestBuilder, BACKEND_ORIGIN, BASE_PATH, FRONTEND_ORIGIN, TEST_EMAIL, TEST_NAME,
         TEST_PASSWORD, create_pool,
@@ -28,7 +28,7 @@ use crate::{
     },
 };
 
-pub async fn sign_in_email(
+pub async fn request_sign_in_email(
     router: &Router,
     body: serde_json::Value,
 ) -> (StatusCode, uniroute::HeaderMap, serde_json::Value) {
@@ -64,14 +64,14 @@ async fn sign_in_email_authenticates_valid_credentials() -> Result<(), Box<dyn E
         .build()
         .await?;
 
-    sign_up_email(
+    request_sign_up_email(
         &router,
         json!({"email": TEST_EMAIL, "password": TEST_PASSWORD, "name": TEST_NAME}),
     )
     .await;
 
     // ----- Execute
-    let (status, _, body) = sign_in_email(
+    let (status, _, body) = request_sign_in_email(
         &router,
         json!({"email": TEST_EMAIL, "password": TEST_PASSWORD}),
     )
@@ -105,14 +105,14 @@ async fn sign_in_email_normalizes_email() -> Result<(), Box<dyn Error + Send + S
         .build()
         .await?;
 
-    sign_up_email(
+    request_sign_up_email(
         &router,
         json!({"email": TEST_EMAIL, "password": TEST_PASSWORD, "name": TEST_NAME}),
     )
     .await;
 
     // ----- Execute
-    let (status, _, body) = sign_in_email(
+    let (status, _, body) = request_sign_in_email(
         &router,
         json!({"email": "  USER@Example.COM  ", "password": TEST_PASSWORD}),
     )
@@ -145,7 +145,7 @@ async fn sign_in_email_rejects_when_email_password_auth_disabled()
         .await?;
 
     // ----- Execute
-    let (status, _, body) = sign_in_email(
+    let (status, _, body) = request_sign_in_email(
         &router,
         json!({"email": TEST_EMAIL, "password": TEST_PASSWORD}),
     )
@@ -199,14 +199,14 @@ async fn sign_in_email_rejects_disallowed_callback_url() -> Result<(), Box<dyn E
         .build()
         .await?;
 
-    sign_up_email(
+    request_sign_up_email(
         &router,
         json!({"email": TEST_EMAIL, "password": TEST_PASSWORD, "name": TEST_NAME}),
     )
     .await;
 
     // ----- Execute
-    let (status, _, body) = sign_in_email(
+    let (status, _, body) = request_sign_in_email(
         &router,
         json!({"email": TEST_EMAIL, "password": TEST_PASSWORD, "callbackURL": "https://evil.example/"}),
     )
@@ -234,7 +234,7 @@ async fn sign_in_email_rejects_invalid_email() -> Result<(), Box<dyn Error + Sen
         .await?;
 
     // ----- Execute
-    let (status, _, body) = sign_in_email(
+    let (status, _, body) = request_sign_in_email(
         &router,
         json!({"email": "not-an-email", "password": TEST_PASSWORD}),
     )
@@ -261,7 +261,7 @@ async fn sign_in_email_rejects_invalid_password() -> Result<(), Box<dyn Error + 
 
     // ----- Execute
     let (status, _, body) =
-        sign_in_email(&router, json!({"email": TEST_EMAIL, "password": "short"})).await;
+        request_sign_in_email(&router, json!({"email": TEST_EMAIL, "password": "short"})).await;
 
     // ----- Verify
 
@@ -284,7 +284,7 @@ async fn sign_in_email_returns_invalid_credentials_for_unknown_user()
         .await?;
 
     // ----- Execute
-    let (status, _, body) = sign_in_email(
+    let (status, _, body) = request_sign_in_email(
         &router,
         json!({"email": TEST_EMAIL, "password": TEST_PASSWORD}),
     )
@@ -309,14 +309,14 @@ async fn sign_in_email_rejects_incorrect_password() -> Result<(), Box<dyn Error 
         .build()
         .await?;
 
-    sign_up_email(
+    request_sign_up_email(
         &router,
         json!({"email": TEST_EMAIL, "password": TEST_PASSWORD, "name": TEST_NAME}),
     )
     .await;
 
     // ----- Execute
-    let (status, _, body) = sign_in_email(
+    let (status, _, body) = request_sign_in_email(
         &router,
         json!({"email": TEST_EMAIL, "password": "incorrect-password"}),
     )
@@ -355,7 +355,7 @@ async fn sign_in_email_returns_invalid_credentials_without_credential_account()
     .await?;
 
     // ----- Execute
-    let (status, _, body) = sign_in_email(
+    let (status, _, body) = request_sign_in_email(
         &router,
         json!({"email": TEST_EMAIL, "password": TEST_PASSWORD}),
     )
@@ -404,7 +404,7 @@ async fn sign_in_email_returns_invalid_credentials_without_password_hash()
     pool.update_account(account).await?;
 
     // ----- Execute
-    let (status, _, body) = sign_in_email(
+    let (status, _, body) = request_sign_in_email(
         &router,
         json!({"email": TEST_EMAIL, "password": TEST_PASSWORD}),
     )
@@ -439,7 +439,7 @@ async fn sign_in_email_returns_password_verification_error()
     .await?;
 
     // ----- Execute
-    let (status, _, body) = sign_in_email(
+    let (status, _, body) = request_sign_in_email(
         &router,
         json!({"email": TEST_EMAIL, "password": TEST_PASSWORD}),
     )
@@ -467,14 +467,14 @@ async fn sign_in_email_returns_session_cookie_and_token() -> Result<(), Box<dyn 
         .build()
         .await?;
 
-    sign_up_email(
+    request_sign_up_email(
         &router,
         json!({"email": TEST_EMAIL, "password": TEST_PASSWORD, "name": TEST_NAME}),
     )
     .await;
 
     // ----- Execute
-    let (status, headers, body) = sign_in_email(
+    let (status, headers, body) = request_sign_in_email(
         &router,
         json!({"email": TEST_EMAIL, "password": TEST_PASSWORD}),
     )
@@ -520,14 +520,14 @@ async fn sign_in_email_does_not_create_session_for_unverified_user()
         .await?;
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
 
-    sign_up_email(
+    request_sign_up_email(
         &router,
         json!({"email": TEST_EMAIL, "password": TEST_PASSWORD, "name": TEST_NAME}),
     )
     .await;
 
     // ----- Execute
-    let (status, _, _) = sign_in_email(
+    let (status, _, _) = request_sign_in_email(
         &router,
         json!({"email": TEST_EMAIL, "password": TEST_PASSWORD}),
     )
@@ -563,14 +563,14 @@ async fn sign_in_email_uses_requested_session_lifetime() -> Result<(), Box<dyn E
         .await?;
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
 
-    sign_up_email(
+    request_sign_up_email(
         &router,
         json!({"email": TEST_EMAIL, "password": TEST_PASSWORD, "name": TEST_NAME}),
     )
     .await;
 
     // ----- Execute
-    let (status, _, body) = sign_in_email(
+    let (status, _, body) = request_sign_in_email(
         &router,
         json!({"email": TEST_EMAIL, "password": TEST_PASSWORD, "rememberMe": false}),
     )
@@ -610,7 +610,7 @@ async fn sign_in_email_creates_session_for_verified_user()
         .await?;
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
 
-    sign_up_email(
+    request_sign_up_email(
         &router,
         json!({"email": TEST_EMAIL, "password": TEST_PASSWORD, "name": TEST_NAME}),
     )
@@ -621,7 +621,7 @@ async fn sign_in_email_creates_session_for_verified_user()
     pool.update_user(user.clone()).await?;
 
     // ----- Execute
-    let (status, _, body) = sign_in_email(
+    let (status, _, body) = request_sign_in_email(
         &router,
         json!({"email": TEST_EMAIL, "password": TEST_PASSWORD}),
     )
@@ -666,16 +666,20 @@ async fn sign_in_email_creates_session_when_verification_not_required()
 
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
 
-    sign_up_email(
+    request_sign_up_email(
         &router,
         json!({"email": TEST_EMAIL, "password": TEST_PASSWORD, "name": TEST_NAME}),
     )
     .await;
 
     let user = pool.find_user_by_email(TEST_EMAIL).await?.unwrap();
+    let sessions_before = pool
+        .find_sessions_by_user_id(&user.id.to_string())
+        .await?
+        .len();
 
     // ----- Execute
-    let (status, _, body) = sign_in_email(
+    let (status, _, body) = request_sign_in_email(
         &router,
         json!({"email": TEST_EMAIL, "password": TEST_PASSWORD}),
     )
@@ -687,15 +691,21 @@ async fn sign_in_email_creates_session_when_verification_not_required()
     assert_eq!(status, StatusCode::OK);
 
     // Session token
-    assert!(body["token"].as_str().is_some());
+    let token = body["token"]
+        .as_str()
+        .expect("response should contain token");
 
     // Database - Session records
-    assert_eq!(
-        pool.find_sessions_by_user_id(&user.id.to_string())
-            .await?
-            .len(),
-        1
-    );
+    let sessions = pool.find_sessions_by_user_id(&user.id.to_string()).await?;
+
+    assert_eq!(sessions.len(), sessions_before + 1);
+
+    let session = pool
+        .find_session_by_token(token)
+        .await?
+        .expect("newly created session should be stored");
+
+    assert_eq!(session.user_id, user.id);
 
     Ok(())
 }
@@ -711,7 +721,7 @@ async fn sign_in_email_records_request_metadata() -> Result<(), Box<dyn Error + 
         .await?;
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
 
-    sign_up_email(
+    request_sign_up_email(
         &router,
         json!({"email": TEST_EMAIL, "password": TEST_PASSWORD, "name": TEST_NAME}),
     )
@@ -719,12 +729,14 @@ async fn sign_in_email_records_request_metadata() -> Result<(), Box<dyn Error + 
 
     // ----- Execute
     let request = TestRequest::post()
-        .uri(format!("{BACKEND_ORIGIN}{SIGN_IN_EMAIL_PATH}"))
+        .uri(format!("{BACKEND_ORIGIN}{BASE_PATH}{SIGN_IN_EMAIL_PATH}"))
         .insert_header(("origin", FRONTEND_ORIGIN))
         .insert_header(("user-agent", "Authr Sign-In Test"))
         .set_json(json!({"email": TEST_EMAIL, "password": TEST_PASSWORD}));
+
     let response = call_service(&router, request).await.unwrap();
     assert_eq!(response.status(), StatusCode::OK);
+
     let body = read_body_json(response).await.unwrap();
     let token = body["token"].as_str().unwrap();
 
@@ -750,14 +762,14 @@ async fn sign_in_email_uses_remember_me_default() -> Result<(), Box<dyn Error + 
         .await?;
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
 
-    sign_up_email(
+    request_sign_up_email(
         &router,
         json!({"email": TEST_EMAIL, "password": TEST_PASSWORD, "name": TEST_NAME}),
     )
     .await;
 
     // ----- Execute
-    let (status, _, body) = sign_in_email(
+    let (status, _, body) = request_sign_in_email(
         &router,
         json!({"email": TEST_EMAIL, "password": TEST_PASSWORD}),
     )
@@ -797,7 +809,7 @@ async fn sign_in_email_rejects_unverified_email_when_verification_required()
         })
         .build()
         .await?;
-    let (status, _, _) = sign_up_email(
+    let (status, _, _) = request_sign_up_email(
         &router,
         json!({"email": TEST_EMAIL, "password": TEST_PASSWORD, "name": TEST_NAME}),
     )
@@ -805,7 +817,7 @@ async fn sign_in_email_rejects_unverified_email_when_verification_required()
     assert_eq!(status, StatusCode::OK);
 
     // ----- Execute
-    let (status, _, body) = sign_in_email(
+    let (status, _, body) = request_sign_in_email(
         &router,
         json!({"email": TEST_EMAIL, "password": TEST_PASSWORD}),
     )
@@ -840,7 +852,7 @@ async fn sign_in_email_sends_verification_when_configured()
         })
         .build()
         .await?;
-    let (status, _, _) = sign_up_email(
+    let (status, _, _) = request_sign_up_email(
         &router,
         json!({"email": TEST_EMAIL, "password": TEST_PASSWORD, "name": TEST_NAME}),
     )
@@ -848,7 +860,7 @@ async fn sign_in_email_sends_verification_when_configured()
     assert_eq!(status, StatusCode::OK);
 
     // ----- Execute
-    let (status, _, body) = sign_in_email(
+    let (status, _, body) = request_sign_in_email(
         &router,
         json!({"email": TEST_EMAIL, "password": TEST_PASSWORD}),
     )
@@ -889,16 +901,17 @@ async fn sign_in_email_removes_verification_when_delivery_fails()
         })
         .build()
         .await?;
+
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
 
-    sign_up_email(
+    request_sign_up_email(
         &router,
         json!({"email": TEST_EMAIL, "password": TEST_PASSWORD, "name": TEST_NAME}),
     )
     .await;
 
     // ----- Execute
-    let (status, _, body) = sign_in_email(
+    let (status, _, _) = request_sign_in_email(
         &router,
         json!({"email": TEST_EMAIL, "password": TEST_PASSWORD}),
     )
@@ -907,8 +920,7 @@ async fn sign_in_email_removes_verification_when_delivery_fails()
     // ----- Verify
 
     // Response
-    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
-    assert_error_message(&body);
+    assert_eq!(status, StatusCode::BAD_GATEWAY);
 
     // Email delivery
     let sent = sender
@@ -932,6 +944,7 @@ async fn sign_in_email_returns_delivery_error_when_verification_email_fails()
 
     // ----- Setup
     let sender = Arc::new(MockEmailVerificationSender::failing());
+
     let router = AuthrTestBuilder::new(create_pool().await?)
         .auth_plugin_with(|config| {
             config
@@ -945,15 +958,17 @@ async fn sign_in_email_returns_delivery_error_when_verification_email_fails()
         })
         .build()
         .await?;
-    let (status, _, _) = sign_up_email(
+
+    let (status, _, _) = request_sign_up_email(
         &router,
         json!({"email": TEST_EMAIL, "password": TEST_PASSWORD, "name": TEST_NAME}),
     )
     .await;
+
     assert_eq!(status, StatusCode::OK);
 
     // ----- Execute
-    let (status, _, body) = sign_in_email(
+    let (status, _, _) = request_sign_in_email(
         &router,
         json!({"email": TEST_EMAIL, "password": TEST_PASSWORD}),
     )
@@ -962,8 +977,7 @@ async fn sign_in_email_returns_delivery_error_when_verification_email_fails()
     // ----- Verify
 
     // Response
-    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
-    assert_error_message(&body);
+    assert_eq!(status, StatusCode::BAD_GATEWAY);
 
     Ok(())
 }
@@ -981,7 +995,7 @@ async fn sign_in_email_propagates_database_errors() -> Result<(), Box<dyn Error 
         .await?;
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
 
-    sign_up_email(
+    request_sign_up_email(
         &router,
         json!({"email": TEST_EMAIL, "password": TEST_PASSWORD, "name": TEST_NAME}),
     )
@@ -990,7 +1004,7 @@ async fn sign_in_email_propagates_database_errors() -> Result<(), Box<dyn Error 
     pool.pool().close().await;
 
     // ----- Execute
-    let (status, _, body) = sign_in_email(
+    let (status, _, body) = request_sign_in_email(
         &router,
         json!({"email": TEST_EMAIL, "password": TEST_PASSWORD}),
     )

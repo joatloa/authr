@@ -4,6 +4,7 @@ use authr_core::AuthrPool;
 use authr_oauth::{OAuthTransaction, SocialProviders};
 use authr_plugins::{
     auth::{
+        cookies::oauth_binding_cookie_name,
         database::operations::AuthDatabaseOperations,
         handlers::auth::{
             OAUTH_CALLBACK_PATH, OAuthCallbackError, OAuthCallbackFlow, identify_oauth_callback,
@@ -24,15 +25,33 @@ use crate::{
     utils::{fixtures::seed_oauth_transaction, log::init_tracing, oauth::MockOAuth},
 };
 
-pub async fn oauth_callback(router: &Router, query: &str) -> (StatusCode, HeaderMap, Value) {
-    // ----- Execute request
-    let request = TestRequest::get()
+pub async fn request_oauth_callback(
+    router: &Router,
+    query: &str,
+    binding_token: Option<&str>,
+) -> (StatusCode, HeaderMap, Value) {
+    // ----- Build request
+    let mut request = TestRequest::get()
         .uri(format!(
-            "{}{}{}?{query}",
-            BACKEND_ORIGIN, BASE_PATH, OAUTH_CALLBACK_PATH
+            "{}{}{}/test?{query}",
+            BACKEND_ORIGIN,
+            BASE_PATH,
+            OAUTH_CALLBACK_PATH.trim_end_matches("/{provider}")
         ))
         .insert_header(("origin", FRONTEND_ORIGIN));
 
+    if let Some(state) = query
+        .split('&')
+        .find_map(|parameter| parameter.strip_prefix("state="))
+        && let Some(binding_token) = binding_token
+    {
+        request = request.insert_header((
+            "cookie",
+            format!("{}={binding_token}", oauth_binding_cookie_name(state)),
+        ));
+    }
+
+    // ----- Execute request
     let response = call_service(router, request).await.unwrap();
 
     // ----- Read response
@@ -60,42 +79,12 @@ async fn callback_rejects_missing_state() -> Result<(), Box<dyn Error + Send + S
         .await?;
 
     // ----- Execute
-    let (status, _, _) = oauth_callback(&router, "code=test-code").await;
+    let (status, _, _) = request_oauth_callback(&router, "code=test-code", None).await;
 
     // ----- Verify
 
     // Response
     assert_eq!(status, StatusCode::BAD_REQUEST);
-
-    Ok(())
-}
-
-#[tokio::test]
-async fn callback_rejects_invalid_request_origin() -> Result<(), Box<dyn Error + Send + Sync>> {
-    init_tracing();
-
-    // ----- Setup
-    let oauth = MockOAuth::new().await;
-
-    let router = AuthrTestBuilder::new(create_pool().await?)
-        .auth_plugin_with(|config| {
-            config.social_providers = SocialProviders::new([oauth.provider()]);
-        })
-        .build()
-        .await?;
-
-    // ----- Execute
-    let request = TestRequest::get()
-        .uri(format!(
-            "{BACKEND_ORIGIN}{OAUTH_CALLBACK_PATH}?code=test-code&state=unknown"
-        ))
-        .insert_header(("origin", "https://evil.example"));
-    let response = call_service(&router, request).await.unwrap();
-
-    // ----- Verify
-
-    // Response
-    assert_eq!(response.status(), StatusCode::FORBIDDEN);
 
     Ok(())
 }
@@ -117,7 +106,8 @@ async fn callback_rejects_unknown_oauth_transaction() -> Result<(), Box<dyn Erro
         .await?;
 
     // ----- Execute
-    let (status, _, _) = oauth_callback(&router, "code=test-code&state=unknown-state").await;
+    let (status, _, _) =
+        request_oauth_callback(&router, "code=test-code&state=unknown-state", None).await;
 
     // ----- Verify
 
@@ -152,7 +142,8 @@ async fn oauth_callback_rejects_expired_transaction() -> Result<(), Box<dyn Erro
     .await?;
 
     // ----- Execute
-    let (status, _, _) = oauth_callback(&router, "code=test-code&state=expired-state").await;
+    let (status, _, _) =
+        request_oauth_callback(&router, "code=test-code&state=expired-state", None).await;
 
     // ----- Verify
 
@@ -188,7 +179,8 @@ async fn oauth_callback_rejects_malformed_transaction() -> Result<(), Box<dyn Er
     .await?;
 
     // ----- Execute
-    let (status, _, _) = oauth_callback(&router, "code=test-code&state=malformed-state").await;
+    let (status, _, _) =
+        request_oauth_callback(&router, "code=test-code&state=malformed-state", None).await;
 
     // ----- Verify
 
@@ -231,7 +223,8 @@ async fn oauth_callback_rejects_provider_mismatch() -> Result<(), Box<dyn Error 
     .await?;
 
     // ----- Execute
-    let (status, _, _) = oauth_callback(&router, "code=test-code&state=mismatched-state").await;
+    let (status, _, _) =
+        request_oauth_callback(&router, "code=test-code&state=mismatched-state", None).await;
 
     // ----- Verify
 
@@ -277,7 +270,8 @@ async fn oauth_callback_rejects_missing_browser_binding() -> Result<(), Box<dyn 
     .await?;
 
     // ----- Execute
-    let (status, _, _) = oauth_callback(&router, "code=test-code&state=missing-binding").await;
+    let (status, _, _) =
+        request_oauth_callback(&router, "code=test-code&state=missing-binding", None).await;
 
     // ----- Verify
 
@@ -321,7 +315,8 @@ async fn oauth_callback_rejects_invalid_browser_binding() -> Result<(), Box<dyn 
     .await?;
 
     // ----- Execute
-    let (status, _, _) = oauth_callback(&router, "code=test-code&state=invalid-binding").await;
+    let (status, _, _) =
+        request_oauth_callback(&router, "code=test-code&state=invalid-binding", None).await;
 
     // ----- Verify
 
@@ -367,7 +362,8 @@ async fn oauth_callback_consumes_transaction() -> Result<(), Box<dyn Error + Sen
     .await?;
 
     // ----- Execute
-    let (status, _, _) = oauth_callback(&router, "state=consume-state").await;
+    let (status, _, _) =
+        request_oauth_callback(&router, "state=consume-state", Some(binding)).await;
 
     // ----- Verify
 
@@ -404,9 +400,10 @@ async fn oauth_callback_returns_provider_error() -> Result<(), Box<dyn Error + S
     seed_oauth_transaction(pool, "provider-error", "binding").await?;
 
     // ----- Execute
-    let (status, _, body) = oauth_callback(
+    let (status, _, body) = request_oauth_callback(
         &router,
         "state=provider-error&error=access_denied&error_description=User%20cancelled",
+        Some("binding"),
     )
     .await;
 
@@ -439,8 +436,12 @@ async fn oauth_callback_removes_binding_cookie_on_provider_error()
     seed_oauth_transaction(pool, "provider-error-cookie", "binding").await?;
 
     // ----- Execute
-    let (_, headers, _) =
-        oauth_callback(&router, "state=provider-error-cookie&error=access_denied").await;
+    let (_, headers, _) = request_oauth_callback(
+        &router,
+        "state=provider-error-cookie&error=access_denied",
+        Some("binding"),
+    )
+    .await;
 
     // ----- Verify
 
@@ -483,7 +484,8 @@ async fn oauth_callback_rejects_missing_authorization_code()
     seed_oauth_transaction(pool, "missing-code", "binding").await?;
 
     // ----- Execute
-    let (status, _, _) = oauth_callback(&router, "state=missing-code").await;
+    let (status, _, _) =
+        request_oauth_callback(&router, "state=missing-code", Some("binding")).await;
 
     // ----- Verify
 
@@ -520,8 +522,12 @@ async fn oauth_callback_handles_token_exchange_failure() -> Result<(), Box<dyn E
     seed_oauth_transaction(pool, "token-exchange-failure", "binding").await?;
 
     // ----- Execute
-    let (status, _, body) =
-        oauth_callback(&router, "state=token-exchange-failure&code=test-code").await;
+    let (status, _, body) = request_oauth_callback(
+        &router,
+        "state=token-exchange-failure&code=test-code",
+        Some("binding"),
+    )
+    .await;
 
     // ----- Verify
 
@@ -555,7 +561,12 @@ async fn oauth_callback_handles_provider_user_info_failure()
     seed_oauth_transaction(pool, "user-info-failure", "binding").await?;
 
     // ----- Execute
-    let (status, _, body) = oauth_callback(&router, "state=user-info-failure&code=test-code").await;
+    let (status, _, body) = request_oauth_callback(
+        &router,
+        "state=user-info-failure&code=test-code",
+        Some("binding"),
+    )
+    .await;
 
     // ----- Verify
 

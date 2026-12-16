@@ -7,7 +7,7 @@ use uniroute::{
 
 use crate::common::{BACKEND_ORIGIN, BASE_PATH, FRONTEND_ORIGIN};
 
-pub async fn change_email(
+pub async fn request_change_email(
     router: &Router,
     token: Option<&str>,
     body: Value,

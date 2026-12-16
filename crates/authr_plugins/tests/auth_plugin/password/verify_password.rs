@@ -7,7 +7,7 @@ use uniroute::{
 
 use crate::common::{BACKEND_ORIGIN, BASE_PATH, FRONTEND_ORIGIN};
 
-pub async fn verify_password(
+pub async fn request_verify_password(
     router: &Router,
     token: Option<&str>,
     body: Value,

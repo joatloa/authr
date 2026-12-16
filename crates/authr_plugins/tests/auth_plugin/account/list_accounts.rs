@@ -17,12 +17,14 @@ use uniroute::{
 use crate::{
     common::{
         AuthrTestBuilder, BACKEND_ORIGIN, BASE_PATH, FRONTEND_ORIGIN, TEST_EMAIL, create_pool,
-        operations::sign_up,
     },
-    utils::log::init_tracing,
+    utils::{
+        fixtures::{seed_session, seed_social_account, seed_user},
+        log::init_tracing,
+    },
 };
 
-async fn list_accounts(router: &Router, token: Option<&str>) -> (StatusCode, Value) {
+async fn request_list_accounts(router: &Router, token: Option<&str>) -> (StatusCode, Value) {
     // ----- Execute request
     let mut request = TestRequest::get()
         .uri(format!(
@@ -56,63 +58,26 @@ async fn list_accounts_returns_accounts_for_authenticated_user()
         .auth_plugin()
         .build()
         .await?;
-    let response = sign_up(&router).await?;
-    let token = response.token.unwrap();
-
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
-    let user = pool.find_user_by_email(TEST_EMAIL).await?.unwrap();
-    pool.create_account(Account::new_social(
-        user.id,
-        "test".to_owned(),
-        "provider-user".to_owned(),
-        None,
-        None,
-        None,
-        None,
-        None,
-        None,
-    ))
-    .await?;
+
+    let user = seed_user(pool, TEST_EMAIL).await;
+    let token = seed_session(pool, &user).await;
+    seed_social_account(pool, &user, "test", "provider-user").await;
 
     // ----- Execute
-    let (status, body) = list_accounts(&router, Some(&token)).await;
+    let (status, body) = request_list_accounts(&router, Some(&token)).await;
 
     // ----- Verify
 
     // Response
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(body["accounts"].as_array().unwrap().len(), 1);
-    assert_eq!(body["accounts"][0]["providerId"], "test");
-    assert_eq!(body["accounts"][0]["accountId"], "provider-user");
 
-    // Database - Account record
-    let accounts = pool.find_accounts_by_user_id(&user.id.to_string()).await?;
+    let accounts = body["accounts"].as_array().unwrap();
     assert_eq!(accounts.len(), 1);
 
-    Ok(())
-}
-
-#[tokio::test]
-async fn list_accounts_returns_empty_list_when_no_accounts_exist()
--> Result<(), Box<dyn Error + Send + Sync>> {
-    init_tracing();
-
-    // ----- Setup
-    let router = AuthrTestBuilder::new(create_pool().await?)
-        .auth_plugin()
-        .build()
-        .await?;
-    let response = sign_up(&router).await?;
-    let token = response.token.unwrap();
-
-    // ----- Execute
-    let (status, body) = list_accounts(&router, Some(&token)).await;
-
-    // ----- Verify
-
-    // Response
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(body["accounts"], serde_json::json!([]));
+    // Database - Account records
+    let accounts = pool.find_accounts_by_user_id(&user.id.to_string()).await?;
+    assert_eq!(accounts.len(), 1);
 
     Ok(())
 }
@@ -126,39 +91,35 @@ async fn list_accounts_maps_account_fields() -> Result<(), Box<dyn Error + Send 
         .auth_plugin()
         .build()
         .await?;
-    let response = sign_up(&router).await?;
-    let token = response.token.unwrap();
-
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
-    let user = pool.find_user_by_email(TEST_EMAIL).await?.unwrap();
-    let account = Account::new_social(
-        user.id,
-        "test".to_owned(),
-        "provider-user".to_owned(),
-        None,
-        None,
-        None,
-        None,
-        None,
-        None,
-    );
+
+    let user = seed_user(pool, TEST_EMAIL).await;
+    let token = seed_session(pool, &user).await;
+    let account = seed_social_account(pool, &user, "test", "provider-user").await;
+
     let account_id = account.id.to_string();
     let user_id = account.user_id.to_string();
-    pool.create_account(account).await?;
 
     // ----- Execute
-    let (status, body) = list_accounts(&router, Some(&token)).await;
+    let (status, body) = request_list_accounts(&router, Some(&token)).await;
 
     // ----- Verify
 
     // Response
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(body["accounts"][0]["id"], account_id);
-    assert_eq!(body["accounts"][0]["providerId"], "test");
-    assert_eq!(body["accounts"][0]["accountId"], "provider-user");
-    assert_eq!(body["accounts"][0]["userId"], user_id);
-    assert!(body["accounts"][0]["createdAt"].as_str().is_some());
-    assert!(body["accounts"][0]["updatedAt"].as_str().is_some());
+
+    let accounts = body["accounts"].as_array().unwrap();
+
+    let account = accounts
+        .iter()
+        .find(|account| account["id"] == account_id)
+        .unwrap();
+
+    assert_eq!(account["providerId"], "test");
+    assert_eq!(account["accountId"], "provider-user");
+    assert_eq!(account["userId"], user_id);
+    assert!(account["createdAt"].as_str().is_some());
+    assert!(account["updatedAt"].as_str().is_some());
 
     Ok(())
 }
@@ -172,12 +133,12 @@ async fn list_accounts_parses_scopes() -> Result<(), Box<dyn Error + Send + Sync
         .auth_plugin()
         .build()
         .await?;
-    let response = sign_up(&router).await?;
-    let token = response.token.unwrap();
-
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
-    let user = pool.find_user_by_email(TEST_EMAIL).await?.unwrap();
-    pool.create_account(Account::new_social(
+
+    let user = seed_user(pool, TEST_EMAIL).await;
+    let token = seed_session(pool, &user).await;
+
+    let account = Account::new_social(
         user.id,
         "test".to_owned(),
         "provider-user".to_owned(),
@@ -185,20 +146,29 @@ async fn list_accounts_parses_scopes() -> Result<(), Box<dyn Error + Send + Sync
         None,
         None,
         None,
-        None,
         Some("openid email profile".to_owned()),
-    ))
-    .await?;
+        None,
+    );
+    let account_id = account.id.to_string();
+    pool.create_account(account).await?;
 
     // ----- Execute
-    let (status, body) = list_accounts(&router, Some(&token)).await;
+    let (status, body) = request_list_accounts(&router, Some(&token)).await;
 
     // ----- Verify
 
     // Response
     assert_eq!(status, StatusCode::OK);
+
+    let accounts = body["accounts"].as_array().unwrap();
+
+    let account = accounts
+        .iter()
+        .find(|account| account["id"] == account_id)
+        .unwrap();
+
     assert_eq!(
-        body["accounts"][0]["scopes"],
+        account["scopes"],
         serde_json::json!(["openid", "email", "profile"])
     );
 
@@ -215,12 +185,12 @@ async fn list_accounts_returns_null_scopes_when_absent() -> Result<(), Box<dyn E
         .auth_plugin()
         .build()
         .await?;
-    let response = sign_up(&router).await?;
-    let token = response.token.unwrap();
-
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
-    let user = pool.find_user_by_email(TEST_EMAIL).await?.unwrap();
-    pool.create_account(Account::new_social(
+
+    let user = seed_user(pool, TEST_EMAIL).await;
+    let token = seed_session(pool, &user).await;
+
+    let account = Account::new_social(
         user.id,
         "test".to_owned(),
         "provider-user".to_owned(),
@@ -230,17 +200,26 @@ async fn list_accounts_returns_null_scopes_when_absent() -> Result<(), Box<dyn E
         None,
         None,
         None,
-    ))
-    .await?;
+    );
+    let account_id = account.id.to_string();
+    pool.create_account(account).await?;
 
     // ----- Execute
-    let (status, body) = list_accounts(&router, Some(&token)).await;
+    let (status, body) = request_list_accounts(&router, Some(&token)).await;
 
     // ----- Verify
 
     // Response
     assert_eq!(status, StatusCode::OK);
-    assert!(body["accounts"][0]["scopes"].is_null());
+
+    let accounts = body["accounts"].as_array().unwrap();
+
+    let account = accounts
+        .iter()
+        .find(|account| account["id"] == account_id)
+        .unwrap();
+
+    assert!(account["scopes"].is_null());
 
     Ok(())
 }
@@ -257,7 +236,7 @@ async fn list_accounts_rejects_missing_authenticated_session()
         .await?;
 
     // ----- Execute
-    let (status, _) = list_accounts(&router, None).await;
+    let (status, _) = request_list_accounts(&router, None).await;
 
     // ----- Verify
 

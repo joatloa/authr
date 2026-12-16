@@ -24,7 +24,11 @@ use crate::{
     },
 };
 
-async fn update_user(router: &Router, token: Option<&str>, body: Value) -> (StatusCode, Value) {
+async fn request_update_user(
+    router: &Router,
+    token: Option<&str>,
+    body: Value,
+) -> (StatusCode, Value) {
     // ----- Execute request
     let mut request = TestRequest::patch()
         .uri(format!(
@@ -64,7 +68,8 @@ async fn update_user_updates_name() -> Result<(), Box<dyn Error + Send + Sync>> 
     let token = seed_session(pool, &user).await;
 
     // ----- Execute
-    let (status, body) = update_user(&router, Some(&token), json!({"name": "Updated User"})).await;
+    let (status, body) =
+        request_update_user(&router, Some(&token), json!({"name": "Updated User"})).await;
 
     // ----- Verify
 
@@ -94,7 +99,7 @@ async fn update_user_updates_image() -> Result<(), Box<dyn Error + Send + Sync>>
     let token = seed_session(pool, &user).await;
 
     // ----- Execute
-    let (status, body) = update_user(
+    let (status, body) = request_update_user(
         &router,
         Some(&token),
         json!({"image": "https://example.com/avatar.png"}),
@@ -131,7 +136,7 @@ async fn update_user_removes_image_when_null() -> Result<(), Box<dyn Error + Sen
     let user = seed_user(pool, TEST_EMAIL).await;
     let token = seed_session(pool, &user).await;
 
-    let (seed_status, _) = update_user(
+    let (seed_status, _) = request_update_user(
         &router,
         Some(&token),
         json!({"image": "https://example.com/avatar.png"}),
@@ -140,7 +145,7 @@ async fn update_user_removes_image_when_null() -> Result<(), Box<dyn Error + Sen
     assert_eq!(seed_status, StatusCode::OK);
 
     // ----- Execute
-    let (status, body) = update_user(&router, Some(&token), json!({"image": null})).await;
+    let (status, body) = request_update_user(&router, Some(&token), json!({"image": null})).await;
 
     // ----- Verify
 
@@ -171,11 +176,13 @@ async fn update_user_preserves_image_when_omitted() -> Result<(), Box<dyn Error 
 
     let image = "https://example.com/avatar.png";
 
-    let (seed_status, _) = update_user(&router, Some(&token), json!({"image": image})).await;
+    let (seed_status, _) =
+        request_update_user(&router, Some(&token), json!({"image": image})).await;
     assert_eq!(seed_status, StatusCode::OK);
 
     // ----- Execute
-    let (status, body) = update_user(&router, Some(&token), json!({"name": "Updated User"})).await;
+    let (status, body) =
+        request_update_user(&router, Some(&token), json!({"name": "Updated User"})).await;
 
     // ----- Verify
 
@@ -205,7 +212,7 @@ async fn update_user_updates_name_and_image_together() -> Result<(), Box<dyn Err
     let token = seed_session(pool, &user).await;
 
     // ----- Execute
-    let (status, body) = update_user(
+    let (status, body) = request_update_user(
         &router,
         Some(&token),
         json!({"name": "Updated User", "image": "https://example.com/new.png"}),
@@ -244,7 +251,7 @@ async fn update_user_rejects_empty_update() -> Result<(), Box<dyn Error + Send +
     let token = seed_session(pool, &user).await;
 
     // ----- Execute
-    let (status, body) = update_user(&router, Some(&token), json!({})).await;
+    let (status, body) = request_update_user(&router, Some(&token), json!({})).await;
 
     // ----- Verify
 
@@ -270,7 +277,7 @@ async fn update_user_rejects_invalid_name() -> Result<(), Box<dyn Error + Send +
     let token = seed_session(pool, &user).await;
 
     // ----- Execute
-    let (status, body) = update_user(&router, Some(&token), json!({"name": "   "})).await;
+    let (status, body) = request_update_user(&router, Some(&token), json!({"name": "   "})).await;
 
     // ----- Verify
 
@@ -296,7 +303,8 @@ async fn update_user_accepts_valid_name() -> Result<(), Box<dyn Error + Send + S
     let token = seed_session(pool, &user).await;
 
     // ----- Execute
-    let (status, body) = update_user(&router, Some(&token), json!({"name": "A Valid Name"})).await;
+    let (status, body) =
+        request_update_user(&router, Some(&token), json!({"name": "A Valid Name"})).await;
 
     // ----- Verify
 
@@ -321,7 +329,7 @@ async fn update_user_rejects_missing_authenticated_session()
         .await?;
 
     // ----- Execute
-    let (status, _) = update_user(&router, None, json!({"name": "Updated User"})).await;
+    let (status, _) = request_update_user(&router, None, json!({"name": "Updated User"})).await;
 
     // ----- Verify
 
@@ -348,7 +356,8 @@ async fn update_user_returns_updated_user() -> Result<(), Box<dyn Error + Send +
     let token = seed_session(pool, &user).await;
 
     // ----- Execute
-    let (status, body) = update_user(&router, Some(&token), json!({"name": "Response User"})).await;
+    let (status, body) =
+        request_update_user(&router, Some(&token), json!({"name": "Response User"})).await;
 
     // ----- Verify
 

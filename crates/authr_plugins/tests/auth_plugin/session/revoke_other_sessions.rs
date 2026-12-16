@@ -27,7 +27,7 @@ use crate::{
     },
 };
 
-pub async fn revoke_other_sessions(
+pub async fn request_revoke_other_sessions(
     router: &Router,
     token: Option<&str>,
 ) -> (StatusCode, HeaderMap, Value) {
@@ -75,7 +75,7 @@ async fn revoke_other_sessions_deletes_other_user_sessions()
     let third = seed_session(pool, &user).await;
 
     // ----- Execute
-    let (status, _, body) = revoke_other_sessions(&router, Some(&token)).await;
+    let (status, _, body) = request_revoke_other_sessions(&router, Some(&token)).await;
 
     // ----- Verify
 
@@ -107,7 +107,7 @@ async fn revoke_other_sessions_preserves_current_session()
     seed_session(pool, &user).await;
 
     // ----- Execute
-    let (status, _, _) = revoke_other_sessions(&router, Some(&token)).await;
+    let (status, _, _) = request_revoke_other_sessions(&router, Some(&token)).await;
 
     // ----- Verify
 
@@ -139,7 +139,7 @@ async fn revoke_other_sessions_does_not_clear_current_session_cookie()
     seed_session(pool, &user).await;
 
     // ----- Execute
-    let (status, headers, _) = revoke_other_sessions(&router, Some(&token)).await;
+    let (status, headers, _) = request_revoke_other_sessions(&router, Some(&token)).await;
 
     // ----- Verify
 
@@ -172,7 +172,7 @@ async fn revoke_other_sessions_does_not_delete_other_users_sessions()
     let other_token = seed_session(pool, &other_user).await;
 
     // ----- Execute
-    let (status, _, _) = revoke_other_sessions(&router, Some(&token)).await;
+    let (status, _, _) = request_revoke_other_sessions(&router, Some(&token)).await;
 
     // ----- Verify
 
@@ -204,7 +204,7 @@ async fn revoke_other_sessions_rejects_missing_authenticated_session()
     let second = seed_session(pool, &user).await;
 
     // ----- Execute
-    let (status, _, body) = revoke_other_sessions(&router, None).await;
+    let (status, _, body) = request_revoke_other_sessions(&router, None).await;
 
     // ----- Verify
 
@@ -240,7 +240,7 @@ async fn revoke_other_sessions_rejects_stale_current_session()
     tokio::time::sleep(std::time::Duration::from_millis(10)).await;
 
     // ----- Execute
-    let (status, _, body) = revoke_other_sessions(&router, Some(&token)).await;
+    let (status, _, body) = request_revoke_other_sessions(&router, Some(&token)).await;
 
     // ----- Verify
 
@@ -276,7 +276,7 @@ async fn revoke_other_sessions_propagates_database_errors()
     execute_sql(pool, BLOCK_SESSION_DELETION).await?;
 
     // ----- Execute
-    let (status, _, body) = revoke_other_sessions(&router, Some(&token)).await;
+    let (status, _, body) = request_revoke_other_sessions(&router, Some(&token)).await;
 
     // ----- Verify
 

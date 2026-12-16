@@ -190,6 +190,8 @@ where
     let provider_id = path.into_inner().provider;
     let query = query.into_inner();
 
+    tracing::debug!(%provider_id, "Extracted OAuth provider ID");
+
     let state = query
         .state
         .as_deref()

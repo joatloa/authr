@@ -19,7 +19,10 @@ use crate::{
     utils::{log::init_tracing, oauth::MockOAuth},
 };
 
-pub async fn sign_in_social(router: &Router, body: Value) -> (StatusCode, HeaderMap, Value) {
+pub async fn request_sign_in_social(
+    router: &Router,
+    body: Value,
+) -> (StatusCode, HeaderMap, Value) {
     // ----- Execute request
     let request = TestRequest::post()
         .uri(format!(
@@ -57,7 +60,7 @@ async fn sign_in_social_returns_authorization_url_without_redirect()
         .await?;
 
     // ----- Execute
-    let (status, _, body) = sign_in_social(
+    let (status, _, body) = request_sign_in_social(
         &router,
         json!({"provider": "test", "disableRedirect": true}),
     )
@@ -130,7 +133,7 @@ async fn sign_in_social_stores_oauth_transaction() -> Result<(), Box<dyn Error +
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
 
     // ----- Execute
-    let (_, _, body) = sign_in_social(
+    let (_, _, body) = request_sign_in_social(
         &router,
         json!({"provider": "test", "disableRedirect": true, "callbackURL": CALLBACK_URL}),
     )
@@ -183,7 +186,7 @@ async fn sign_in_social_creates_browser_binding_cookie() -> Result<(), Box<dyn E
         .await?;
 
     // ----- Execute
-    let (status, headers, body) = sign_in_social(
+    let (status, headers, body) = request_sign_in_social(
         &router,
         json!({"provider": "test", "disableRedirect": true}),
     )
@@ -219,7 +222,7 @@ async fn sign_in_social_uses_custom_scopes() -> Result<(), Box<dyn Error + Send 
         .await?;
 
     // ----- Execute
-    let (_, _, body) = sign_in_social(
+    let (_, _, body) = request_sign_in_social(
         &router,
         json!({"provider": "test", "disableRedirect": true, "scopes": ["openid", "email"]}),
     )
@@ -257,7 +260,7 @@ async fn sign_in_social_uses_default_scopes() -> Result<(), Box<dyn Error + Send
         .await?;
 
     // ----- Execute
-    let (_, _, body) = sign_in_social(
+    let (_, _, body) = request_sign_in_social(
         &router,
         json!({"provider": "test", "disableRedirect": true}),
     )
@@ -326,7 +329,7 @@ async fn sign_in_social_rejects_disallowed_callback_url() -> Result<(), Box<dyn 
         .await?;
 
     // ----- Execute
-    let (status, _, body) = sign_in_social(
+    let (status, _, body) = request_sign_in_social(
         &router,
         json!({"provider": "test", "disableRedirect": true, "callbackURL": "https://evil.example/"}),
     )
@@ -357,7 +360,7 @@ async fn sign_in_social_rejects_unknown_provider() -> Result<(), Box<dyn Error +
         .await?;
 
     // ----- Execute
-    let (status, _, body) = sign_in_social(
+    let (status, _, body) = request_sign_in_social(
         &router,
         json!({"provider": "unknown", "disableRedirect": true}),
     )

@@ -4,11 +4,11 @@ mod sign_in_social;
 mod sign_out;
 mod sign_up_email;
 
-pub use callback::oauth_callback;
-pub use sign_in_email::sign_in_email;
-pub use sign_in_social::sign_in_social;
-pub use sign_out::sign_out;
-pub use sign_up_email::sign_up_email;
+pub use callback::request_oauth_callback;
+pub use sign_in_email::request_sign_in_email;
+pub use sign_in_social::request_sign_in_social;
+pub use sign_out::request_sign_out;
+pub use sign_up_email::request_sign_up_email;
 
 // -------------------- Fixtures --------------------
 use std::sync::Arc;

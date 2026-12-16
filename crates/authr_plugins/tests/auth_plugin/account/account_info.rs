@@ -27,7 +27,11 @@ use crate::{
     },
 };
 
-async fn account_info(router: &Router, token: &str, account_id: &str) -> (StatusCode, Value) {
+async fn request_account_info(
+    router: &Router,
+    token: &str,
+    account_id: &str,
+) -> (StatusCode, Value) {
     // ----- Execute request
     let request = TestRequest::get()
         .uri(format!(
@@ -81,7 +85,7 @@ async fn account_info_returns_provider_user_information() -> Result<(), Box<dyn 
     pool.create_account(account).await?;
 
     // ----- Execute
-    let (status, body) = account_info(&router, &token, &account_id).await;
+    let (status, body) = request_account_info(&router, &token, &account_id).await;
 
     // ----- Verify
 
@@ -112,7 +116,7 @@ async fn account_info_rejects_account_not_found() -> Result<(), Box<dyn Error + 
     let token = response.token.unwrap();
 
     // ----- Execute
-    let (status, _) = account_info(&router, &token, "unknown-account").await;
+    let (status, _) = request_account_info(&router, &token, "unknown-account").await;
 
     // ----- Verify
 
@@ -140,7 +144,7 @@ async fn account_info_rejects_account_owned_by_another_user()
     let other_account = seed_social_account(pool, &other_user, "test", "provider-user").await;
 
     // ----- Execute
-    let (status, _) = account_info(&router, &token, &other_account.id.to_string()).await;
+    let (status, _) = request_account_info(&router, &token, &other_account.id.to_string()).await;
 
     // ----- Verify
 
@@ -179,7 +183,7 @@ async fn account_info_rejects_missing_access_token() -> Result<(), Box<dyn Error
     pool.create_account(account).await?;
 
     // ----- Execute
-    let (status, _) = account_info(&router, &token, &account_id).await;
+    let (status, _) = request_account_info(&router, &token, &account_id).await;
 
     // ----- Verify
 
@@ -219,7 +223,7 @@ async fn account_info_rejects_missing_provider_client() -> Result<(), Box<dyn Er
     pool.create_account(account).await?;
 
     // ----- Execute
-    let (status, _) = account_info(&router, &token, &account_id).await;
+    let (status, _) = request_account_info(&router, &token, &account_id).await;
 
     // ----- Verify
 
@@ -263,7 +267,7 @@ async fn account_info_returns_oauth_error_when_profile_lookup_fails()
     pool.create_account(account).await?;
 
     // ----- Execute
-    let (status, _) = account_info(&router, &token, &account_id).await;
+    let (status, _) = request_account_info(&router, &token, &account_id).await;
 
     // ----- Verify
 
@@ -308,7 +312,7 @@ async fn account_info_refreshes_expiring_access_token() -> Result<(), Box<dyn Er
     pool.create_account(account).await?;
 
     // ----- Execute
-    let (status, body) = account_info(&router, &token, &account_id).await;
+    let (status, body) = request_account_info(&router, &token, &account_id).await;
 
     // ----- Verify
 
@@ -361,7 +365,7 @@ async fn account_info_does_not_refresh_valid_access_token()
     pool.create_account(account).await?;
 
     // ----- Execute
-    let (status, _) = account_info(&router, &token, &account_id).await;
+    let (status, _) = request_account_info(&router, &token, &account_id).await;
 
     // ----- Verify
 

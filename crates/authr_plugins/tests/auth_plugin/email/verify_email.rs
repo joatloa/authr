@@ -7,7 +7,7 @@ use uniroute::{
 
 use crate::common::{BACKEND_ORIGIN, FRONTEND_ORIGIN};
 
-pub async fn verify_email(
+pub async fn request_verify_email(
     router: &Router,
     token: Option<&str>,
     query: &str,

@@ -7,7 +7,7 @@ use uniroute::{
 
 use crate::common::{BACKEND_ORIGIN, BASE_PATH, FRONTEND_ORIGIN};
 
-pub async fn reset_password_callback(
+pub async fn request_reset_password_callback(
     router: &Router,
     token: &str,
     query: &str,

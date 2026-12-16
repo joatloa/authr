@@ -25,7 +25,7 @@ use crate::{
     },
 };
 
-pub async fn revoke_sessions(
+pub async fn request_revoke_sessions(
     router: &Router,
     token: Option<&str>,
 ) -> (StatusCode, HeaderMap, Value) {
@@ -72,7 +72,7 @@ async fn revoke_sessions_deletes_all_user_sessions() -> Result<(), Box<dyn Error
     let third = seed_session(pool, &user).await;
 
     // ----- Execute
-    let (status, _, body) = revoke_sessions(&router, Some(&token)).await;
+    let (status, _, body) = request_revoke_sessions(&router, Some(&token)).await;
 
     // ----- Verify
 
@@ -107,7 +107,7 @@ async fn revoke_sessions_clears_current_session_cookie() -> Result<(), Box<dyn E
     let token = sign_up(&router).await?.token.unwrap();
 
     // ----- Execute
-    let (status, headers, _) = revoke_sessions(&router, Some(&token)).await;
+    let (status, headers, _) = request_revoke_sessions(&router, Some(&token)).await;
 
     // ----- Verify
 
@@ -139,7 +139,7 @@ async fn revoke_sessions_does_not_delete_other_users_sessions()
     let other_token = seed_session(pool, &other_user).await;
 
     // ----- Execute
-    let (status, _, _) = revoke_sessions(&router, Some(&token)).await;
+    let (status, _, _) = request_revoke_sessions(&router, Some(&token)).await;
 
     // ----- Verify
 
@@ -170,7 +170,7 @@ async fn revoke_sessions_rejects_missing_authenticated_session()
     let token = sign_up(&router).await?.token.unwrap();
 
     // ----- Execute
-    let (status, _, body) = revoke_sessions(&router, None).await;
+    let (status, _, body) = request_revoke_sessions(&router, None).await;
 
     // ----- Verify
 
@@ -205,7 +205,7 @@ async fn revoke_sessions_rejects_stale_current_session() -> Result<(), Box<dyn E
     tokio::time::sleep(std::time::Duration::from_millis(10)).await;
 
     // ----- Execute
-    let (status, headers, body) = revoke_sessions(&router, Some(&token)).await;
+    let (status, headers, body) = request_revoke_sessions(&router, Some(&token)).await;
 
     // ----- Verify
 
@@ -241,7 +241,7 @@ async fn revoke_sessions_propagates_database_errors() -> Result<(), Box<dyn Erro
     execute_sql(pool, BLOCK_SESSION_DELETION).await?;
 
     // ----- Execute
-    let (status, headers, body) = revoke_sessions(&router, Some(&token)).await;
+    let (status, headers, body) = request_revoke_sessions(&router, Some(&token)).await;
 
     // ----- Verify
 

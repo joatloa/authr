@@ -7,7 +7,11 @@ use uniroute::{
 
 use crate::common::{BACKEND_ORIGIN, BASE_PATH, FRONTEND_ORIGIN};
 
-pub async fn reset_password(router: &Router, body: Value, query: &str) -> (StatusCode, Value) {
+pub async fn request_reset_password(
+    router: &Router,
+    body: Value,
+    query: &str,
+) -> (StatusCode, Value) {
     // ----- Execute request
     let request = TestRequest::post()
         .uri(format!(

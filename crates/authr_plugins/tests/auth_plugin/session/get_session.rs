@@ -22,7 +22,7 @@ use crate::{
     utils::{fixtures::seed_user, log::init_tracing},
 };
 
-async fn get_session(router: &Router, token: Option<&str>) -> (StatusCode, Value) {
+async fn request_get_session(router: &Router, token: Option<&str>) -> (StatusCode, Value) {
     // ----- Execute request
     let mut request = TestRequest::get()
         .uri(format!(
@@ -58,7 +58,7 @@ async fn get_session_returns_null_without_session_cookie()
         .await?;
 
     // ----- Execute
-    let (status, body) = get_session(&router, None).await;
+    let (status, body) = request_get_session(&router, None).await;
 
     // ----- Verify
 
@@ -81,7 +81,7 @@ async fn get_session_returns_null_for_unknown_session() -> Result<(), Box<dyn Er
         .await?;
 
     // ----- Execute
-    let (status, body) = get_session(&router, Some("unknown-session-token")).await;
+    let (status, body) = request_get_session(&router, Some("unknown-session-token")).await;
 
     // ----- Verify
 
@@ -110,7 +110,7 @@ async fn get_session_returns_null_for_expired_session() -> Result<(), Box<dyn Er
     pool.create_session(session, Duration::seconds(-1)).await?;
 
     // ----- Execute
-    let (status, body) = get_session(&router, Some(&token)).await;
+    let (status, body) = request_get_session(&router, Some(&token)).await;
 
     // ----- Verify
 

@@ -27,7 +27,7 @@ use crate::{
     },
 };
 
-async fn get_access_token(
+async fn request_get_access_token(
     router: &Router,
     token: Option<&str>,
     body: Value,
@@ -86,7 +86,7 @@ async fn get_access_token_returns_existing_tokens() -> Result<(), Box<dyn Error 
 
     // ----- Execute
     let (status, body) =
-        get_access_token(&router, Some(&token), json!({"accountId": account_id})).await;
+        request_get_access_token(&router, Some(&token), json!({"accountId": account_id})).await;
 
     // ----- Verify
 
@@ -131,7 +131,7 @@ async fn get_access_token_returns_null_optional_values() -> Result<(), Box<dyn E
 
     // ----- Execute
     let (status, body) =
-        get_access_token(&router, Some(&token), json!({"accountId": account_id})).await;
+        request_get_access_token(&router, Some(&token), json!({"accountId": account_id})).await;
 
     // ----- Verify
 
@@ -158,7 +158,7 @@ async fn get_access_token_rejects_unknown_account() -> Result<(), Box<dyn Error 
     let token = response.token.unwrap();
 
     // ----- Execute
-    let (status, _) = get_access_token(
+    let (status, _) = request_get_access_token(
         &router,
         Some(&token),
         json!({"accountId": "unknown-account"}),
@@ -191,7 +191,7 @@ async fn get_access_token_rejects_account_owned_by_another_user()
     let other_account = seed_social_account(pool, &other_user, "test", "provider-user").await;
 
     // ----- Execute
-    let (status, _) = get_access_token(
+    let (status, _) = request_get_access_token(
         &router,
         Some(&token),
         json!({"accountId": other_account.id}),
@@ -249,7 +249,7 @@ async fn get_access_token_refreshes_expiring_token() -> Result<(), Box<dyn Error
 
     // ----- Execute
     let (status, body) =
-        get_access_token(&router, Some(&token), json!({"accountId": account_id})).await;
+        request_get_access_token(&router, Some(&token), json!({"accountId": account_id})).await;
 
     // ----- Verify
 
@@ -301,7 +301,7 @@ async fn get_access_token_does_not_refresh_valid_token() -> Result<(), Box<dyn E
 
     // ----- Execute
     let (status, body) =
-        get_access_token(&router, Some(&token), json!({"accountId": account_id})).await;
+        request_get_access_token(&router, Some(&token), json!({"accountId": account_id})).await;
 
     // ----- Verify
 
@@ -349,7 +349,7 @@ async fn get_access_token_returns_refreshed_token() -> Result<(), Box<dyn Error 
 
     // ----- Execute
     let (status, body) =
-        get_access_token(&router, Some(&token), json!({"accountId": account_id})).await;
+        request_get_access_token(&router, Some(&token), json!({"accountId": account_id})).await;
 
     // ----- Verify
 
@@ -394,7 +394,7 @@ async fn get_access_token_propagates_refresh_errors() -> Result<(), Box<dyn Erro
 
     // ----- Execute
     let (status, _) =
-        get_access_token(&router, Some(&token), json!({"accountId": account_id})).await;
+        request_get_access_token(&router, Some(&token), json!({"accountId": account_id})).await;
 
     // ----- Verify
 

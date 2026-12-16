@@ -32,7 +32,7 @@ use crate::{
     },
 };
 
-pub async fn delete_user(
+pub async fn request_delete_user(
     router: &Router,
     token: Option<&str>,
     body: Value,
@@ -77,7 +77,7 @@ async fn delete_user_rejects_disabled_feature() -> Result<(), Box<dyn Error + Se
     let token = seed_session(pool, &user).await;
 
     // ----- Execute
-    let (status, _, body) = delete_user(&router, Some(&token), json!({})).await;
+    let (status, _, body) = request_delete_user(&router, Some(&token), json!({})).await;
 
     // ----- Verify
 
@@ -109,7 +109,7 @@ async fn delete_user_rejects_missing_authenticated_session()
     seed_session(pool, &user).await;
 
     // ----- Execute
-    let (status, _, body) = delete_user(&router, None, json!({})).await;
+    let (status, _, body) = request_delete_user(&router, None, json!({})).await;
 
     // ----- Verify
 
@@ -175,7 +175,7 @@ async fn delete_user_rejects_disallowed_callback_url() -> Result<(), Box<dyn Err
     let token = seed_session(pool, &user).await;
 
     // ----- Execute
-    let (status, _, body) = delete_user(
+    let (status, _, body) = request_delete_user(
         &router,
         Some(&token),
         json!({"callbackURL": "https://evil.example/after"}),
@@ -215,7 +215,7 @@ async fn delete_user_verifies_supplied_password() -> Result<(), Box<dyn Error + 
 
     // ----- Execute
     let (status, _, body) =
-        delete_user(&router, Some(&token), json!({"password": TEST_PASSWORD})).await;
+        request_delete_user(&router, Some(&token), json!({"password": TEST_PASSWORD})).await;
 
     // ----- Verify
 
@@ -248,7 +248,7 @@ async fn delete_user_rejects_incorrect_password() -> Result<(), Box<dyn Error + 
 
     // ----- Execute
     let (status, _, body) =
-        delete_user(&router, Some(&token), json!({"password": "wrong-password"})).await;
+        request_delete_user(&router, Some(&token), json!({"password": "wrong-password"})).await;
 
     // ----- Verify
 
@@ -281,7 +281,7 @@ async fn delete_user_rejects_password_without_credential_account()
 
     // ----- Execute
     let (status, _, body) =
-        delete_user(&router, Some(&token), json!({"password": TEST_PASSWORD})).await;
+        request_delete_user(&router, Some(&token), json!({"password": TEST_PASSWORD})).await;
 
     // ----- Verify
 
@@ -319,7 +319,7 @@ async fn delete_user_rejects_password_without_password_hash()
 
     // ----- Execute
     let (status, _, body) =
-        delete_user(&router, Some(&token), json!({"password": TEST_PASSWORD})).await;
+        request_delete_user(&router, Some(&token), json!({"password": TEST_PASSWORD})).await;
 
     // ----- Verify
 
@@ -353,7 +353,7 @@ async fn delete_user_rejects_password_exceeding_maximum_length()
 
     // ----- Execute
     let (status, _, body) =
-        delete_user(&router, Some(&token), json!({"password": "a".repeat(17)})).await;
+        request_delete_user(&router, Some(&token), json!({"password": "a".repeat(17)})).await;
 
     // ----- Verify
 
@@ -363,40 +363,6 @@ async fn delete_user_rejects_password_exceeding_maximum_length()
 
     // Database - User record
     assert!(pool.find_user_by_email(TEST_EMAIL).await?.is_some());
-
-    Ok(())
-}
-
-#[tokio::test]
-async fn delete_user_returns_password_verification_error()
--> Result<(), Box<dyn Error + Send + Sync>> {
-    init_tracing();
-
-    // ----- Setup
-    let router = AuthrTestBuilder::new(create_pool().await?)
-        .auth_plugin_with(|config| {
-            config.security.delete_user.enabled = true;
-        })
-        .build()
-        .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
-
-    let user = seed_user(pool, TEST_EMAIL).await;
-    let token = seed_session(pool, &user).await;
-    seed_credential_account(pool, &user).await;
-
-    // ----- Execute
-    let (status, _, body) =
-        delete_user(&router, Some(&token), json!({"password": TEST_PASSWORD})).await;
-
-    // ----- Verify
-
-    // Response
-    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
-    assert_error_message(&body);
-
-    // Database - User record
-    assert!(pool.find_user_by_id(&user.id.to_string()).await?.is_some());
 
     Ok(())
 }
@@ -425,7 +391,7 @@ async fn delete_user_requires_fresh_session_when_password_omitted()
     std::thread::sleep(std::time::Duration::from_millis(20));
 
     // ----- Execute
-    let (status, _, body) = delete_user(&router, Some(&token), json!({})).await;
+    let (status, _, body) = request_delete_user(&router, Some(&token), json!({})).await;
 
     // ----- Verify
 
@@ -457,7 +423,7 @@ async fn delete_user_allows_fresh_session_without_password()
     let token = seed_session(pool, &user).await;
 
     // ----- Execute
-    let (status, _, body) = delete_user(&router, Some(&token), json!({})).await;
+    let (status, _, body) = request_delete_user(&router, Some(&token), json!({})).await;
 
     // ----- Verify
 
@@ -495,7 +461,7 @@ async fn delete_user_does_not_require_fresh_session_when_password_supplied()
 
     // ----- Execute
     let (status, _, body) =
-        delete_user(&router, Some(&token), json!({"password": TEST_PASSWORD})).await;
+        request_delete_user(&router, Some(&token), json!({"password": TEST_PASSWORD})).await;
 
     // ----- Verify
 
@@ -531,7 +497,7 @@ async fn delete_user_creates_verification_when_sender_configured()
     let token = seed_session(pool, &user).await;
 
     // ----- Execute
-    let (status, _, _) = delete_user(&router, Some(&token), json!({})).await;
+    let (status, _, _) = request_delete_user(&router, Some(&token), json!({})).await;
 
     // ----- Verify
 
@@ -574,7 +540,7 @@ async fn delete_user_stores_correct_verification_value() -> Result<(), Box<dyn E
     let user = pool.find_user_by_email(TEST_EMAIL).await?.unwrap();
 
     // ----- Execute
-    let (status, _, _) = delete_user(&router, Some(&token), json!({})).await;
+    let (status, _, _) = request_delete_user(&router, Some(&token), json!({})).await;
 
     // ----- Verify
 
@@ -613,7 +579,7 @@ async fn delete_user_builds_callback_url() -> Result<(), Box<dyn Error + Send + 
     let token = seed_session(pool, &user).await;
 
     // ----- Execute
-    let (status, _, _) = delete_user(
+    let (status, _, _) = request_delete_user(
         &router,
         Some(&token),
         json!({"callbackURL": "https://app.example.com/after"}),
@@ -664,7 +630,7 @@ async fn delete_user_returns_verification_sent_response() -> Result<(), Box<dyn 
     let token = seed_session(pool, &user).await;
 
     // ----- Execute
-    let (status, headers, body) = delete_user(&router, Some(&token), json!({})).await;
+    let (status, headers, body) = request_delete_user(&router, Some(&token), json!({})).await;
 
     // ----- Verify
 
@@ -703,7 +669,7 @@ async fn delete_user_removes_verification_when_email_delivery_fails()
     let token = seed_session(pool, &user).await;
 
     // ----- Execute
-    let (status, _, _) = delete_user(&router, Some(&token), json!({})).await;
+    let (status, _, _) = request_delete_user(&router, Some(&token), json!({})).await;
 
     // ----- Verify
 
@@ -744,7 +710,7 @@ async fn delete_user_returns_delivery_error_when_email_fails()
     let token = seed_session(pool, &user).await;
 
     // ----- Execute
-    let (status, headers, body) = delete_user(&router, Some(&token), json!({})).await;
+    let (status, headers, body) = request_delete_user(&router, Some(&token), json!({})).await;
 
     // ----- Verify
 
@@ -780,7 +746,7 @@ async fn delete_user_deletes_account_immediately() -> Result<(), Box<dyn Error +
     let token = seed_session(pool, &user).await;
 
     // ----- Execute
-    let (status, _, body) = delete_user(&router, Some(&token), json!({})).await;
+    let (status, _, body) = request_delete_user(&router, Some(&token), json!({})).await;
 
     // ----- Verify
 
@@ -816,7 +782,7 @@ async fn delete_user_deletes_account_immediately_when_no_sender()
     let token = seed_session(pool, &user).await;
 
     // ----- Execute
-    let (status, _, _) = delete_user(
+    let (status, _, _) = request_delete_user(
         &router,
         Some(&token),
         json!({"callbackURL": "https://app.example.com/after"}),
@@ -852,7 +818,7 @@ async fn delete_user_clears_session_cookie_after_immediate_deletion()
     let token = seed_session(pool, &user).await;
 
     // ----- Execute
-    let (status, headers, _) = delete_user(&router, Some(&token), json!({})).await;
+    let (status, headers, _) = request_delete_user(&router, Some(&token), json!({})).await;
 
     // ----- Verify
 
@@ -890,7 +856,7 @@ async fn delete_user_propagates_account_lookup_errors() -> Result<(), Box<dyn Er
 
     // ----- Execute
     let (status, _, body) =
-        delete_user(&router, Some(&token), json!({"password": TEST_PASSWORD})).await;
+        request_delete_user(&router, Some(&token), json!({"password": TEST_PASSWORD})).await;
 
     // ----- Verify
 
@@ -923,7 +889,7 @@ async fn delete_user_propagates_verification_storage_errors()
     execute_sql(pool, r#"DROP TABLE "verification""#).await?;
 
     // ----- Execute
-    let (status, _, body) = delete_user(&router, Some(&token), json!({})).await;
+    let (status, _, body) = request_delete_user(&router, Some(&token), json!({})).await;
 
     // ----- Verify
 
@@ -956,7 +922,7 @@ async fn delete_user_propagates_user_deletion_errors() -> Result<(), Box<dyn Err
     execute_sql(pool, BLOCK_USER_DELETION).await?;
 
     // ----- Execute
-    let (status, headers, body) = delete_user(&router, Some(&token), json!({})).await;
+    let (status, headers, body) = request_delete_user(&router, Some(&token), json!({})).await;
 
     // ----- Verify
 

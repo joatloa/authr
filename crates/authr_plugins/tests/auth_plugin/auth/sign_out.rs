@@ -22,7 +22,7 @@ use crate::{
     utils::{fixtures::seed_oidc_account, log::init_tracing, oidc::MockOidc, requests::set_cookie},
 };
 
-pub async fn sign_out(
+pub async fn request_sign_out(
     router: &Router,
     token: Option<&str>,
     body: Value,
@@ -64,7 +64,7 @@ async fn sign_out_consumes_current_session() -> Result<(), Box<dyn Error + Send 
     let token = response.token.unwrap();
 
     // ----- Execute
-    let (status, _, _) = sign_out(&router, Some(&token), json!({})).await;
+    let (status, _, _) = request_sign_out(&router, Some(&token), json!({})).await;
 
     // ----- Verify
 
@@ -91,7 +91,7 @@ async fn sign_out_clears_session_cookie() -> Result<(), Box<dyn Error + Send + S
     let token = response.token.unwrap();
 
     // ----- Execute
-    let (status, headers, _) = sign_out(&router, Some(&token), json!({})).await;
+    let (status, headers, _) = request_sign_out(&router, Some(&token), json!({})).await;
 
     // ----- Verify
 
@@ -117,7 +117,7 @@ async fn sign_out_succeeds_without_session_cookie() -> Result<(), Box<dyn Error 
         .await?;
 
     // ----- Execute
-    let (status, headers, body) = sign_out(&router, None, json!({})).await;
+    let (status, headers, body) = request_sign_out(&router, None, json!({})).await;
 
     // ----- Verify
 
@@ -144,7 +144,8 @@ async fn sign_out_succeeds_when_session_not_found() -> Result<(), Box<dyn Error 
         .await?;
 
     // ----- Execute
-    let (status, _, body) = sign_out(&router, Some("unknown-session-token"), json!({})).await;
+    let (status, _, body) =
+        request_sign_out(&router, Some("unknown-session-token"), json!({})).await;
 
     // ----- Verify
 
@@ -175,7 +176,7 @@ async fn sign_out_succeeds_when_session_consumption_fails()
     pool.pool().close().await;
 
     // ----- Execute
-    let (status, _, body) = sign_out(&router, Some(&token), json!({})).await;
+    let (status, _, body) = request_sign_out(&router, Some(&token), json!({})).await;
 
     // ----- Verify
 
@@ -225,7 +226,7 @@ async fn sign_out_rejects_disallowed_callback_url() -> Result<(), Box<dyn Error 
         .await?;
 
     // ----- Execute
-    let (status, _, body) = sign_out(
+    let (status, _, body) = request_sign_out(
         &router,
         None,
         json!({"callbackURL": "https://evil.example/after"}),
@@ -253,7 +254,7 @@ async fn sign_out_rejects_malformed_resolved_callback_url()
         .await?;
 
     // ----- Execute
-    let (status, _, body) = sign_out(
+    let (status, _, body) = request_sign_out(
         &router,
         None,
         json!({"callbackURL": "https://app.example.com:99999/%"}),
@@ -291,7 +292,7 @@ async fn sign_out_does_not_create_provider_logout_url_without_session()
     seed_oidc_account(&pool, &user, "test-oidc").await?;
 
     // ----- Execute
-    let (status, headers, body) = sign_out(&router, None, json!({})).await;
+    let (status, headers, body) = request_sign_out(&router, None, json!({})).await;
 
     // ----- Verify
 
@@ -328,7 +329,7 @@ async fn sign_out_returns_provider_logout_url_without_redirect()
 
     // ----- Execute
     let (status, headers, body) =
-        sign_out(&router, Some(&token), json!({"disableRedirect": true})).await;
+        request_sign_out(&router, Some(&token), json!({"disableRedirect": true})).await;
 
     // ----- Verify
 
@@ -364,7 +365,7 @@ async fn sign_out_redirects_to_provider_logout_url() -> Result<(), Box<dyn Error
     let token = response.token.unwrap();
 
     // ----- Execute
-    let (status, headers, body) = sign_out(&router, Some(&token), json!({})).await;
+    let (status, headers, body) = request_sign_out(&router, Some(&token), json!({})).await;
 
     // ----- Verify
 
@@ -404,7 +405,7 @@ async fn sign_out_passes_state_to_provider_logout() -> Result<(), Box<dyn Error 
     let token = response.token.unwrap();
 
     // ----- Execute
-    let (status, _, body) = sign_out(
+    let (status, _, body) = request_sign_out(
         &router,
         Some(&token),
         json!({"disableRedirect": true, "state": "custom-state"}),
@@ -442,7 +443,7 @@ async fn sign_out_returns_success_without_provider_logout_url()
     let token = response.token.unwrap();
 
     // ----- Execute
-    let (status, headers, body) = sign_out(&router, Some(&token), json!({})).await;
+    let (status, headers, body) = request_sign_out(&router, Some(&token), json!({})).await;
 
     // ----- Verify
 
@@ -478,7 +479,7 @@ async fn sign_out_returns_success_when_provider_logout_cannot_be_created()
     let token = response.token.unwrap();
 
     // ----- Execute
-    let (status, _, body) = sign_out(&router, Some(&token), json!({})).await;
+    let (status, _, body) = request_sign_out(&router, Some(&token), json!({})).await;
 
     // ----- Verify
 

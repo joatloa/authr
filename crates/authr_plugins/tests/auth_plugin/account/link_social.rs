@@ -3,7 +3,10 @@ use std::error::Error;
 use authr_core::AuthrPool;
 use authr_oauth::{OAuthTransaction, SocialProviders};
 use authr_plugins::{
-    auth::{database::operations::AuthDatabaseOperations, handlers::account::LINK_SOCIAL_PATH},
+    auth::{
+        database::operations::AuthDatabaseOperations,
+        handlers::account::{LINK_SOCIAL_PATH, VERIFICATION_PREFIX_ACCOUNT_LINKING},
+    },
     common::SqlxPool,
 };
 use serde_json::{Value, json};
@@ -14,10 +17,14 @@ use uniroute::{
 
 use crate::{
     common::{
-        AuthrTestBuilder, BACKEND_ORIGIN, BASE_PATH, FRONTEND_ORIGIN, create_pool,
+        AuthrTestBuilder, BACKEND_ORIGIN, BASE_PATH, FRONTEND_ORIGIN, TEST_EMAIL, create_pool,
         operations::sign_up,
     },
-    utils::{log::init_tracing, oauth::MockOAuth},
+    utils::{
+        fixtures::{seed_session, seed_user},
+        log::init_tracing,
+        oauth::MockOAuth,
+    },
 };
 
 async fn request_link_social(
@@ -301,17 +308,17 @@ async fn link_social_stores_link_transaction() -> Result<(), Box<dyn Error + Sen
         })
         .build()
         .await?;
-    let response = sign_up(&router).await?;
-    let token = response.token.unwrap();
-
     let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+
+    let user = seed_user(pool, TEST_EMAIL).await;
+    let token = seed_session(pool, &user).await;
 
     // ----- Execute
     let (_, _, body) = request_link_social(
         &router,
         &token,
         FRONTEND_ORIGIN,
-        json!({"provider":"test","disableRedirect":true,"callbackURL":"https://app.example.com/after"}),
+        json!({"provider":"test","disableRedirect":true, "callbackURL":"https://app.example.com/after"}),
     )
     .await;
 
@@ -326,7 +333,7 @@ async fn link_social_stores_link_transaction() -> Result<(), Box<dyn Error + Sen
         .1
         .into_owned();
     let verification = pool
-        .find_verification_by_identifier(&format!("oauth:{state}"))
+        .find_verification_by_identifier(&format!("{VERIFICATION_PREFIX_ACCOUNT_LINKING}{state}"))
         .await?
         .unwrap();
     let transaction: OAuthTransaction = serde_json::from_str(&verification.value)?;

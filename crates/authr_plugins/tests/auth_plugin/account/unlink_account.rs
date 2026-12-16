@@ -25,7 +25,7 @@ use crate::{
     },
 };
 
-async fn unlink_account(router: &Router, token: &str, body: Value) -> (StatusCode, Value) {
+async fn request_unlink_account(router: &Router, token: &str, body: Value) -> (StatusCode, Value) {
     // ----- Execute request
     let request = TestRequest::post()
         .uri(format!(
@@ -76,7 +76,8 @@ async fn unlink_account_deletes_owned_account() -> Result<(), Box<dyn Error + Se
     pool.create_account(account).await?;
 
     // ----- Execute
-    let (status, body) = unlink_account(&router, &token, json!({"accountId": account_id})).await;
+    let (status, body) =
+        request_unlink_account(&router, &token, json!({"accountId": account_id})).await;
 
     // ----- Verify
 
@@ -105,8 +106,12 @@ async fn unlink_account_returns_success_when_deleted() -> Result<(), Box<dyn Err
     let token = seed_session(pool, &user).await;
     let account = seed_social_account(pool, &user, "test", "provider-user").await;
 
+    // This will be the last account after deletion
+    seed_social_account(pool, &user, "test", "another-provider-user").await;
+
     // ----- Execute
-    let (status, body) = unlink_account(&router, &token, json!({"accountId": account.id})).await;
+    let (status, body) =
+        request_unlink_account(&router, &token, json!({"accountId": account.id})).await;
 
     // ----- Verify
 
@@ -131,7 +136,7 @@ async fn unlink_account_rejects_unknown_account() -> Result<(), Box<dyn Error + 
 
     // ----- Execute
     let (status, _) =
-        unlink_account(&router, &token, json!({"accountId": "unknown-account"})).await;
+        request_unlink_account(&router, &token, json!({"accountId": "unknown-account"})).await;
 
     // ----- Verify
 
@@ -160,7 +165,8 @@ async fn unlink_account_rejects_account_owned_by_another_user()
     let other_account = seed_social_account(pool, &other_user, "test", "provider-user").await;
 
     // ----- Execute
-    let (status, _) = unlink_account(&router, &token, json!({"accountId": other_account.id})).await;
+    let (status, _) =
+        request_unlink_account(&router, &token, json!({"accountId": other_account.id})).await;
 
     // ----- Verify
 
@@ -204,7 +210,7 @@ async fn unlink_account_rejects_unlinking_last_account_by_default()
         .unwrap();
 
     // ----- Execute
-    let (status, _) = unlink_account(
+    let (status, _) = request_unlink_account(
         &router,
         &token,
         json!({"accountId": account.id.to_string()}),
@@ -254,7 +260,8 @@ async fn unlink_account_allows_unlinking_last_account_when_configured()
     let account_id = account.id.to_string();
 
     // ----- Execute
-    let (status, body) = unlink_account(&router, &token, json!({"accountId": account_id})).await;
+    let (status, body) =
+        request_unlink_account(&router, &token, json!({"accountId": account_id})).await;
 
     // ----- Verify
 
@@ -311,7 +318,8 @@ async fn unlink_account_allows_unlinking_when_multiple_accounts_exist()
     );
 
     // ----- Execute
-    let (status, body) = unlink_account(&router, &token, json!({"accountId": account_id})).await;
+    let (status, body) =
+        request_unlink_account(&router, &token, json!({"accountId": account_id})).await;
 
     // ----- Verify
 

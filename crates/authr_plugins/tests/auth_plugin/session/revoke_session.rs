@@ -25,7 +25,7 @@ use crate::{
     },
 };
 
-pub async fn revoke_session(
+pub async fn request_revoke_session(
     router: &Router,
     token: Option<&str>,
     body: Value,
@@ -78,7 +78,8 @@ async fn revoke_session_deletes_owned_target_session() -> Result<(), Box<dyn Err
     let target = seed_session(pool, &user).await;
 
     // ----- Execute
-    let (status, _, body) = revoke_session(&router, Some(&token), json!({"token": target})).await;
+    let (status, _, body) =
+        request_revoke_session(&router, Some(&token), json!({"token": target})).await;
 
     // ----- Verify
 
@@ -107,7 +108,8 @@ async fn revoke_session_can_revoke_current_session() -> Result<(), Box<dyn Error
     let token = sign_up(&router).await?.token.unwrap();
 
     // ----- Execute
-    let (status, _, body) = revoke_session(&router, Some(&token), json!({"token": token})).await;
+    let (status, _, body) =
+        request_revoke_session(&router, Some(&token), json!({"token": token})).await;
 
     // ----- Verify
 
@@ -137,7 +139,8 @@ async fn revoke_session_clears_cookie_when_current_session_revoked()
     let token = sign_up(&router).await?.token.unwrap();
 
     // ----- Execute
-    let (status, headers, _) = revoke_session(&router, Some(&token), json!({"token": token})).await;
+    let (status, headers, _) =
+        request_revoke_session(&router, Some(&token), json!({"token": token})).await;
 
     // ----- Verify
 
@@ -170,7 +173,7 @@ async fn revoke_session_does_not_clear_cookie_when_other_session_revoked()
 
     // ----- Execute
     let (status, headers, _) =
-        revoke_session(&router, Some(&token), json!({"token": target})).await;
+        request_revoke_session(&router, Some(&token), json!({"token": target})).await;
 
     // ----- Verify
 
@@ -200,7 +203,7 @@ async fn revoke_session_returns_false_for_unknown_target()
     let token = sign_up(&router).await?.token.unwrap();
 
     // ----- Execute
-    let (status, headers, body) = revoke_session(
+    let (status, headers, body) = request_revoke_session(
         &router,
         Some(&token),
         json!({"token": "unknown-session-token"}),
@@ -240,7 +243,7 @@ async fn revoke_session_returns_false_for_other_users_session()
 
     // ----- Execute
     let (status, _, body) =
-        revoke_session(&router, Some(&token), json!({"token": other_token})).await;
+        request_revoke_session(&router, Some(&token), json!({"token": other_token})).await;
 
     // ----- Verify
 
@@ -271,7 +274,7 @@ async fn revoke_session_rejects_missing_authenticated_session()
     let token = sign_up(&router).await?.token.unwrap();
 
     // ----- Execute
-    let (status, _, body) = revoke_session(&router, None, json!({"token": token})).await;
+    let (status, _, body) = request_revoke_session(&router, None, json!({"token": token})).await;
 
     // ----- Verify
 
@@ -306,7 +309,8 @@ async fn revoke_session_rejects_stale_current_session() -> Result<(), Box<dyn Er
     wait_for_session_to_go_stale();
 
     // ----- Execute
-    let (status, _, body) = revoke_session(&router, Some(&token), json!({"token": target})).await;
+    let (status, _, body) =
+        request_revoke_session(&router, Some(&token), json!({"token": target})).await;
 
     // ----- Verify
 
@@ -341,7 +345,7 @@ async fn revoke_session_propagates_delete_errors() -> Result<(), Box<dyn Error +
 
     // ----- Execute
     let (status, headers, body) =
-        revoke_session(&router, Some(&token), json!({"token": target})).await;
+        request_revoke_session(&router, Some(&token), json!({"token": target})).await;
 
     // ----- Verify
 
