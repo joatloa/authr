@@ -8,7 +8,10 @@ use authr_oauth::OAuthTransaction;
 use authr_plugins::{
     auth::{
         database::operations::AuthDatabaseOperations,
-        handlers::user::VERIFICATION_PREFIX_DELETE_USER,
+        handlers::{
+            auth::VERIFICATION_PREFIX_OAUTH, password::VERIFICATION_PREFIX_RESET_PASSWORD,
+            user::VERIFICATION_PREFIX_DELETE_USER,
+        },
         types::{Account, Session, User, Verification},
     },
     common::SqlxPool,
@@ -117,6 +120,21 @@ pub async fn seed_delete_user_verification(
     Ok(())
 }
 
+pub async fn seed_password_reset_token(
+    pool: &AuthrPool<SqlxPool>,
+    token: &str,
+    user_id: &str,
+    lifetime: Duration,
+) -> Result<(), Box<dyn Error + Send + Sync>> {
+    pool.create_verification(Verification::new(
+        format!("{VERIFICATION_PREFIX_RESET_PASSWORD}{token}"),
+        user_id.to_owned(),
+        Utc::now() + lifetime,
+    ))
+    .await?;
+    Ok(())
+}
+
 pub async fn seed_oauth_transaction(
     pool: &AuthrPool<SqlxPool>,
     state: &str,
@@ -132,7 +150,7 @@ pub async fn seed_oauth_transaction(
     };
 
     pool.create_verification(Verification::new(
-        format!("oauth:{state}"),
+        format!("{VERIFICATION_PREFIX_OAUTH}{state}"),
         serde_json::to_string(&transaction)?,
         Utc::now() + Duration::minutes(5),
     ))

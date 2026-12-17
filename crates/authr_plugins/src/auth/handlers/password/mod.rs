@@ -12,4 +12,4 @@ pub use reset_password_callback::*;
 pub use set_password::*;
 pub use verify_password::*;
 
-const VERIFICATION_PREFIX_RESET_PASSWORD: &str = "reset-password:";
+pub const VERIFICATION_PREFIX_RESET_PASSWORD: &str = "reset-password:";
