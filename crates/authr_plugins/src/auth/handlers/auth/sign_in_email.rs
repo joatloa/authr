@@ -1,13 +1,10 @@
-use argon2::Argon2;
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use uniroute::{HttpRequest, HttpResponse, StatusCode, extract};
 use utoipa::ToSchema;
 
 use authr_core::{
-    AuthrConfig, AuthrPool,
-    crypto::{self, generate_random_token},
-    middleware::get_request_origin,
+    AuthrConfig, AuthrPool, crypto::generate_random_token, middleware::get_request_origin,
 };
 
 use crate::auth::{
@@ -133,7 +130,6 @@ impl_auth_error_response!(SignInEmailError);
 pub async fn sign_in_email<P>(
     req: HttpRequest,
     store: extract::Data<AuthrPool<P>>,
-    argon2: extract::Data<Argon2<'static>>,
     authr_cfg: extract::Data<AuthrConfig>,
     plugin_ctx: extract::Data<AuthPluginContext>,
     body: extract::Json<SignInEmailRequest>,
@@ -143,7 +139,6 @@ where
     AuthrPool<P>: AuthDatabaseOperations,
 {
     let body = body.into_inner();
-    let argon2 = argon2.into_inner();
     let plugin_cfg = &plugin_ctx.config;
 
     // ----- Request metadata
@@ -183,7 +178,7 @@ where
         .await
         .map_err(|_| SignInEmailError::DatabaseError)?
     else {
-        if let Err(error) = crypto::hash_password(argon2, body.password.clone()).await {
+        if let Err(error) = store.hash_password(body.password.clone()).await {
             tracing::error!(error = %error, "Dummy password hashing failed");
         }
 
@@ -198,7 +193,7 @@ where
         .await
         .map_err(|_| SignInEmailError::DatabaseError)?
     else {
-        if let Err(error) = crypto::hash_password(argon2, body.password.clone()).await {
+        if let Err(error) = store.hash_password(body.password.clone()).await {
             tracing::error!(error = %error, "Dummy password hashing failed");
         }
 
@@ -209,7 +204,7 @@ where
 
     // ----- Verify password
     let Some(password_hash) = credential.password_hash else {
-        if let Err(error) = crypto::hash_password(argon2, body.password.clone()).await {
+        if let Err(error) = store.hash_password(body.password.clone()).await {
             tracing::error!(error = %error, "Dummy password hashing failed");
         }
 
@@ -218,7 +213,8 @@ where
         return Err(SignInEmailError::InvalidCredentials);
     };
 
-    if !crypto::verify_password(argon2, body.password, password_hash)
+    if !store
+        .verify_password(body.password, password_hash)
         .await
         .map_err(|_| SignInEmailError::PasswordVerificationFailed)?
     {

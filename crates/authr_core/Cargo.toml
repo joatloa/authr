@@ -45,5 +45,8 @@ tracing = { workspace = true }
 # URL handling
 url = { workspace = true }
 
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+
 [package.metadata.workspaces]
 independent = true

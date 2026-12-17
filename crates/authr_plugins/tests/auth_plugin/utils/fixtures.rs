@@ -1,9 +1,6 @@
-use std::{error::Error, sync::Arc};
+use std::error::Error;
 
-use authr_core::{
-    AuthrPool,
-    crypto::{create_argon2, hash_password},
-};
+use authr_core::AuthrPool;
 use authr_oauth::OAuthTransaction;
 use authr_plugins::{
     auth::{
@@ -77,13 +74,9 @@ pub async fn seed_oidc_account(
     Ok(())
 }
 
-// Creates a credential account with a valid Argon2id password hash.
+// Creates a credential account using the pool's configured password hasher.
 pub async fn seed_credential_account(pool: &AuthrPool<SqlxPool>, user: &User) -> Account {
-    let argon2 = Arc::new(create_argon2());
-
-    let password_hash = hash_password(argon2, TEST_PASSWORD.to_string())
-        .await
-        .unwrap();
+    let password_hash = pool.hash_password(TEST_PASSWORD.to_string()).await.unwrap();
 
     let account_data = Account::new_credential(user.id, password_hash);
 
@@ -146,7 +139,7 @@ pub async fn seed_oauth_transaction(
         callback_url: None,
         nonce: None,
         link: None,
-        browser_binding_hash: pool.hash_session_token(binding),
+        browser_binding_hash: pool.hash_session_token(binding)?,
     };
 
     pool.create_verification(Verification::new(

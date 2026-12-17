@@ -292,7 +292,10 @@ where
     let browser_binding_token =
         browser_binding_token.ok_or(OAuthCallbackError::InvalidAccountLinkTransaction)?;
 
-    if store.hash_session_token(browser_binding_token) != transaction.browser_binding_hash {
+    if !store
+        .verify_session_token(browser_binding_token, &transaction.browser_binding_hash)
+        .map_err(|_| OAuthCallbackError::DatabaseError)?
+    {
         return Err(OAuthCallbackError::InvalidVerificationToken);
     }
 
@@ -656,7 +659,10 @@ where
     let browser_binding_token =
         browser_binding_token.ok_or(OAuthCallbackError::InvalidAccountLinkTransaction)?;
 
-    if store.hash_session_token(browser_binding_token) != transaction.browser_binding_hash {
+    if !store
+        .verify_session_token(browser_binding_token, &transaction.browser_binding_hash)
+        .map_err(|_| OAuthCallbackError::DatabaseError)?
+    {
         return Err(OAuthCallbackError::InvalidAccountLinkTransaction);
     }
 

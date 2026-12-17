@@ -13,3 +13,5 @@ The `auth` plugin is the authentication implementation. It registers Authr's aut
 - Sessions: cookie-based, rolling refresh, freshness checks, revoke one/all/others.
 - Profile updates and account deletion.
 - SQLx persistence with embedded migrations for MySQL, PostgreSQL and SQLite.
+
+All authentication handlers and database operations use the configured `authr_core::crypto::AuthrCrypto` provider for password hashing/verification (including dummy hashing on failed sign-in), session-token and verification-identifier hashing/verification, and encryption/decryption. Configure custom implementations with `Authr::crypto` and `AuthrCryptoConfig`; see the [Authr documentation](https://github.com/joatloa/authr#custom-cryptography) for examples and stored-data compatibility warnings.

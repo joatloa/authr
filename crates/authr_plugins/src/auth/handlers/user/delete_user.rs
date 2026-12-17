@@ -1,13 +1,10 @@
-use argon2::Argon2;
 use chrono::{Duration, Utc};
 use serde::{Deserialize, Serialize};
 use uniroute::{HttpRequest, HttpResponse, StatusCode, extract};
 use utoipa::ToSchema;
 
 use authr_core::{
-    AuthrConfig, AuthrPool,
-    crypto::{self, generate_random_token},
-    middleware::get_request_origin,
+    AuthrConfig, AuthrPool, crypto::generate_random_token, middleware::get_request_origin,
 };
 
 use super::VERIFICATION_PREFIX_DELETE_USER;
@@ -123,7 +120,6 @@ pub async fn delete_user<P>(
     store: extract::Data<AuthrPool<P>>,
     authr_cfg: extract::Data<AuthrConfig>,
     plugin_ctx: extract::Data<AuthPluginContext>,
-    argon2: extract::Data<Argon2<'static>>,
     body: extract::Json<DeleteUserRequest>,
 ) -> Result<HttpResponse, DeleteUserError>
 where
@@ -193,13 +189,10 @@ where
             .and_then(|account| account.password_hash.as_deref())
             .ok_or(DeleteUserError::CredentialAccountNotFound)?;
 
-        if !crypto::verify_password(
-            argon2.into_inner(),
-            password.to_owned(),
-            password_hash.to_owned(),
-        )
-        .await
-        .map_err(|_| DeleteUserError::PasswordVerificationFailed)?
+        if !store
+            .verify_password(password.to_owned(), password_hash.to_owned())
+            .await
+            .map_err(|_| DeleteUserError::PasswordVerificationFailed)?
         {
             return Err(DeleteUserError::InvalidPassword);
         }

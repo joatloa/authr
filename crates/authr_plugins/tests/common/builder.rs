@@ -82,6 +82,17 @@ impl AuthrTestBuilder {
         self
     }
 
+    /// Applies a configuration function to the underlying Authr builder.
+    ///
+    /// This can be used to configure cryptographic pairs before build.
+    pub fn configure_authr(
+        mut self,
+        configure: impl FnOnce(Authr<SqlxPool>) -> Authr<SqlxPool>,
+    ) -> Self {
+        self.authr = configure(self.authr);
+        self
+    }
+
     /// Builds the Authr router.
     pub async fn build(self) -> Result<Router, Box<dyn Error + Send + Sync>> {
         Ok(self.authr.build().await?)

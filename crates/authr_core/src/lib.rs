@@ -22,8 +22,9 @@
 //! - [`authr`] contains the [`Authr`] builder and its initialization pipeline.
 //! - [`config`] defines [`AuthrConfig`], [`BaseUrl`](config::BaseUrl),
 //!   [`TrustedOrigins`](config::TrustedOrigins), and rate-limit configuration.
-//! - [`crypto`] provides Argon2id password hashing, derived key material and
-//!   authenticated encryption, HMAC token hashing, and random token generation.
+//! - [`crypto`] provides the configurable [`AuthrCrypto`](crypto::AuthrCrypto)
+//!   provider, default Argon2id password hashing, HMAC token hashing,
+//!   authenticated encryption, and random token generation.
 //! - [`error`] defines [`AuthrError`], the error type returned while building
 //!   and initializing an Authr router.
 //! - [`middleware`] provides CSRF/origin protection, request-origin resolution,
@@ -40,7 +41,8 @@
 //! 1. Validate the required global [`AuthrConfig`] and the optional
 //!    `RateLimitConfig` (defaulting to [`RateLimitConfig::default`](config::RateLimitConfig::default)).
 //! 2. Require a shared pool and derive the [`AuthrPool`], including the
-//!    cryptographic subkeys derived from the configured secret.
+//!    [`AuthrCrypto`](crypto::AuthrCrypto) provider configured from the
+//!    application secret and any atomic cryptographic pairs on the builder.
 //! 3. Reject duplicate plugin identifiers.
 //! 4. Call [`Plugin::register_schema`] for every plugin in registration order,
 //!    before any plugin is initialized. Each contribution is rolled back if
@@ -92,12 +94,19 @@
 //!
 //! # Security Notes
 //!
-//! The global secret is the root of the token-hashing and encryption keys
-//! produced by [`crypto::AuthrSecrets`]. Keep it private and stable: changing
-//! it invalidates stored token hashes and prevents previously encrypted values
-//! from being decrypted. [`AuthrPool`] and [`crypto::AuthrSecrets`] redact key
-//! material in their `Debug` output, but [`AuthrConfig`] derives `Debug` and
-//! therefore exposes its `secret` field if formatted.
+//! The global secret is used by [`crypto::AuthrCrypto`] to derive separate
+//! session-token, verification-identifier, and encryption keys with
+//! HKDF-SHA256. Keep it private and stable: changing it invalidates stored
+//! token hashes and prevents previously encrypted values from being decrypted
+//! unless custom cryptographic pairs are configured.
+//! Cryptographic operation pairs can be configured with
+//! [`Authr::crypto`] using [`AuthrCryptoConfig`](crypto::AuthrCryptoConfig);
+//! each pair can be replaced independently, and replacing a pair does not
+//! migrate stored data, so custom verifiers and decryptors must remain
+//! compatible with existing records or a migration must be performed.
+//! [`AuthrPool`] and [`crypto::AuthrCrypto`] redact key material in their
+//! `Debug` output, but [`AuthrConfig`] derives `Debug` and therefore exposes
+//! its `secret` field if formatted.
 //!
 //! Rate limiting is process-local and keyed by the TCP peer address; the
 //! middleware does not trust forwarded client-IP headers. CSRF protection

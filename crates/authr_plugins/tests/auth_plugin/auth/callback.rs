@@ -260,7 +260,7 @@ async fn oauth_callback_rejects_missing_browser_binding() -> Result<(), Box<dyn 
         callback_url: None,
         nonce: None,
         link: None,
-        browser_binding_hash: pool.hash_session_token("expected-binding"),
+        browser_binding_hash: pool.hash_session_token("expected-binding")?,
     };
     pool.create_verification(Verification::new(
         "oauth:missing-binding".to_owned(),
@@ -305,7 +305,7 @@ async fn oauth_callback_rejects_invalid_browser_binding() -> Result<(), Box<dyn 
         callback_url: None,
         nonce: None,
         link: None,
-        browser_binding_hash: pool.hash_session_token("expected-binding"),
+        browser_binding_hash: pool.hash_session_token("expected-binding")?,
     };
     pool.create_verification(Verification::new(
         "oauth:invalid-binding".to_owned(),
@@ -352,7 +352,7 @@ async fn oauth_callback_consumes_transaction() -> Result<(), Box<dyn Error + Sen
         callback_url: None,
         nonce: None,
         link: None,
-        browser_binding_hash: pool.hash_session_token(binding),
+        browser_binding_hash: pool.hash_session_token(binding)?,
     };
     pool.create_verification(Verification::new(
         "oauth:consume-state".to_owned(),

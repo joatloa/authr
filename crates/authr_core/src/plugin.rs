@@ -27,7 +27,7 @@ where
     /// Global Authr configuration.
     pub config: &'a AuthrConfig,
 
-    /// Shared database pool, cryptographic secrets, schema registry
+    /// Shared database pool, cryptographic provider, schema registry
     /// and plugin extensions.
     pub database: &'a AuthrPool<P>,
 

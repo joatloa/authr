@@ -152,7 +152,9 @@ where
     let state = generate_random_token();
 
     let browser_binding_token = generate_random_token();
-    let browser_binding_hash = store.hash_session_token(&browser_binding_token);
+    let browser_binding_hash = store
+        .hash_session_token(&browser_binding_token)
+        .map_err(|_| SignInSocialError::DatabaseError)?;
 
     // ----- Build authorization URL
     let (authorization_url, nonce) = if provider.oidc_config().is_some() {

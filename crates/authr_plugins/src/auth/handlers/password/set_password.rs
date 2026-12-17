@@ -1,10 +1,9 @@
-use argon2::Argon2;
 use serde::{Deserialize, Serialize};
 use uniroute::{HttpRequest, HttpResponse, StatusCode, extract};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use authr_core::{AuthrPool, crypto};
+use authr_core::AuthrPool;
 
 use crate::auth::{
     AuthPluginContext,
@@ -92,7 +91,6 @@ impl_auth_error_response!(SetPasswordError);
 pub async fn set_password<P>(
     req: HttpRequest,
     store: extract::Data<AuthrPool<P>>,
-    argon2: extract::Data<Argon2<'static>>,
     plugin_ctx: extract::Data<AuthPluginContext>,
     body: extract::Json<SetPasswordRequest>,
 ) -> Result<HttpResponse, SetPasswordError>
@@ -103,7 +101,6 @@ where
     let store = store.into_inner();
     let store = store.as_ref();
 
-    let argon2 = argon2.into_inner();
     let plugin_ctx = plugin_ctx.into_inner();
     let plugin_cfg = &plugin_ctx.config;
 
@@ -143,7 +140,8 @@ where
     }
 
     // ----- Hash new password
-    let password_hash = crypto::hash_password(argon2, body.new_password)
+    let password_hash = store
+        .hash_password(body.new_password)
         .await
         .map_err(|_| SetPasswordError::PasswordHashingFailed)?;
 

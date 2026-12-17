@@ -1,13 +1,10 @@
-use argon2::Argon2;
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use uniroute::{HttpRequest, HttpResponse, StatusCode, extract};
 use utoipa::ToSchema;
 
 use authr_core::{
-    AuthrConfig, AuthrPool,
-    crypto::{self, generate_random_token},
-    middleware::get_request_origin,
+    AuthrConfig, AuthrPool, crypto::generate_random_token, middleware::get_request_origin,
 };
 
 use crate::auth::{
@@ -139,7 +136,6 @@ pub async fn sign_up_email<P>(
     req: HttpRequest,
     store: extract::Data<AuthrPool<P>>,
     authr_cfg: extract::Data<AuthrConfig>,
-    argon2: extract::Data<Argon2<'static>>,
     plugin_ctx: extract::Data<AuthPluginContext>,
     body: extract::Json<SignUpRequest>,
 ) -> Result<HttpResponse, SignUpError>
@@ -148,7 +144,6 @@ where
     AuthrPool<P>: AuthDatabaseOperations,
 {
     let body = body.into_inner();
-    let argon2 = argon2.into_inner();
     let plugin_cfg = &plugin_ctx.config;
 
     // ----- Request metadata
@@ -206,7 +201,8 @@ where
             return Err(SignUpError::UserAlreadyExists);
         }
 
-        crypto::hash_password(argon2.clone(), body.password.clone())
+        store
+            .hash_password(body.password.clone())
             .await
             .map_err(|_| SignUpError::PasswordHashingFailed)?;
 
@@ -216,7 +212,8 @@ where
     }
 
     // ----- Create user
-    let password_hash = crypto::hash_password(argon2.clone(), body.password)
+    let password_hash = store
+        .hash_password(body.password)
         .await
         .map_err(|_| SignUpError::PasswordHashingFailed)?;
 

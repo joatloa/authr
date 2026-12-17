@@ -36,4 +36,12 @@ pub enum AuthrCryptoError {
     /// A stored password hash was not a valid Argon2 password-hash string.
     #[error("Invalid password hash")]
     InvalidPasswordHash,
+
+    /// Hashing a session token or verification identifier failed.
+    #[error("Token hashing failed")]
+    TokenHashing,
+
+    /// Verifying a session token or verification identifier failed.
+    #[error("Token verification failed")]
+    TokenVerification,
 }

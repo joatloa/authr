@@ -12,7 +12,7 @@ use uniroute::{HttpResponse, OpenApiConfig, Router, UnirouteError};
 
 use crate::{
     config::{AuthrConfig, RateLimitConfig},
-    crypto::create_argon2,
+    crypto::{AuthrCrypto, AuthrCryptoConfig},
     error::AuthrError,
     middleware::{self, RateLimiter},
     plugin::{Plugin, PluginContext},
@@ -22,7 +22,8 @@ use crate::{
 /// Builder for configuring and initializing an Authr instance.
 ///
 /// `Authr` combines the global configuration, shared database connection pool,
-/// rate-limiting configuration and plugins into a Uniroute router.
+/// rate-limiting configuration, cryptographic overrides, and plugins into a
+/// Uniroute router.
 ///
 /// All builder methods take and return `self`, and nothing is validated until
 /// [`build`](Self::build) is called. A completed build consumes the builder,
@@ -42,6 +43,7 @@ where
     rate_limit: Option<RateLimitConfig>,
     pool: Option<Arc<P>>,
     plugins: Vec<Box<dyn Plugin<P>>>,
+    crypto: AuthrCryptoConfig,
 }
 
 impl<P> Default for Authr<P>
@@ -54,6 +56,7 @@ where
             rate_limit: None,
             pool: None,
             plugins: Vec::new(),
+            crypto: AuthrCryptoConfig::default(),
         }
     }
 }
@@ -67,8 +70,10 @@ where
     /// Creates a new Authr builder.
     ///
     /// The builder starts without configuration, a shared pool, rate-limit
-    /// settings, or plugins. Configuration and a shared database pool must be
-    /// supplied before calling [`build`](Self::build).
+    /// settings, cryptographic overrides, or plugins. Configuration and a
+    /// shared database pool must be supplied before calling
+    /// [`build`](Self::build); omitted cryptographic pairs use Authr's default
+    /// implementations.
     pub fn new() -> Self {
         Self::default()
     }
@@ -91,7 +96,8 @@ where
     ///
     /// Authr and its plugins share ownership of the supplied pool through
     /// an `Arc`. The pool is wrapped in [`AuthrPool`] during initialization,
-    /// with cryptographic secrets derived from the configured global secret.
+    /// with default cryptographic operations derived from the configured global
+    /// secret.
     ///
     /// Calling this method again replaces the previously supplied pool. If no
     /// pool is supplied, [`build`](Self::build) returns
@@ -130,6 +136,79 @@ where
         self
     }
 
+    // ----- Cryptography
+
+    /// Sets the custom cryptographic operation pairs for this builder.
+    ///
+    /// The supplied [`AuthrCryptoConfig`] groups four independent, optional
+    /// atomic pairs: password hashing/verification, session-token
+    /// hashing/verification, verification-identifier hashing/verification,
+    /// and encryption/decryption. Any pair omitted from the configuration
+    /// keeps its built-in implementation, and the configured pairs are
+    /// applied to the shared [`AuthrCrypto`] provider during
+    /// [`build`](Self::build).
+    ///
+    /// Calling this method again replaces the previously supplied
+    /// configuration. Both halves of every pair are required arguments, so
+    /// incomplete pairs cannot be constructed.
+    ///
+    /// ```compile_fail
+    /// use authr_core::{
+    ///     Authr,
+    ///     crypto::{AuthrCryptoConfig, AuthrCryptoError},
+    /// };
+    ///
+    /// // Missing the paired verifier: pairs cannot be configured partially.
+    /// let _ = Authr::<()>::new().crypto(
+    ///     AuthrCryptoConfig::new().password(
+    ///         |password: String| async move {
+    ///             Ok::<_, AuthrCryptoError>(format!("custom:{password}"))
+    ///         },
+    ///     ),
+    /// );
+    /// ```
+    ///
+    /// ```no_run
+    /// use authr_core::{
+    ///     Authr,
+    ///     crypto::{AuthrCryptoConfig, AuthrCryptoError},
+    /// };
+    ///
+    /// let builder = Authr::<()>::new().crypto(
+    ///     AuthrCryptoConfig::new()
+    ///         .password(
+    ///             |password: String| async move {
+    ///                 Ok::<_, AuthrCryptoError>(format!("custom-password:{password}"))
+    ///             },
+    ///             |password: String, hash: String| async move {
+    ///                 Ok(hash == format!("custom-password:{password}"))
+    ///             },
+    ///         )
+    ///         .session_token(
+    ///             |token| Ok(format!("custom-session:{token}")),
+    ///             |token, hash| Ok(hash == format!("custom-session:{token}")),
+    ///         )
+    ///         .verification_identifier(
+    ///             |identifier| Ok(format!("custom-identifier:{identifier}")),
+    ///             |identifier, hash| Ok(hash == format!("custom-identifier:{identifier}")),
+    ///         )
+    ///         .encryption(
+    ///             |plaintext| Ok(format!("enc:v1:{plaintext}")),
+    ///             |encrypted| {
+    ///                 encrypted
+    ///                     .strip_prefix("enc:v1:")
+    ///                     .map(str::to_owned)
+    ///                     .ok_or(AuthrCryptoError::InvalidCiphertext)
+    ///             },
+    ///         ),
+    /// );
+    /// ```
+    #[must_use]
+    pub fn crypto(mut self, crypto: AuthrCryptoConfig) -> Self {
+        self.crypto = crypto;
+        self
+    }
+
     // ----- Build
 
     /// Validates the configuration, initializes shared resources and plugins,
@@ -141,13 +220,14 @@ where
     ///    [`RateLimitConfig`] defaults to [`RateLimitConfig::default`] and is
     ///    validated next.
     /// 2. Require the shared pool and wrap it in [`AuthrPool`], deriving the
-    ///    cryptographic secrets from `config.secret`.
+    ///    default cryptographic operations from `config.secret` and applying
+    ///    any configured cryptographic pairs.
     /// 3. Check that every registered plugin has a unique identifier.
     /// 4. Call [`Plugin::register_schema`] for each plugin in registration
     ///    order. Each call receives a copy of the shared schema; its changes
     ///    are committed only if the plugin succeeds.
     /// 5. Construct the router with application data (the [`RateLimiter`],
-    ///    Argon2 instance, [`AuthrConfig`], and [`AuthrPool`]), the OpenAPI
+    ///    [`AuthrConfig`], and [`AuthrPool`]), the OpenAPI
     ///    title set to `config.app_name`, the built-in middleware
     ///    ([`csrf_protection`](crate::middleware::csrf_protection),
     ///    [`rate_limit`](crate::middleware::rate_limit()),
@@ -192,7 +272,8 @@ where
             .pool
             .ok_or(AuthrError::MissingResource("shared database"))?;
 
-        let database = AuthrPool::new(pool, &config.secret);
+        let crypto = AuthrCrypto::from_secret(&config.secret).with_config(self.crypto);
+        let database = AuthrPool::with_crypto(pool, crypto);
 
         // ----- Validate Plugins
         let mut identifiers = HashSet::new();
@@ -221,7 +302,6 @@ where
         let app_name = config.app_name.clone();
         let mut router = Router::new()
             .app_data(RateLimiter::new(rate_limit, config.base_path.clone())) // RateLimiter
-            .app_data(create_argon2()) // Argon<'static>
             .app_data(config.clone()) // AuthrConfig
             .app_data(database.clone()) // AuthrPool<P>
             .openapi_config(OpenApiConfig {

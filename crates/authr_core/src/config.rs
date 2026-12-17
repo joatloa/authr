@@ -13,6 +13,8 @@ pub use base_url::BaseUrl;
 pub use rate_limit::{RateLimitConfig, RateLimitRule};
 pub use trusted_origin::TrustedOrigins;
 
+// -------------------- Authr Config --------------------
+
 use crate::AuthrError;
 
 /// Global configuration shared by Authr and its plugins.

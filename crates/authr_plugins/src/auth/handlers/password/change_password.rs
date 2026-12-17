@@ -1,9 +1,8 @@
-use argon2::Argon2;
 use serde::{Deserialize, Serialize};
 use uniroute::{HttpRequest, HttpResponse, StatusCode, extract};
 use utoipa::ToSchema;
 
-use authr_core::{AuthrPool, crypto};
+use authr_core::AuthrPool;
 
 use crate::auth::{
     AuthPluginContext,
@@ -96,7 +95,6 @@ impl_auth_error_response!(ChangePasswordError);
 pub async fn change_password<P>(
     req: HttpRequest,
     store: extract::Data<AuthrPool<P>>,
-    argon2: extract::Data<Argon2<'static>>,
     plugin_ctx: extract::Data<AuthPluginContext>,
     body: extract::Json<ChangePasswordRequest>,
 ) -> Result<HttpResponse, ChangePasswordError>
@@ -107,7 +105,6 @@ where
     let store = store.into_inner();
     let store = store.as_ref();
 
-    let argon2 = argon2.into_inner();
     let plugin_cfg = &plugin_ctx.config;
 
     // ----- Check feature availability
@@ -150,20 +147,18 @@ where
         .as_deref()
         .ok_or(ChangePasswordError::CredentialAccountNotFound)?;
 
-    if !crypto::verify_password(
-        argon2.clone(),
-        body.current_password,
-        password_hash.to_owned(),
-    )
-    .await
-    .map_err(|_| ChangePasswordError::PasswordVerificationFailed)?
+    if !store
+        .verify_password(body.current_password, password_hash.to_owned())
+        .await
+        .map_err(|_| ChangePasswordError::PasswordVerificationFailed)?
     {
         return Err(ChangePasswordError::InvalidPassword);
     }
 
     // ----- Update password
     account.password_hash = Some(
-        crypto::hash_password(argon2, body.new_password)
+        store
+            .hash_password(body.new_password)
             .await
             .map_err(|_| ChangePasswordError::PasswordHashingFailed)?,
     );

@@ -12,6 +12,7 @@ Authr provides authentication and account management as a set of HTTP routes tha
 - [Installation](#installation)
 - [Quick start](#quick-start)
 - [Configuration](#configuration)
+- [Custom cryptography](#custom-cryptography)
 - [Sending email](#sending-email)
 - [Social providers](#social-providers)
 - [HTTP endpoints](#http-endpoints)
@@ -46,6 +47,7 @@ Authr provides these capabilities as reusable HTTP routes without taking ownersh
 
 - Session tokens are stored only as HMAC-SHA256 hashes, and verification identifiers are hashed with a separate signing key.
 - OAuth access, refresh, and ID tokens are encrypted at rest with ChaCha20-Poly1305. Session, signing, and encryption keys are derived from the application secret with HKDF-SHA256.
+- All cryptographic operations are routed through a configurable `AuthrCrypto` provider, configured through `Authr::crypto` with atomic closure pairs for password hashing/verification, token/identifier hashing/verification, and encryption/decryption.
 - CSRF protection rejects cross-site unsafe requests that carry browser context (cookies, Fetch Metadata, or `Origin`/`Referer` headers) unless their origin is trusted.
 - Callback URLs are validated against the base URL and trusted origins.
 - Built-in in-memory rate limiting for authentication paths, with per-path override rules.
@@ -159,6 +161,71 @@ Each plugin manages its own configuration, allowing additional plugins to introd
 Configuration is validated during initialization to ensure that required settings and security constraints are satisfied.
 
 Keep your application secret stable and private. Changing it invalidates existing sessions and prevents previously encrypted values from being decrypted.
+
+### Custom cryptography
+
+Authr routes every internal password hash and verification (including dummy hashing on failed sign-in), session-token hash and verification, verification-identifier hash and verification, and encryption/decryption call through a shared `AuthrCrypto` provider. By default it uses Argon2id for passwords, HMAC-SHA256 with HKDF-derived subkeys for token and identifier hashing, and ChaCha20-Poly1305 in the `enc:v1:` format for encryption.
+
+Configure overrides through the single `Authr::crypto` builder method using `AuthrCryptoConfig`. Each operation with an inverse is configured as an **atomic closure pair**; both closures are required arguments, pairs can never be half-customized, each pair is independently optional, and omitted or replaced pairs use the defaults. Password closures are asynchronous; the other pairs are synchronous. All closures must be `Send + Sync + 'static` and are shared by cloned routers and async handlers.
+
+```rust
+use authr::core::{
+    Authr,
+    crypto::{AuthrCryptoConfig, AuthrCryptoError},
+};
+
+let router = Authr::new()
+    .config(config)
+    .database(pool)
+    .crypto(
+        AuthrCryptoConfig::new()
+            // Password hashing and verification (async).
+            .password(
+                |password: String| async move {
+                    // Replace with your password hashing implementation.
+                    Ok::<_, AuthrCryptoError>(format!("custom-password:{password}"))
+                },
+                |password: String, hash: String| async move {
+                    // Replace with your password verification implementation.
+                    Ok(hash == format!("custom-password:{password}"))
+                },
+            )
+            // Session-token hashing and verification (sync; deterministic hasher).
+            .session_token(
+                |token| Ok(format!("custom-session:{token}")),
+                |token, hash| Ok(hash == format!("custom-session:{token}")),
+            )
+            // Verification-identifier hashing and verification (sync; deterministic hasher).
+            .verification_identifier(
+                |identifier| Ok(format!("custom-identifier:{identifier}")),
+                |identifier, hash| Ok(hash == format!("custom-identifier:{identifier}")),
+            )
+            // Encryption and decryption (sync).
+            .encryption(
+                |plaintext| Ok(format!("custom-cipher:{plaintext}")),
+                |ciphertext| {
+                    ciphertext
+                        .strip_prefix("custom-cipher:")
+                        .map(str::to_owned)
+                        .ok_or(AuthrCryptoError::InvalidCiphertext)
+                },
+            ),
+    )
+    .plugin(plugin)
+    .build()
+    .await?;
+```
+
+The formats above are illustrative—use a real cryptographic implementation. Any omitted pair keeps its default.
+
+**Compatibility warnings**
+
+- **Stored password hashes:** existing Argon2id hashes remain verifiable while the default password pair is used. Switching to a custom hasher does not rewrite stored hashes; configure a verifier that accepts old and new formats (or migrate records). The custom hasher's output must be accepted by its paired verifier.
+- **Stored encrypted values:** existing `enc:v1:` ciphertexts (OAuth tokens and verification values) remain decryptable while the same application secret and default encryption pair are used. Changing the encryptor or secret affects stored data; a custom decryptor must understand existing records or they must be migrated. The custom encryptor's output must be accepted by its paired decryptor.
+- **Stored token and identifier hashes:** changing the hasher or application secret invalidates existing stored session tokens and verification identifiers. A custom verifier must accept the stored hash format or those records must be migrated; the hasher must be deterministic and match its verifier.
+- **Key handling:** `AuthrCrypto` derives separate session-token, verification-identifier, and encryption subkeys from the application secret with HKDF-SHA256 for the default pairs, and `AuthrPool::crypto()` exposes the active provider. Keep the application secret private and stable.
+
+See the `authr_core::crypto` documentation for the complete API and error semantics.
 
 ### Sending email
 
@@ -304,7 +371,7 @@ The plugin contract has three phases:
 
 - **`identifier`** returns a unique static identifier. Duplicate identifiers fail `Authr::build` with `AuthrError::DuplicatePlugin`.
 - **`register_schema`** contributes logical entities and fields to the shared `AuthrDatabaseSchema`. It runs for every plugin, in registration order, before any plugin initializes, and its changes are rolled back if it returns an error. It describes expected structure only; it must not run migrations or touch the database. Entity names and table names must be unique, as must logical field names and database columns within an entity.
-- **`initialize`** runs in registration order after schema registration. It receives `PluginContext` with the validated `AuthrConfig`, the shared `AuthrPool` (pool, derived secrets, schema registry, and extensions), and the mutable Uniroute `Router`. This is where the auth plugin runs migrations and registers endpoints and its plugin context.
+- **`initialize`** runs in registration order after schema registration. It receives `PluginContext` with the validated `AuthrConfig`, the shared `AuthrPool` (pool, cryptographic provider, schema registry, and extensions), and the mutable Uniroute `Router`. This is where the auth plugin runs migrations and registers endpoints and its plugin context.
 
 Plugin errors are wrapped in `AuthrError::SchemaRegistration` or `AuthrError::PluginInitialization`. A failing plugin aborts initialization; the router is dropped.
 

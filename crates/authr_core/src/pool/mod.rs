@@ -1,10 +1,10 @@
 //! Shared state and schema types passed between Authr and its plugins.
 //!
-//! [`AuthrPool`] wraps a connection pool together with the cryptographic
-//! secrets derived from the global secret, a lock-protected
+//! [`AuthrPool`] wraps a connection pool together with the shared
+//! [`AuthrCrypto`] provider, a lock-protected
 //! [`AuthrDatabaseSchema`], and a generic extension map. Cloning an
-//! `AuthrPool` shares every component through `Arc`, so plugins and
-//! middleware see the same pool, secrets, schema, and extensions.
+//! `AuthrPool` shares the pool, schema, extensions, and configured
+//! cryptographic closures, so plugins and middleware see the same state.
 //!
 //! The nested [`schema`] module defines the logical entity and field model
 //! that plugins contribute during [`Plugin::register_schema`](crate::Plugin::register_schema).
@@ -17,24 +17,25 @@ use std::{
 
 use uniroute::Extensions;
 
-use crate::crypto::{AuthrCryptoError, AuthrSecrets};
+use crate::crypto::{AuthrCrypto, AuthrCryptoError};
 
 pub mod schema;
 pub use schema::{AuthrDatabaseSchema, EntitySchema, FieldSchema, FieldType, SchemaError};
 
-/// Shared connection pool, cryptographic secrets, schema registry and plugin
+/// Shared connection pool, cryptographic provider, schema registry and plugin
 /// extensions.
 ///
 /// The pool wrapper provides shared access to the connection pool and
 /// resources used by Authr and its plugins.
 ///
-/// All clones refer to the same pool, secrets, schema and extensions through
-/// `Arc`. The schema and extensions are protected by `RwLock`, so clones can
-/// read and update them from different tasks. `Debug` output includes only the
-/// redacted secrets and deliberately omits the pool, schema, and extensions.
+/// Clones share the same pool, cryptographic closures, schema, and
+/// extensions. The schema and extensions are protected by `RwLock`, so clones
+/// can read and update them from different tasks. `Debug` output includes only
+/// the redacted cryptography and deliberately omits the pool, schema, and
+/// extensions.
 pub struct AuthrPool<P> {
     pool: Arc<P>,
-    secrets: Arc<AuthrSecrets>,
+    crypto: AuthrCrypto,
     extensions: Arc<RwLock<Extensions>>,
     schema: Arc<RwLock<AuthrDatabaseSchema>>,
 }
@@ -44,7 +45,7 @@ impl<P> Clone for AuthrPool<P> {
     fn clone(&self) -> Self {
         Self {
             pool: Arc::clone(&self.pool),
-            secrets: Arc::clone(&self.secrets),
+            crypto: self.crypto.clone(),
             extensions: Arc::clone(&self.extensions),
             schema: Arc::clone(&self.schema),
         }
@@ -56,7 +57,7 @@ impl<P> fmt::Debug for AuthrPool<P> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("AuthrPool")
-            .field("secrets", &self.secrets)
+            .field("crypto", &self.crypto)
             .finish_non_exhaustive()
     }
 }
@@ -64,8 +65,8 @@ impl<P> fmt::Debug for AuthrPool<P> {
 impl<P> AuthrPool<P> {
     // ----- Construction
 
-    /// Wraps a shared connection pool and derives cryptographic secrets from
-    /// `secret`.
+    /// Wraps a shared connection pool and creates a default cryptographic
+    /// provider derived from `secret`.
     ///
     /// The supplied `Arc` is retained, allowing the application and Authr to
     /// share ownership of the same connection pool. This constructor does not
@@ -73,9 +74,19 @@ impl<P> AuthrPool<P> {
     /// enforces the 32-byte minimum before calling it. The schema starts empty
     /// and the extension map is empty.
     pub fn new(pool: Arc<P>, secret: impl AsRef<str>) -> Self {
+        Self::with_crypto(pool, AuthrCrypto::from_secret(secret.as_ref()))
+    }
+
+    /// Wraps a shared connection pool with a preconfigured cryptographic
+    /// provider.
+    ///
+    /// [`Authr::build`](crate::Authr::build) uses this constructor after
+    /// applying any cryptographic pairs configured on the builder. The schema
+    /// starts empty and the extension map is empty.
+    pub fn with_crypto(pool: Arc<P>, crypto: AuthrCrypto) -> Self {
         Self {
             pool,
-            secrets: Arc::new(AuthrSecrets::new(secret.as_ref())),
+            crypto,
             extensions: Arc::default(),
             schema: Arc::default(),
         }
@@ -104,57 +115,109 @@ impl<P> AuthrPool<P> {
         Arc::clone(&self.pool)
     }
 
-    // ----- Cryptographic secrets
+    // ----- Cryptography
 
-    /// Returns the common secrets derived from the global secret.
+    /// Returns the shared cryptographic provider.
     #[must_use]
-    pub fn secrets(&self) -> &AuthrSecrets {
-        self.secrets.as_ref()
+    pub fn crypto(&self) -> &AuthrCrypto {
+        &self.crypto
     }
 
-    /// Hashes a session token using the shared session secret.
-    ///
-    /// The result is a deterministic 64-character lowercase hexadecimal
-    /// HMAC-SHA256 digest. Store the resulting hash instead of the original
-    /// session token; see [`AuthrSecrets::hash_session_token`].
-    #[must_use]
-    pub fn hash_session_token(&self, token: &str) -> String {
-        self.secrets.hash_session_token(token)
-    }
-
-    /// Hashes a verification identifier using the shared signing secret.
-    ///
-    /// The result is a deterministic 64-character lowercase hexadecimal
-    /// HMAC-SHA256 digest under a key independent of the session and encryption
-    /// keys; see [`AuthrSecrets::hash_verification_identifier`].
-    #[must_use]
-    pub fn hash_verification_identifier(&self, identifier: &str) -> String {
-        self.secrets.hash_verification_identifier(identifier)
-    }
-
-    /// Encrypts a value using ChaCha20-Poly1305.
-    ///
-    /// The returned value can be stored and later decrypted using
-    /// [`decrypt`](Self::decrypt). It uses a fresh random nonce and the
-    /// `enc:v1:` format described on [`AuthrSecrets::encrypt`].
+    /// Hashes a password using the configured password hasher.
     ///
     /// # Errors
     ///
-    /// Returns [`AuthrCryptoError::Encryption`] when the AEAD fails to encrypt.
+    /// Returns any error produced by the configured password hasher; the
+    /// default implementation returns [`AuthrCryptoError::PasswordHashing`].
+    pub async fn hash_password(&self, password: String) -> Result<String, AuthrCryptoError> {
+        self.crypto.hash_password(password).await
+    }
+
+    /// Verifies a password against a stored hash using the configured
+    /// password verifier.
+    ///
+    /// # Errors
+    ///
+    /// Returns any error produced by the configured password verifier; the
+    /// default implementation returns [`AuthrCryptoError::InvalidPasswordHash`]
+    /// or [`AuthrCryptoError::PasswordVerification`].
+    pub async fn verify_password(
+        &self,
+        password: String,
+        hash: String,
+    ) -> Result<bool, AuthrCryptoError> {
+        self.crypto.verify_password(password, hash).await
+    }
+
+    /// Hashes a session token using the configured session-token hasher.
+    ///
+    /// # Errors
+    ///
+    /// Returns any error produced by the configured session-token hasher.
+    pub fn hash_session_token(&self, token: &str) -> Result<String, AuthrCryptoError> {
+        self.crypto.hash_session_token(token)
+    }
+
+    /// Verifies a session token against a stored hash using the configured
+    /// session-token verifier.
+    ///
+    /// # Errors
+    ///
+    /// Returns any error produced by the configured session-token verifier.
+    pub fn verify_session_token(
+        &self,
+        token: &str,
+        token_hash: &str,
+    ) -> Result<bool, AuthrCryptoError> {
+        self.crypto.verify_session_token(token, token_hash)
+    }
+
+    /// Hashes a verification identifier using the configured
+    /// verification-identifier hasher.
+    ///
+    /// # Errors
+    ///
+    /// Returns any error produced by the configured verification-identifier
+    /// hasher.
+    pub fn hash_verification_identifier(
+        &self,
+        identifier: &str,
+    ) -> Result<String, AuthrCryptoError> {
+        self.crypto.hash_verification_identifier(identifier)
+    }
+
+    /// Verifies a verification identifier against a stored hash using the
+    /// configured verification-identifier verifier.
+    ///
+    /// # Errors
+    ///
+    /// Returns any error produced by the configured verification-identifier
+    /// verifier.
+    pub fn verify_verification_identifier(
+        &self,
+        identifier: &str,
+        identifier_hash: &str,
+    ) -> Result<bool, AuthrCryptoError> {
+        self.crypto
+            .verify_verification_identifier(identifier, identifier_hash)
+    }
+
+    /// Encrypts a value using the configured encryption implementation.
+    ///
+    /// # Errors
+    ///
+    /// Returns any error produced by the configured encryptor.
     pub fn encrypt(&self, plaintext: &str) -> Result<String, AuthrCryptoError> {
-        self.secrets().encrypt(plaintext)
+        self.crypto.encrypt(plaintext)
     }
 
     /// Decrypts a value previously encrypted with [`encrypt`](Self::encrypt).
     ///
     /// # Errors
     ///
-    /// Returns [`AuthrCryptoError::InvalidCiphertext`] for a missing prefix,
-    /// malformed base64, or too-short payload, and
-    /// [`AuthrCryptoError::Decryption`] when authentication or UTF-8 decoding
-    /// fails.
+    /// Returns any error produced by the configured decryptor.
     pub fn decrypt(&self, encrypted: &str) -> Result<String, AuthrCryptoError> {
-        self.secrets().decrypt(encrypted)
+        self.crypto.decrypt(encrypted)
     }
 
     // ----- Schema registry

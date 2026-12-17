@@ -1,10 +1,9 @@
-use argon2::Argon2;
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use uniroute::{HttpResponse, StatusCode, extract};
 use utoipa::ToSchema;
 
-use authr_core::{AuthrPool, crypto};
+use authr_core::AuthrPool;
 
 use super::VERIFICATION_PREFIX_RESET_PASSWORD;
 use crate::auth::{
@@ -101,7 +100,6 @@ impl_auth_error_response!(ResetPasswordError);
 #[tracing::instrument(name = "reset_password", skip_all, err)]
 pub async fn reset_password<P>(
     store: extract::Data<AuthrPool<P>>,
-    argon2: extract::Data<Argon2<'static>>,
     plugin_ctx: extract::Data<AuthPluginContext>,
     query: Option<extract::Query<ResetPasswordQuery>>,
     body: extract::Json<ResetPasswordRequest>,
@@ -161,7 +159,8 @@ where
         .ok_or(ResetPasswordError::CredentialAccountNotFound)?;
 
     // ----- Hash new password
-    let password_hash = crypto::hash_password(argon2.into_inner(), body.new_password)
+    let password_hash = store
+        .hash_password(body.new_password)
         .await
         .map_err(|_| ResetPasswordError::PasswordHashingFailed)?;
 

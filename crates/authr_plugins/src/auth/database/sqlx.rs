@@ -1,13 +1,16 @@
 use async_trait::async_trait;
 use chrono::{DateTime, Duration, Utc};
 
-use authr_core::{AuthrPool, crypto::AuthrSecrets};
+use authr_core::{AuthrPool, crypto::AuthrCrypto};
 
 use crate::{
     auth::{
         database::{
             operations::AuthDatabaseOperations,
-            rows::{account_from_row, session_from_row, user_from_row, verification_from_row},
+            rows::{
+                account_from_row, session_from_row, session_token_hash_from_row, user_from_row,
+                verification_from_row,
+            },
             schema::{
                 AccountColumns, AuthColumns, SessionColumns, UserColumns, VerificationColumns,
             },
@@ -95,13 +98,15 @@ fn user_update(
 
 // ----- Sessions
 fn session_select(dialect: Dialect, s: &SessionColumns) -> Statement {
-    // `token_hash` is not read by the row mapper, so it is never selected.
+    // `token_hash` is selected so verifiers can check the raw token against the
+    // stored hash; the session row mapper ignores it.
     select_stmt(
         dialect,
         &s.table,
         &[
             &s.id,
             &s.user_id,
+            &s.token_hash,
             &s.expires_at,
             &s.ip_address,
             &s.user_agent,
@@ -200,13 +205,13 @@ struct EncryptedTokens {
     id_token: Option<String>,
 }
 fn encrypt_tokens(
-    secrets: &AuthrSecrets,
+    crypto: &AuthrCrypto,
     account: &Account,
 ) -> Result<EncryptedTokens, DatabaseOperationsError> {
     Ok(EncryptedTokens {
-        access_token: secrets.encrypt_optional(account.access_token.as_deref())?,
-        refresh_token: secrets.encrypt_optional(account.refresh_token.as_deref())?,
-        id_token: secrets.encrypt_optional(account.id_token.as_deref())?,
+        access_token: crypto.encrypt_optional(account.access_token.as_deref())?,
+        refresh_token: crypto.encrypt_optional(account.refresh_token.as_deref())?,
+        id_token: crypto.encrypt_optional(account.id_token.as_deref())?,
     })
 }
 fn account_select(dialect: Dialect, a: &AccountColumns) -> Statement {
@@ -516,7 +521,7 @@ impl AuthDatabaseOperations for AuthrPool<SqlxPool> {
         account_data.created_at = now;
         account_data.updated_at = now;
 
-        let tokens = encrypt_tokens(self.secrets(), &account_data)?;
+        let tokens = encrypt_tokens(self.crypto(), &account_data)?;
 
         // Both statements are built (and their fields validated) before the
         // transaction opens, then written atomically.
@@ -646,7 +651,7 @@ impl AuthDatabaseOperations for AuthrPool<SqlxPool> {
         let dialect = Dialect::of(self.pool());
 
         let raw_token = session_data.token.clone();
-        session_data.token = self.hash_session_token(&raw_token);
+        session_data.token = self.hash_session_token(&raw_token)?;
 
         let now = Utc::now();
         session_data.created_at = now;
@@ -674,13 +679,19 @@ impl AuthDatabaseOperations for AuthrPool<SqlxPool> {
         select.filter(vec![(
             &schema.session.token_hash.column(),
             "=",
-            SqlValue::text(self.hash_session_token(raw_token)),
+            SqlValue::text(self.hash_session_token(raw_token)?),
         )]);
 
-        fetch_optional(self.pool(), &select)
-            .await?
-            .map(|row| session_from_row(&row, &schema.session, raw_token))
-            .transpose()
+        let Some(row) = fetch_optional(self.pool(), &select).await? else {
+            return Ok(None);
+        };
+
+        let stored_hash = session_token_hash_from_row(&row, &schema.session)?;
+        if !self.verify_session_token(raw_token, &stored_hash)? {
+            return Ok(None);
+        }
+
+        session_from_row(&row, &schema.session, raw_token).map(Some)
     }
     async fn find_sessions_by_user_id(
         &self,
@@ -768,7 +779,7 @@ impl AuthDatabaseOperations for AuthrPool<SqlxPool> {
         })?;
         let dialect = Dialect::of(self.pool());
 
-        let token_hash = self.hash_session_token(raw_token);
+        let token_hash = self.hash_session_token(raw_token)?;
 
         let delete = delete_stmt(
             dialect,
@@ -847,7 +858,7 @@ impl AuthDatabaseOperations for AuthrPool<SqlxPool> {
         })?;
         let dialect = Dialect::of(self.pool());
 
-        let token_hash = self.hash_session_token(raw_token);
+        let token_hash = self.hash_session_token(raw_token)?;
 
         let mut select = session_select(dialect, &schema.session);
         select.filter(vec![(
@@ -856,10 +867,18 @@ impl AuthDatabaseOperations for AuthrPool<SqlxPool> {
             SqlValue::text(token_hash),
         )]);
 
-        consume(
+        let result = consume(
             self.pool(),
             &select,
-            |row| session_from_row(row, &schema.session, raw_token),
+            |row| {
+                let stored_hash = session_token_hash_from_row(row, &schema.session)?;
+
+                if !self.verify_session_token(raw_token, &stored_hash)? {
+                    return Err(DatabaseOperationsError::NotFound);
+                }
+
+                session_from_row(row, &schema.session, raw_token)
+            },
             |session: &Session| session.id.to_string(),
             |id| {
                 delete_stmt(
@@ -869,7 +888,12 @@ impl AuthDatabaseOperations for AuthrPool<SqlxPool> {
                 )
             },
         )
-        .await
+        .await;
+
+        match result {
+            Err(DatabaseOperationsError::NotFound) => Ok(None),
+            result => result,
+        }
     }
 
     // -------------------- Accounts --------------------
@@ -888,7 +912,7 @@ impl AuthDatabaseOperations for AuthrPool<SqlxPool> {
         account_data.created_at = now;
         account_data.updated_at = now;
 
-        let tokens = encrypt_tokens(self.secrets(), &account_data)?;
+        let tokens = encrypt_tokens(self.crypto(), &account_data)?;
 
         let insert = account_insert(dialect, &schema.account, &account_data, &tokens)?;
         execute(self.pool(), &insert).await?;
@@ -915,7 +939,7 @@ impl AuthDatabaseOperations for AuthrPool<SqlxPool> {
 
         fetch_optional(self.pool(), &select)
             .await?
-            .map(|row| account_from_row(&row, &schema.account, self.secrets()))
+            .map(|row| account_from_row(&row, &schema.account, self.crypto()))
             .transpose()
     }
     async fn find_account_by_provider(
@@ -946,7 +970,7 @@ impl AuthDatabaseOperations for AuthrPool<SqlxPool> {
 
         fetch_optional(self.pool(), &select)
             .await?
-            .map(|row| account_from_row(&row, &schema.account, self.secrets()))
+            .map(|row| account_from_row(&row, &schema.account, self.crypto()))
             .transpose()
     }
     async fn find_accounts_by_user_id(
@@ -970,7 +994,7 @@ impl AuthDatabaseOperations for AuthrPool<SqlxPool> {
         fetch_all(self.pool(), &select)
             .await?
             .iter()
-            .map(|row| account_from_row(row, &schema.account, self.secrets()))
+            .map(|row| account_from_row(row, &schema.account, self.crypto()))
             .collect()
     }
     async fn update_account(
@@ -986,7 +1010,7 @@ impl AuthDatabaseOperations for AuthrPool<SqlxPool> {
 
         account_data.updated_at = Utc::now();
 
-        let tokens = encrypt_tokens(self.secrets(), &account_data)?;
+        let tokens = encrypt_tokens(self.crypto(), &account_data)?;
 
         let update = account_update(dialect, &schema.account, &account_data, &tokens)?;
         let affected = execute(self.pool(), &update).await?;
@@ -1053,7 +1077,7 @@ impl AuthDatabaseOperations for AuthrPool<SqlxPool> {
         let dialect = Dialect::of(self.pool());
 
         verification_data.identifier =
-            self.hash_verification_identifier(&verification_data.identifier);
+            self.hash_verification_identifier(&verification_data.identifier)?;
         let encrypted_value = self.encrypt(&verification_data.value)?;
 
         let now = Utc::now();
@@ -1090,7 +1114,7 @@ impl AuthDatabaseOperations for AuthrPool<SqlxPool> {
 
         fetch_optional(self.pool(), &select)
             .await?
-            .map(|row| verification_from_row(&row, &schema.verification, self.secrets()))
+            .map(|row| verification_from_row(&row, &schema.verification, self.crypto()))
             .transpose()
     }
     async fn find_verification_by_identifier(
@@ -1104,7 +1128,7 @@ impl AuthDatabaseOperations for AuthrPool<SqlxPool> {
         })?;
         let dialect = Dialect::of(self.pool());
 
-        let identifier_hash = self.hash_verification_identifier(identifier_value);
+        let identifier_hash = self.hash_verification_identifier(identifier_value)?;
 
         let mut select = verification_select(dialect, &schema.verification);
         select.filter(vec![(
@@ -1113,10 +1137,22 @@ impl AuthDatabaseOperations for AuthrPool<SqlxPool> {
             SqlValue::text(identifier_hash),
         )]);
 
-        fetch_optional(self.pool(), &select)
+        let verification = fetch_optional(self.pool(), &select)
             .await?
-            .map(|row| verification_from_row(&row, &schema.verification, self.secrets()))
-            .transpose()
+            .map(|row| verification_from_row(&row, &schema.verification, self.crypto()))
+            .transpose()?;
+
+        match verification {
+            Some(verification)
+                if self.verify_verification_identifier(
+                    identifier_value,
+                    &verification.identifier,
+                )? =>
+            {
+                Ok(Some(verification))
+            }
+            _ => Ok(None),
+        }
     }
     async fn update_verification(
         &self,
@@ -1177,7 +1213,7 @@ impl AuthDatabaseOperations for AuthrPool<SqlxPool> {
         })?;
         let dialect = Dialect::of(self.pool());
 
-        let identifier_hash = self.hash_verification_identifier(identifier_value);
+        let identifier_hash = self.hash_verification_identifier(identifier_value)?;
 
         let delete = delete_stmt(
             dialect,
@@ -1202,7 +1238,7 @@ impl AuthDatabaseOperations for AuthrPool<SqlxPool> {
         })?;
         let dialect = Dialect::of(self.pool());
 
-        let identifier_hash = self.hash_verification_identifier(identifier_value);
+        let identifier_hash = self.hash_verification_identifier(identifier_value)?;
 
         let mut select = verification_select(dialect, &schema.verification);
         select.filter(vec![(
@@ -1211,10 +1247,20 @@ impl AuthDatabaseOperations for AuthrPool<SqlxPool> {
             SqlValue::text(identifier_hash),
         )]);
 
-        consume(
+        let result = consume(
             self.pool(),
             &select,
-            |row| verification_from_row(row, &schema.verification, self.secrets()),
+            |row| {
+                let verification = verification_from_row(row, &schema.verification, self.crypto())?;
+
+                if !self
+                    .verify_verification_identifier(identifier_value, &verification.identifier)?
+                {
+                    return Err(DatabaseOperationsError::NotFound);
+                }
+
+                Ok(verification)
+            },
             |verification: &Verification| verification.id.to_string(),
             |id| {
                 delete_stmt(
@@ -1224,6 +1270,11 @@ impl AuthDatabaseOperations for AuthrPool<SqlxPool> {
                 )
             },
         )
-        .await
+        .await;
+
+        match result {
+            Err(DatabaseOperationsError::NotFound) => Ok(None),
+            result => result,
+        }
     }
 }

@@ -60,7 +60,7 @@ pub struct Account {
     /// OpenID Connect ID token, when provided.
     pub id_token: Option<String>,
 
-    /// Argon2 password hash for credential accounts.
+    /// Password hash for credential accounts (Argon2id by default).
     pub password_hash: Option<String>,
 
     pub created_at: DateTime<Utc>,
