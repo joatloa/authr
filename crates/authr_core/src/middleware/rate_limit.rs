@@ -1,3 +1,54 @@
+//! Middleware and shared in-memory storage for rate limiting requests.
+//!
+//! [`RateLimiter`] holds the configuration, the normalized base path, and a
+//! bounded in-memory map of counters. [`rate_limit`] is the middleware entry
+//! point: it reads the limiter from router application data, checks the
+//! request, and either calls the next handler or returns
+//! `429 Too Many Requests` with a `Retry-After` header.
+//!
+//! # Buckets and Counting
+//!
+//! Requests are grouped by the string `"{client_ip}:{normalized_path}"` (or
+//! `"no-trusted-ip:{normalized_path}"` when the TCP peer address is
+//! unavailable). The request path has its query string removed, leading and
+//! trailing slashes normalized, and the configured base path stripped so rules
+//! are evaluated relative to it.
+//!
+//! Each bucket records a count, the time of the last accepted request, and the
+//! window length from the rejected/accepted rule. The first request creates a
+//! bucket with count 1. Subsequent accepted requests increment the count and
+//! update the last-request time while the elapsed time is below the rule
+//! window. When elapsed time reaches the window, the next request resets the
+//! count to 1. Requests rejected by the limit do not extend the lockout: the
+//! retry delay is computed from the last accepted request's window.
+//!
+//! At most `100_000` buckets are retained. Expired entries are pruned during
+//! each check, and when a new bucket is needed at capacity, the bucket with
+//! the oldest last-request time is evicted. A mutex serializes the
+//! read/decide/write operation.
+//!
+//! # Rule Selection
+//!
+//! For a normalized path, the limiter first selects the longest custom rule
+//! whose normalized pattern equals the path or is a slash-delimited prefix of
+//! it. If no custom rule matches, it applies built-in rules, then the
+//! configured defaults:
+//!
+//! | Path prefix (or exact path) | Limit |
+//! | --- | --- |
+//! | `/sign-in`, `/sign-up`, `/change-password`, `/change-email` | 3 per 10 seconds |
+//! | `/request-password-reset`, `/send-verification-email`, `/forget-password`, `/email-otp/send-verification-otp`, `/email-otp/request-password-reset` | 3 per 60 seconds |
+//! | `/verify-email` | 5 per 60 seconds |
+//! | `/callback` | 10 per 10 seconds |
+//! | everything else | configured default `window` and `max` |
+//!
+//! Path matching respects slash boundaries, so `/sign-in-extra` does not match
+//! the `/sign-in` rule. The client address is taken from the request's TCP
+//! peer address; forwarded headers such as `X-Forwarded-For` are not
+//! consulted. Counters are process-local and are not shared between instances.
+//! If the peer IP is unavailable, all such requests for a path share one
+//! fallback bucket and a warning is logged once per process.
+
 use std::{
     collections::HashMap,
     net::IpAddr,
@@ -12,9 +63,13 @@ use uniroute::{HttpRequest, HttpResponse, Next, Payload, UnirouteError, header::
 
 use crate::config::RateLimitConfig;
 
+/// Maximum number of rate-limit buckets retained in memory before evicting the
+/// least recently used bucket.
 const MEMORY_STORE_MAX_ENTRIES: usize = 100_000;
+/// Fallback bucket identifier used when no peer IP address is available.
 const NO_TRUSTED_IP_KEY: &str = "no-trusted-ip";
 
+/// Ensures the missing-peer-IP warning is logged at most once per process.
 static IP_WARNING_LOGGED: AtomicBool = AtomicBool::new(false);
 
 #[derive(Debug, Clone, Copy)]
@@ -32,8 +87,15 @@ struct RateLimitEntry {
 
 /// Shared in-memory rate limiter.
 ///
-/// Register one instance as Uniroute application data so all requests share
-/// the same counters.
+/// One instance is normally registered as Uniroute application data by
+/// [`Authr::build`](crate::Authr::build), so every request through that router
+/// shares the same counters. The limiter stores a [`RateLimitConfig`], a
+/// normalized base path, and a mutex-protected map of bounded buckets.
+///
+/// The limiter is not internally synchronized for cloning across instances;
+/// cloning the router's application data shares the same `RateLimiter` only
+/// if the application wraps it appropriately. See the module documentation for
+/// bucket semantics, rule precedence, and limitations.
 pub struct RateLimiter {
     config: RateLimitConfig,
     base_path: String,
@@ -45,6 +107,11 @@ impl RateLimiter {
     ///
     /// The base path is normalized so request paths can be matched against
     /// configured rules independently of the application's mount point.
+    ///
+    /// This constructor does not validate the configuration. Prefer calling
+    /// [`RateLimitConfig::validate`] first; [`check`](Self::check) validates
+    /// the default window and maximum and the selected custom rule's window,
+    /// but does not reject every invalid custom rule.
     pub fn new(config: RateLimitConfig, base_path: impl Into<String>) -> Self {
         Self {
             config,
@@ -54,18 +121,52 @@ impl RateLimiter {
     }
 
     /// Returns whether rate limiting is enabled.
+    ///
+    /// This simply reports `config.enabled`; [`check`](Self::check) does not
+    /// inspect this flag, while the [`rate_limit`] middleware bypasses checks
+    /// entirely when it returns `false`.
     pub fn enabled(&self) -> bool {
         self.config.enabled
     }
 
     /// Checks and consumes one request from the applicable rate-limit bucket.
     ///
-    /// Returns `Some(retry_after_seconds)` when the request is rejected,
-    /// or `None` when it is allowed.
+    /// `request_path` is normalized by removing any query string, ensuring a
+    /// leading slash, removing trailing slashes, and stripping `base_path`
+    /// when it prefixes the path on a slash boundary. `ip` identifies the
+    /// client; when it is `None`, requests share the per-path
+    /// `"no-trusted-ip"` bucket and a warning is logged once per process.
     ///
-    /// Requests are grouped by client IP and normalized route. When the
-    /// client IP cannot be determined, requests share a fallback bucket
-    /// for the route.
+    /// Returns `Ok(Some(retry_after_seconds))` when the request exceeds the
+    /// applicable limit, or `Ok(None)` when it is allowed and consumed.
+    /// `retry_after_seconds` is the remaining window from the last accepted
+    /// request rounded up to whole seconds, with a minimum of 1.
+    ///
+    /// # Errors
+    ///
+    /// Returns a static error message when the configured default window is
+    /// not a positive standard duration, the configured default maximum is
+    /// zero (both are checked before rule selection), when a selected custom
+    /// rule's window cannot be converted to a standard duration, or when the
+    /// internal mutex is poisoned.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use std::net::{IpAddr, Ipv4Addr};
+    ///
+    /// use authr_core::config::RateLimitConfig;
+    /// use authr_core::middleware::RateLimiter;
+    ///
+    /// let limiter = RateLimiter::new(RateLimitConfig::default(), "/api/auth");
+    /// let ip = Some(IpAddr::V4(Ipv4Addr::LOCALHOST));
+    ///
+    /// // `/sign-in/email` has a built-in limit of 3 requests per 10 seconds.
+    /// assert_eq!(limiter.check(ip, "/api/auth/sign-in/email").unwrap(), None);
+    /// assert_eq!(limiter.check(ip, "/api/auth/sign-in/email").unwrap(), None);
+    /// assert_eq!(limiter.check(ip, "/api/auth/sign-in/email").unwrap(), None);
+    /// assert!(limiter.check(ip, "/api/auth/sign-in/email").unwrap().is_some());
+    /// ```
     #[tracing::instrument(target = "middleware::rate_limit::check", skip_all, err)]
     pub fn check(
         &self,
@@ -97,6 +198,7 @@ impl RateLimiter {
 
     // -------------------- Rule Resolution --------------------
 
+    /// Resolves the configured custom or built-in rule for a normalized path.
     fn rule_for_path(&self, path: &str) -> Result<ResolvedRateLimitRule, &'static str> {
         // ----- Validate global configuration
         let window = self
@@ -194,6 +296,9 @@ impl RateLimiter {
     ///
     /// Successful requests update the inactivity window. Rejected requests
     /// do not extend the lockout period.
+    ///
+    /// Returns `Ok(None)` when the request is allowed and consumed;
+    /// `Ok(Some(seconds))` when rejected; `Err` if the mutex is poisoned.
     fn consume(&self, key: &str, rule: ResolvedRateLimitRule) -> Result<Option<u64>, &'static str> {
         let now = Instant::now();
 
@@ -251,6 +356,8 @@ impl RateLimiter {
 
     // -------------------- Path Normalization --------------------
 
+    /// Normalizes a request path and strips the configured base path when it
+    /// matches on a slash boundary.
     fn normalize_request_path(&self, request_path: &str) -> String {
         let path = request_path.split('?').next().unwrap_or(request_path);
         let path = normalize_path(path);
@@ -277,9 +384,20 @@ impl RateLimiter {
 
 /// Enforces the configured rate limits for authentication requests.
 ///
-/// Requests without a matching limiter in application data fail with an
-/// internal server error. When rate limiting is disabled, requests pass
-/// through without consuming a bucket.
+/// Reads the [`RateLimiter`] registered in router application data. A missing
+/// limiter produces an empty `500 Internal Server Error`. When the limiter is
+/// disabled, the request is passed through without consuming a bucket.
+/// Otherwise the request's current path and TCP peer IP are passed to
+/// [`RateLimiter::check`]:
+///
+/// - allowed requests continue to `next` and any downstream error propagates;
+/// - rejected requests receive `429 Too Many Requests` with a `Retry-After`
+///   header containing the integer number of seconds and the JSON body
+///   `{"message":"Too many requests. Please try again later."}`; and
+/// - limiter errors are logged and produce an empty `500 Internal Server Error`.
+///
+/// Peer IP addresses are read from the request metadata; forwarded proxy
+/// headers are never trusted.
 #[tracing::instrument(target = "middleware::rate_limit::rate_limit", skip_all, err)]
 pub async fn rate_limit(
     req: HttpRequest,

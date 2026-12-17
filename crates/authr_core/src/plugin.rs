@@ -1,3 +1,11 @@
+//! Plugin contract and initialization context.
+//!
+//! A [`Plugin`] is the extension point for adding endpoints, middleware,
+//! database schema metadata, migrations, and runtime services to an
+//! [`Authr`](crate::Authr) router. Plugins are registered on the builder and
+//! receive either the shared schema during [`Plugin::register_schema`] or a
+//! [`PluginContext`] during [`Plugin::initialize`].
+
 use std::error::Error;
 
 use async_trait::async_trait;

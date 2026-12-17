@@ -1,55 +1,82 @@
-# authr
+# Authr
 
 **Plugin-based authentication for Rust web applications.**
 
-Authr gives you email/password auth, social sign-in (OAuth 2.0 and OpenID Connect), sessions and account management as a set of HTTP routes you mount into your own server. It is framework-agnostic through [Uniroute](https://crates.io/crates/uniroute) and stores its data in MySQL, PostgreSQL or SQLite through [SQLx](https://crates.io/crates/sqlx).
+Authr provides authentication and account management as a set of HTTP routes that you mount into your own server. It is framework-agnostic through [Uniroute](https://crates.io/crates/uniroute) and supports MySQL, PostgreSQL, and SQLite through [SQLx](https://crates.io/crates/sqlx).
 
-> **Status:** `0.1.0`, an early release. The API may change between minor versions. It has not had an independent security audit, so review it before using it to protect production data.
+## Contents
 
-## Crates
+- [Why Authr?](#why-authr)
+- [Features](#features)
+- [Architecture](#architecture)
+- [Installation](#installation)
+- [Quick start](#quick-start)
+- [Configuration](#configuration)
+- [Sending email](#sending-email)
+- [Social providers](#social-providers)
+- [HTTP endpoints](#http-endpoints)
+- [Rate limiting](#rate-limiting)
+- [Extensibility](#extensibility)
+- [License](#license)
 
-| Crate | Purpose |
-| --- | --- |
-| [`authr`](crates/authr) | Facade. Re-exports the other crates and selects the database backend through features. |
-| [`authr_core`](crates/authr_core) | `Authr` builder, global configuration, plugin trait, shared database wrapper, cryptography, CSRF/origin protection and rate limiting. |
-| [`authr_plugins`](crates/authr_plugins) | The `auth` plugin: handlers, sessions, SQLx database layer and migrations. |
-| [`authr_oauth`](crates/authr_oauth) | OAuth 2.0 and OpenID Connect clients, PKCE, and the provider abstraction (Google included). |
+## Why Authr?
+
+Authentication involves security-sensitive flows such as credential verification, session management, account recovery, and social sign-in. Implementing these independently means maintaining their security and consistency across an application.
+
+Authr provides these capabilities as reusable HTTP routes without taking ownership of your server or database layer. It uses [Uniroute](https://crates.io/crates/uniroute) for framework-independent routing and [SQLx](https://crates.io/crates/sqlx) for database access, allowing applications to integrate authentication without adopting a specific web framework or database.
 
 ## Features
 
 **Authentication**
-- Email and password sign-up and sign-in, with Argon2id hashing (19 MiB, 2 iterations, 1 lane).
-- Email verification, password reset, and email change, delivered through traits you implement.
-- Social sign-in with the authorization-code flow and PKCE, plus OIDC discovery and ID-token validation.
+
+- Email and password sign-up and sign-in with Argon2id password hashing (19 MiB of memory, two iterations, one lane) and configurable password length limits.
+- Email verification, password reset, email change, and account deletion, with token lifetimes and email delivery supplied through trait implementations.
+- Social sign-in using the OAuth 2.0 authorization-code flow with PKCE and OpenID Connect discovery and ID-token validation.
 - Sign-in attempts against unknown users and unknown credentials still run a password hash, so response time does not reveal whether an account exists.
 
 **Accounts and sessions**
-- Update profile, change email, change or set a password, delete the account (immediately or after an emailed confirmation).
-- Link and unlink social accounts, with configurable linking policy and trusted providers.
-- List linked accounts, read provider info, and fetch or refresh provider access tokens.
-- Cookie-based sessions with configurable lifetime, rolling refresh and a freshness window for sensitive operations.
+
+- Update profile, change email, change or set a password, and delete the account immediately or after an emailed confirmation.
+- Link and unlink social accounts according to configurable account-linking and trusted-provider policy.
+- List linked accounts, read provider information, and fetch or refresh provider access tokens.
+- Cookie-based sessions named `authr_session` with configurable lifetime, rolling refresh, and a freshness window for sensitive operations.
 - List sessions and revoke one, all, or all other sessions.
 
 **Security**
-- Session tokens are stored only as HMAC-SHA256 hashes. Verification identifiers are hashed too.
-- OAuth access, refresh and ID tokens are encrypted at rest with ChaCha20-Poly1305. Keys are derived with HKDF from your application secret.
-- CSRF protection: state-changing requests that carry cookies, Fetch Metadata or `Origin`/`Referer` headers are checked against your trusted origins.
+
+- Session tokens are stored only as HMAC-SHA256 hashes, and verification identifiers are hashed with a separate signing key.
+- OAuth access, refresh, and ID tokens are encrypted at rest with ChaCha20-Poly1305. Session, signing, and encryption keys are derived from the application secret with HKDF-SHA256.
+- CSRF protection rejects cross-site unsafe requests that carry browser context (cookies, Fetch Metadata, or `Origin`/`Referer` headers) unless their origin is trusted.
 - Callback URLs are validated against the base URL and trusted origins.
-- Built-in in-memory rate limiting, with per-route overrides.
-- Session cookies are `HttpOnly`, `Secure` and `SameSite=Lax`.
+- Built-in in-memory rate limiting for authentication paths, with per-path override rules.
+- Session cookies are `HttpOnly`, `Secure`, and `SameSite=Lax`, with path `/`.
 
 **Database**
-- MySQL, PostgreSQL and SQLite, selected with Cargo features.
-- Migrations run automatically when the plugin starts.
+
+- MySQL, PostgreSQL, and SQLite, selected with Cargo features.
+- Embedded SQLx migrations run automatically when a plugin initializes.
+
+## Architecture
+
+Authr is split into a facade, a core infrastructure crate, an authentication plugin, and a standalone OAuth/OIDC crate:
+
+| Crate | Responsibility |
+| --- | --- |
+| [`authr`](crates/authr/README.md) | Facade. Re-exports the other crates and selects the database backend through Cargo features (`sqlite` by default; `postgres`, `mysql`; optional `oauth`). |
+| [`authr_core`](crates/authr_core/README.md) | The `Authr<P>` builder, global configuration, `Plugin<P>` trait, `AuthrPool<P>`, schema registry, cryptographic helpers, CSRF/origin middleware, and rate limiting. |
+| [`authr_plugins`](crates/authr_plugins/README.md) | The `auth` plugin: route handlers, session and account logic, SQLx persistence, schema contributions, and migrations. |
+| [`authr_oauth`](crates/authr_oauth/README.md) | OAuth 2.0 and OpenID Connect clients, PKCE, provider abstractions, and the built-in Google provider. Also usable on its own. |
 
 ## Installation
+
+Authr uses Rust 2024 edition and requires Rust 1.100 or newer.
 
 ```toml
 [dependencies]
 authr = "0.1"   # SQLite by default
 ```
 
-Choose another backend by turning off default features:
+Choose another backend by disabling default features and enabling the backend you use:
 
 ```toml
 # PostgreSQL
@@ -57,13 +84,18 @@ authr = { version = "0.1", default-features = false, features = ["postgres"] }
 
 # MySQL / MariaDB
 authr = { version = "0.1", default-features = false, features = ["mysql"] }
+
+# Enable OAuth/OIDC re-export in addition to a backend
+authr = { version = "0.1", features = ["oauth"] }
 ```
 
-You can enable more than one backend; the pool you create decides which is used. Enable the `oauth` feature to re-export `authr_oauth` as `authr::oauth`.
+You can enable more than one backend feature. The SQLx pool you create selects the actual backend. Enable the `oauth` feature to re-export `authr_oauth` as `authr::oauth`.
+
+Authr produces a Uniroute router, so your application also needs a Uniroute adapter for its server framework. For Actix Web, add `actix-web` and `uniroute` with the `actix` feature; the example below shows the integration.
 
 ## Quick start
 
-This hosts Authr's router inside Actix Web. Add `actix-web` and `uniroute` (with its `actix` feature) to your own dependencies. A complete, runnable version is in [`examples/actix-sqlite`](examples/actix-sqlite).
+This hosts Authr's router inside Actix Web. A complete, runnable version is in [`examples/actix-sqlite`](examples/actix-sqlite).
 
 ```rust
 use std::{error::Error, sync::Arc};
@@ -83,7 +115,6 @@ use authr::{
 #[actix_web::main]
 async fn main() -> Result<(), Box<dyn Error>> {
     let secret = std::env::var("AUTHR_SECRET")?; // at least 32 bytes
-
     let pool = create_pool("sqlite://authr.db?mode=rwc").await?;
 
     let router = Authr::new()
@@ -92,9 +123,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
             base_url: "http://localhost:8080".into(),
             base_path: "/api/auth".into(),
             secret,
-            rate_limit: RateLimitConfig::default(),
             trusted_origins: ["http://localhost:3000"].into_iter().collect(),
         })
+        .rate_limit(RateLimitConfig::default())
         .database(Arc::new(pool))
         .plugin(AuthPlugin::new(AuthPluginConfig::default()))
         .build()
@@ -115,50 +146,42 @@ async fn main() -> Result<(), Box<dyn Error>> {
 }
 ```
 
-`build()` validates the global configuration, runs the plugin's migrations and returns a Uniroute `Router`. Mounting it is up to you. Authr does not start a server.
-
-`create_pool` picks the backend from the URL scheme: `sqlite:`, `postgres://` or `mysql://` (also `mariadb://`).
-
 ## Configuration
 
-Settings live in two places.
+Authr configuration is organized into three levels:
 
-**`AuthrConfig`** (global):
+- **Global configuration:** Application-wide settings and security constraints.
+- **Builder configuration:** Shared infrastructure and behavior.
+- **Plugin configuration:** Feature-specific settings and policies exposed by individual plugins.
 
-| Field | Meaning |
-| --- | --- |
-| `app_name` | Application name. Also used as the OpenAPI title. |
-| `base_url` | Public URL of your backend. A single URL (`"https://api.example.com".into()`) or several (`[a, b].into_iter().collect()`; the first is the fallback). |
-| `base_path` | Route prefix, such as `/api/auth`. Must start with `/` and not end with one. |
-| `secret` | Master secret, at least 32 bytes. All hashing and encryption keys are derived from it. |
-| `rate_limit` | `RateLimitConfig`: enable/disable, default window and maximum, per-path rules. |
-| `trusted_origins` | Extra origins, such as your frontend, allowed for CSRF checks and callback URLs. |
+Each plugin manages its own configuration, allowing additional plugins to introduce settings without expanding the global configuration.
 
-**`AuthPluginConfig`** (auth plugin):
+Configuration is validated during initialization to ensure that required settings and security constraints are satisfied.
 
-| Section | Covers |
-| --- | --- |
-| `authentication.email_and_password` | Enable, disable sign-up, password length limits, require verified email, auto sign-in. |
-| `authentication.email_verification` | Enable, send on sign-up or sign-in, auto sign-in after verifying, token lifetime, sender. |
-| `authentication.password_reset` | Enable, token lifetime, revoke sessions on reset, sender. |
-| `authentication.email_change` | Enable, allow change without verification, sender. |
-| `social_providers` | The OAuth/OIDC providers to enable. |
-| `security.session` | Lifetime, update age, refresh toggle, freshness window. |
-| `security.account` | Account-linking policy and trusted providers. |
-| `security.delete_user` | Enable, verification sender, token lifetime. |
-
-> **Keep your secret stable and private.** Changing it invalidates every session and makes stored OAuth tokens undecryptable. Don't log `AuthrConfig`; it holds the secret.
+Keep your application secret stable and private. Changing it invalidates existing sessions and prevents previously encrypted values from being decrypted.
 
 ### Sending email
 
-Authr never sends email itself. Implement the traits you need and pass them in as `Arc<dyn ...>`: `EmailVerificationSender`, `PasswordResetSender`, `ChangeEmailSender`, `DeleteAccountVerificationSender`. [`examples/actix-sqlite/src/email_sender.rs`](examples/actix-sqlite/src/email_sender.rs) shows a console implementation.
+Authr never sends email itself. Implement the traits you need and pass them in as `Arc<dyn ...>`:
+
+- `EmailVerificationSender` for verification emails;
+- `PasswordResetSender` for reset links;
+- `ChangeEmailSender` for email-change confirmation;
+- `DeleteAccountVerificationSender` for account deletion confirmation.
+
+The traits live in `authr::plugins::auth::config`. [`examples/actix-sqlite/src/email_sender.rs`](examples/actix-sqlite/src/email_sender.rs) shows a console implementation that prints the links, and [`examples/actix-sqlite/src/main.rs`](examples/actix-sqlite/src/main.rs) wires it into `AuthPluginConfig`.
 
 ### Social providers
 
+Google is built in. Enable the facade's `oauth` feature and configure providers on `AuthPluginConfig`:
+
 ```rust
 use std::sync::Arc;
-use authr::plugins::auth::AuthPluginConfig;
-use authr::oauth::{GoogleProvider, OAuthProvider, SocialProviders}; // needs the `oauth` feature
+
+use authr::{
+    oauth::{GoogleProvider, OAuthProvider, SocialProviders},
+    plugins::auth::AuthPluginConfig,
+};
 
 let mut config = AuthPluginConfig::default();
 config.social_providers = SocialProviders::new([
@@ -166,7 +189,13 @@ config.social_providers = SocialProviders::new([
 ]);
 ```
 
-Google is built in. Implement `OAuthProvider` for any other provider. If a provider supplies an `OidcConfig`, Authr runs OIDC discovery for it **when the plugin starts**, so startup fails if the issuer is unreachable.
+Implement `OAuthProvider` for any other provider: it defines endpoints, scopes, client credentials, user-info mapping, and optionally an `OidcConfig`.
+
+Authr's social sign-in uses the authorization-code flow with PKCE, and binds the OAuth state to the browser session so callbacks are verified and single-use.
+
+If a provider supplies an `OidcConfig`, Authr runs OIDC discovery for it **when the plugin starts**, so startup fails if the issuer is unreachable. Provider IDs must be unique; if duplicate IDs are supplied to `SocialProviders`, the last provider wins.
+
+Account-linking behavior, including trusted providers for implicit linking, is controlled under `AuthPluginConfig::security.account`.
 
 ## HTTP endpoints
 
@@ -203,11 +232,9 @@ Paths are relative to `base_path`. **Auth** means a valid session cookie is requ
 | `POST` | `/revoke-sessions` | ✓ |
 | `POST` | `/revoke-other-sessions` | ✓ |
 
-Every route is registered with OpenAPI metadata. The session cookie is named `authr_session`.
-
 ## Rate limiting
 
-Limits are per client IP and route, and kept in memory in a single process. Built-in rules, which a matching custom rule overrides:
+Limits are per client IP and route, and are kept in memory in a single process. Built-in rules, which a matching custom rule overrides:
 
 | Routes | Limit |
 | --- | --- |
@@ -217,33 +244,69 @@ Limits are per client IP and route, and kept in memory in a single process. Buil
 | `/callback` | 10 per 10 s |
 | everything else | `RateLimitConfig` default (100 per 10 s) |
 
-The client IP is the TCP peer address. **Behind a reverse proxy this is the proxy's address**, so all users would share one bucket. Authr does not read `X-Forwarded-For`. Run it where the real peer address is visible, or add your own limiting at the proxy. Counters are not shared across instances.
+Built-in matching uses path prefixes on slash boundaries. The limiter also includes legacy prefixes `/forget-password`, `/email-otp/send-verification-otp`, and `/email-otp/request-password-reset` in the 3-per-60-second rule.
 
-## Using the crates directly
+Custom rules are keyed by paths relative to `base_path`; the longest normalized matching rule wins. Config validation requires custom paths to be absolute, unique after trimming trailing slashes, and free of query strings, fragments, or `//`, with positive windows and non-zero maxima.
 
-The facade is optional:
+Requests over a limit receive `429 Too Many Requests` with a `Retry-After` header in whole seconds.
 
-- `authr_core` for the `Authr` builder, `Plugin` trait, `AuthrDatabase` and the crypto helpers.
-- `authr_plugins` for the auth plugin and `create_pool`.
-- `authr_oauth` for OAuth 2.0 / OIDC clients and provider traits without the rest of Authr.
+The client IP is the TCP peer address. **Behind a reverse proxy this is the proxy's address**, so all users would share one bucket. Authr does not read `X-Forwarded-For`. Run it where the real peer address is visible, or add your own limiting at the proxy.
 
-## Development
+Counters are not shared across instances. When no peer address is available, requests for a route share a fallback bucket and a warning is logged once per process.
 
-```sh
-cargo test --workspace            # SQLite, in memory
-cargo run -p actix-sqlite         # example server on :8080
+## Extensibility
+
+Authr can be extended by implementing the `Plugin<P>` trait in `authr_core`. Here, `P` is the application's connection-pool type; `authr_core` imposes no database-driver trait on it, and plugins decide which pool operations they require.
+
+The trait is defined with `#[async_trait]`, so add the `async-trait` crate to your dependencies to implement it.
+
+```rust
+use std::error::Error;
+
+use async_trait::async_trait;
+use authr::core::{
+    Plugin, PluginContext,
+    pool::{AuthrDatabaseSchema, SchemaError},
+};
+
+struct AuditPlugin;
+
+#[async_trait]
+impl<P> Plugin<P> for AuditPlugin
+where
+    P: Send + Sync + 'static,
+{
+    fn identifier(&self) -> &'static str {
+        "audit"
+    }
+
+    fn register_schema(&self, schema: &mut AuthrDatabaseSchema) -> Result<(), SchemaError> {
+        // Optional: add or extend logical entities before any plugin initializes.
+        let _ = schema;
+        Ok(())
+    }
+
+    async fn initialize(
+        &self,
+        context: PluginContext<'_, P>,
+    ) -> Result<(), Box<dyn Error + Send + Sync>> {
+        // Inspect context.config, context.database, and register routes or
+        // middleware on context.router during this phase.
+        let _ = (&context.database, &context.router);
+        Ok(())
+    }
+}
 ```
 
-The minimum supported Rust version is 1.100 (edition 2024).
+Register it in the builder chain with `.plugin(AuditPlugin)` (after any plugin whose schema it extends).
 
-## Roadmap
+The plugin contract has three phases:
 
-Not implemented yet:
+- **`identifier`** returns a unique static identifier. Duplicate identifiers fail `Authr::build` with `AuthrError::DuplicatePlugin`.
+- **`register_schema`** contributes logical entities and fields to the shared `AuthrDatabaseSchema`. It runs for every plugin, in registration order, before any plugin initializes, and its changes are rolled back if it returns an error. It describes expected structure only; it must not run migrations or touch the database. Entity names and table names must be unique, as must logical field names and database columns within an entity.
+- **`initialize`** runs in registration order after schema registration. It receives `PluginContext` with the validated `AuthrConfig`, the shared `AuthrPool` (pool, derived secrets, schema registry, and extensions), and the mutable Uniroute `Router`. This is where the auth plugin runs migrations and registers endpoints and its plugin context.
 
-- Custom user fields without changing the built-in schema.
-- More built-in OAuth/OIDC providers beyond Google.
-- Adapters and examples for more web frameworks.
-- Rate-limit storage shared across instances and trusted-proxy support.
+Plugin errors are wrapped in `AuthrError::SchemaRegistration` or `AuthrError::PluginInitialization`. A failing plugin aborts initialization; the router is dropped.
 
 ## License
 

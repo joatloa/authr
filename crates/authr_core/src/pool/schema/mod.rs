@@ -1,3 +1,15 @@
+//! Logical database schema definitions shared across Authr plugins.
+//!
+//! [`AuthrDatabaseSchema`] is the registry of [`EntitySchema`] values built
+//! during schema registration. Each entity maps a logical name to a database
+//! table and contains [`FieldType`]-annotated [`FieldSchema`] values mapping
+//! logical field names to columns. Uniqueness is enforced for entity names,
+//! table names, logical field names within an entity, and column names within
+//! an entity.
+//!
+//! The model is storage-agnostic metadata. It does not generate SQL or run
+//! migrations; those remain owned by plugins and their database implementations.
+
 mod entity;
 mod error;
 mod field;

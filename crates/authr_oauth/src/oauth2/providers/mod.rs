@@ -6,7 +6,7 @@
 //! # Custom Providers
 //!
 //! Applications can integrate additional providers by implementing
-//! [`OAuthProvider`](crate::oauth2::OAuthProvider).
+//! [`OAuthProvider`].
 
 mod google;
 

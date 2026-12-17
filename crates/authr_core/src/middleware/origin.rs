@@ -1,18 +1,43 @@
+//! Middleware for resolving the public origin of the current request.
+//!
+//! [`request_origin`] derives an origin from the request's host and scheme and
+//! the configured [`BaseUrl`](crate::config::BaseUrl), stores it in request
+//! extensions as [`RequestOrigin`], and lets the request continue. Handlers
+//! and middleware can read it back with [`get_request_origin`], which avoids
+//! repeating host/scheme parsing and base-URL fallback logic.
+
 use uniroute::{HttpRequest, HttpResponse, Next, Payload, UnirouteError};
 
 use crate::AuthrConfig;
 
 /// The resolved origin of the current request.
 ///
-/// This value is attached to request extensions by the origin middleware
-/// and can be retrieved by downstream handlers.
+/// The contained string is the ASCII-serialized origin of the resolved URL
+/// (`scheme://host[:port]`), not the full URL. It is inserted into request
+/// extensions by [`request_origin`] and can be retrieved by downstream
+/// handlers or middleware with [`get_request_origin`].
 #[derive(Debug, Clone)]
-pub struct RequestOrigin(pub String);
+pub struct RequestOrigin(
+    /// ASCII-serialized `scheme://host[:port]` origin.
+    pub String,
+);
 
 /// Resolves the request origin and attaches it to the request.
 ///
-/// The resolved origin is shared with downstream middleware and handlers
-/// through request extensions.
+/// The middleware reads [`AuthrConfig`] from router application data. If the
+/// configuration is missing, it logs an error and returns an empty
+/// `500 Internal Server Error` response. Otherwise it resolves host and scheme
+/// through [`BaseUrl::resolve`](crate::config::BaseUrl::resolve) using the
+/// request's host and scheme:
+///
+/// - a fixed `BaseUrl::Link` always resolves to its configured URL;
+/// - a `BaseUrl::List` resolves to the request origin only when it matches an
+///   allowed host, and otherwise falls back to the configured fallback URL.
+///
+/// When resolution succeeds, the resulting origin is serialized and inserted
+/// into request extensions as [`RequestOrigin`] before calling `next`. If
+/// resolution fails, no extension is attached and the request still continues.
+/// Errors returned by downstream middleware or handlers propagate unchanged.
 #[tracing::instrument(target = "middleware::origin::request_origin", skip_all, err)]
 pub async fn request_origin(
     req: HttpRequest,
@@ -53,6 +78,11 @@ fn resolve_request_origin(req: &HttpRequest, authr_cfg: &AuthrConfig) -> Option<
 }
 
 /// Retrieves the origin resolved by the origin middleware.
+///
+/// Returns the ASCII-serialized origin inserted by [`request_origin`], or
+/// `None` if the middleware did not attach an extension (for example, because
+/// it was not executed for this request or the configured base URL could not
+/// be resolved).
 pub fn get_request_origin(req: &HttpRequest) -> Option<String> {
     req.extension::<RequestOrigin>().map(|origin| origin.0)
 }

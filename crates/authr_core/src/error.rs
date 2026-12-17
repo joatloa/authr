@@ -1,3 +1,9 @@
+//! Error type returned while building and initializing Authr.
+//!
+//! [`AuthrError`] covers configuration validation, missing required resources,
+//! duplicate plugin identifiers, schema registration failures, and plugin
+//! initialization failures. Plugin errors are preserved as the error source.
+
 use thiserror::Error;
 
 use crate::pool::SchemaError;

@@ -1,3 +1,11 @@
+//! Builder and initialization pipeline for an Authr router.
+//!
+//! [`Authr`] is a typestate-free builder: configuration, the shared pool,
+//! plugins, and rate-limit settings can be supplied in any order before
+//! [`Authr::build`] consumes the builder. The build step validates inputs,
+//! exposes shared values to plugins, registers the core security middleware,
+//! and returns a configured Uniroute router.
+
 use std::{collections::HashSet, sync::Arc};
 
 use uniroute::{HttpResponse, OpenApiConfig, Router, UnirouteError};
@@ -14,10 +22,18 @@ use crate::{
 /// Builder for configuring and initializing an Authr instance.
 ///
 /// `Authr` combines the global configuration, shared database connection pool,
-/// rate-limiting configuration and authentication plugins into a UniRoute
-/// router.
+/// rate-limiting configuration and plugins into a Uniroute router.
 ///
-/// Plugins contribute their database schema before initialization.
+/// All builder methods take and return `self`, and nothing is validated until
+/// [`build`](Self::build) is called. A completed build consumes the builder,
+/// registers application data and middleware on a new [`Router`], and runs
+/// every plugin's initialization hook. The router is returned to the caller;
+/// `authr_core` never binds a listener or starts a server.
+///
+/// The generic parameter `P` is the application's connection-pool type. This
+/// crate does not impose a database-driver trait on `P`; it is stored inside
+/// [`AuthrPool`] and passed to plugins, which decide what bounds and
+/// operations they require.
 pub struct Authr<P>
 where
     P: Send + Sync + 'static,
@@ -50,8 +66,9 @@ where
 
     /// Creates a new Authr builder.
     ///
-    /// Configuration and a shared database pool must be supplied before
-    /// calling [`build`](Self::build).
+    /// The builder starts without configuration, a shared pool, rate-limit
+    /// settings, or plugins. Configuration and a shared database pool must be
+    /// supplied before calling [`build`](Self::build).
     pub fn new() -> Self {
         Self::default()
     }
@@ -60,7 +77,10 @@ where
 
     /// Sets the global Authr configuration.
     ///
-    /// The configuration is validated during [`build`](Self::build).
+    /// Calling this method again replaces the previously supplied
+    /// configuration. The configuration is validated during
+    /// [`build`](Self::build). If no configuration is supplied, `build`
+    /// returns [`AuthrError::MissingResource`] with `"global configuration"`.
     #[must_use]
     pub fn config(mut self, config: AuthrConfig) -> Self {
         self.config = Some(config);
@@ -70,7 +90,12 @@ where
     /// Sets the shared database connection pool.
     ///
     /// Authr and its plugins share ownership of the supplied pool through
-    /// an `Arc`. The pool is wrapped in [`AuthrPool`] during initialization.
+    /// an `Arc`. The pool is wrapped in [`AuthrPool`] during initialization,
+    /// with cryptographic secrets derived from the configured global secret.
+    ///
+    /// Calling this method again replaces the previously supplied pool. If no
+    /// pool is supplied, [`build`](Self::build) returns
+    /// [`AuthrError::MissingResource`] with `"shared database"`.
     #[must_use]
     pub fn database(mut self, pool: Arc<P>) -> Self {
         self.pool = Some(pool);
@@ -80,7 +105,14 @@ where
     /// Registers a plugin to be initialized when Authr is built.
     ///
     /// Plugins are initialized in registration order. Their schemas are
-    /// registered before any plugin is initialized.
+    /// registered before any plugin is initialized, also in registration
+    /// order, so a plugin that extends another entity must be registered after
+    /// the plugin that provides that entity.
+    ///
+    /// Plugin identifiers must be unique within one Authr instance; a
+    /// duplicate is reported by [`build`](Self::build) as
+    /// [`AuthrError::DuplicatePlugin`]. The boxed plugin is retained by the
+    /// builder until `build` runs.
     #[must_use]
     pub fn plugin(mut self, plugin: impl Plugin<P> + 'static) -> Self {
         self.plugins.push(Box::new(plugin));
@@ -89,7 +121,8 @@ where
 
     /// Sets the rate-limiting configuration.
     ///
-    /// When omitted, [`RateLimitConfig::default`] is used. The supplied
+    /// When omitted, [`RateLimitConfig::default`] is used. Calling this method
+    /// again replaces the previously supplied configuration. The supplied
     /// configuration is validated during [`build`](Self::build).
     #[must_use]
     pub fn rate_limit(mut self, config: RateLimitConfig) -> Self {
@@ -100,10 +133,50 @@ where
     // ----- Build
 
     /// Validates the configuration, initializes shared resources and plugins,
-    /// and constructs the UniRoute router.
+    /// and constructs the Uniroute router.
     ///
-    /// Returns an error if required resources are missing, configuration is
-    /// invalid, plugin identifiers conflict, or plugin initialization fails.
+    /// # Initialization Sequence
+    ///
+    /// 1. Require and validate [`AuthrConfig`]. The optional
+    ///    [`RateLimitConfig`] defaults to [`RateLimitConfig::default`] and is
+    ///    validated next.
+    /// 2. Require the shared pool and wrap it in [`AuthrPool`], deriving the
+    ///    cryptographic secrets from `config.secret`.
+    /// 3. Check that every registered plugin has a unique identifier.
+    /// 4. Call [`Plugin::register_schema`] for each plugin in registration
+    ///    order. Each call receives a copy of the shared schema; its changes
+    ///    are committed only if the plugin succeeds.
+    /// 5. Construct the router with application data (the [`RateLimiter`],
+    ///    Argon2 instance, [`AuthrConfig`], and [`AuthrPool`]), the OpenAPI
+    ///    title set to `config.app_name`, the built-in middleware
+    ///    ([`csrf_protection`](crate::middleware::csrf_protection),
+    ///    [`rate_limit`](crate::middleware::rate_limit()),
+    ///    [`request_origin`](crate::middleware::request_origin)), and an error
+    ///    hook. Extractor errors become `400 Bad Request` responses with
+    ///    `{"error":"Invalid request"}`; other Uniroute pipeline errors are
+    ///    logged and become an empty `500 Internal Server Error` response.
+    /// 6. Call [`Plugin::initialize`] for each plugin in registration order
+    ///    with access to the configuration, the shared database wrapper, and
+    ///    the mutable router.
+    ///
+    /// # Errors
+    ///
+    /// Returns an [`AuthrError`] when:
+    ///
+    /// - the global configuration or rate-limit configuration is invalid
+    ///   ([`AuthrError::InvalidConfiguration`]);
+    /// - the configuration or pool was not supplied
+    ///   ([`AuthrError::MissingResource`]);
+    /// - two plugins report the same identifier
+    ///   ([`AuthrError::DuplicatePlugin`]);
+    /// - a plugin's schema registration fails
+    ///   ([`AuthrError::SchemaRegistration`]); or
+    /// - a plugin's initialization fails
+    ///   ([`AuthrError::PluginInitialization`]).
+    ///
+    /// A failure during initialization returns only the error; the partially
+    /// built router is dropped. Migrations or other external side effects
+    /// already performed by earlier plugins are not rolled back.
     pub async fn build(self) -> Result<Router, AuthrError> {
         // ----- Validate Configuration
         let config = self

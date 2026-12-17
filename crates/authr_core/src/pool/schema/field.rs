@@ -10,12 +10,19 @@ use serde_json::Value;
 /// and the corresponding application value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FieldType {
+    /// UTF-8 text.
     String,
+    /// Signed integral number.
     Integer,
+    /// Floating-point number.
     Float,
+    /// Boolean value.
     Boolean,
+    /// Date and time value.
     DateTime,
+    /// Structured JSON value.
     Json,
+    /// Raw byte sequence.
     Bytes,
 }
 
@@ -91,6 +98,11 @@ impl FieldSchema {
     }
 
     /// Sets the default applied by the application.
+    ///
+    /// This is the application-level fallback value, not a database column
+    /// default. Passing a value that is not assignable to the field's
+    /// [`FieldType`] is not checked here; consumers interpreting the schema
+    /// are responsible for compatible values.
     #[must_use]
     pub fn with_default_value(mut self, value: impl Into<Value>) -> Self {
         self.default_value = Some(value.into());
@@ -134,6 +146,9 @@ impl FieldSchema {
     }
 
     /// Returns the application default, if one is configured.
+    ///
+    /// `None` means the application defines no default; it is independent of
+    /// whether the field is [required](Self::is_required).
     pub fn default_value(&self) -> Option<&Value> {
         self.default_value.as_ref()
     }
