@@ -1,5 +1,5 @@
 [workspace]
-resolver = "2"
+resolver = "3"
 members = [
     "crates/authr",
     "crates/authr_core",
@@ -17,18 +17,16 @@ repository = "https://github.com/joatloa/authr"
 
 [workspace.dependencies]
 
-# Internal Crates
+# Internal crates
 authr_core = { path = "crates/authr_core", version = "0.1.0" }
 authr_oauth = { path = "crates/authr_oauth", version = "0.1.0" }
-# Database backends are selected through each crate's own features, so the
-# default `sqlite` backend must not be forced on every dependent.
 authr_plugins = { path = "crates/authr_plugins", version = "0.1.0", default-features = false }
 
-# Async Runtime
+# Async runtime and traits
 tokio = "1"
 async-trait = "0.1"
 
-# HTTP
+# HTTP and routing
 uniroute = "0.2.9"
 actix-web = "4"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
@@ -50,34 +48,34 @@ serde_json = "1"
 
 # Cryptography
 argon2 = "0.5"
+base64 = "0.22"
 chacha20poly1305 = "0.10"
-hmac = "0.13"
 hkdf = "0.13"
+hmac = "0.13"
 rand = "0.8"
 sha2 = "0.11.1"
-base64 = "0.22"
 
-# OAuth / OpenID Connect
+# OAuth 2.0 and OpenID Connect
 oauth2 = "5"
 openidconnect = "~4.0.1"
 
 # Identifiers
 uuid = { version = "1", features = ["v4", "serde"] }
 
-# API Documentation
+# API documentation
 utoipa = { version = "6", features = ["chrono", "uuid"] }
 
-# Date, Time & URLs
+# Date, time, and URLs
 chrono = { version = "0.4", features = ["serde"] }
 url = { version = "2.5", features = ["serde"] }
 
 # Validation
 email_address = "0.2.9"
 
-# Error Handling
+# Error handling
 thiserror = "2"
 
-# Logging & Diagnostics
+# Logging and diagnostics
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 

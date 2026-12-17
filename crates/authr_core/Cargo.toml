@@ -14,27 +14,35 @@ categories = ["authentication", "web-programming", "cryptography"]
 exclude = ["/tests/**"]
 
 [dependencies]
-# Async
+# Async runtime and traits
 async-trait = { workspace = true }
 tokio = { workspace = true, features = ["rt"] }
 
 # Cryptography
 argon2 = { workspace = true }
-rand = { workspace = true }
-hmac = { workspace = true }
-sha2 = { workspace = true }
-hkdf = { workspace = true }
-chacha20poly1305 = { workspace = true }
 base64 = { workspace = true }
+chacha20poly1305 = { workspace = true }
+hkdf = { workspace = true }
+hmac = { workspace = true }
+rand = { workspace = true }
+sha2 = { workspace = true }
 
-# HTTP
+# HTTP and routing
 uniroute = { workspace = true }
 
-# Utilities
-chrono = { workspace = true }
+# Serialization
 serde_json = { workspace = true }
+
+# Date and time
+chrono = { workspace = true }
+
+# Error handling
 thiserror = { workspace = true }
+
+# Logging and diagnostics
 tracing = { workspace = true }
+
+# URL handling
 url = { workspace = true }
 
 [package.metadata.workspaces]

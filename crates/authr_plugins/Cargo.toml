@@ -7,22 +7,21 @@ authors.workspace = true
 license.workspace = true
 repository.workspace = true
 documentation = "https://docs.rs/authr_plugins"
-description = "Authentication plugin for authr: email/password, social sign-in, sessions and account management on MySQL, PostgreSQL or SQLite."
+description = "Authentication plugin for Authr: email/password, social sign-in, sessions and account management on MySQL, PostgreSQL or SQLite."
 readme = "README.md"
 keywords = ["authentication", "auth", "sqlx", "session", "oauth"]
 categories = ["authentication", "web-programming", "database"]
-exclude = ["tests/**"]
+exclude = ["/tests/**"]
 
 [dependencies]
-
-# Internal Crates
+# Internal crates
 authr_core = { workspace = true }
 authr_oauth = { workspace = true }
 
-# Async
+# Async runtime and traits
 async-trait = { workspace = true }
 
-# HTTP
+# HTTP and routing
 uniroute = { workspace = true }
 
 # Database
@@ -36,47 +35,54 @@ serde_json = { workspace = true }
 argon2 = { workspace = true }
 rand = { workspace = true }
 
-# OAuth / Identifiers
+# OAuth and identifiers
 uuid = { workspace = true }
-url = { workspace = true }
 
-# Date & Time
+# Date and time
 chrono = { workspace = true }
 
 # Validation
 email_address = { workspace = true }
 
-# API Documentation
+# API documentation
 utoipa = { workspace = true }
 
-# Error Handling
+# Error handling
 thiserror = { workspace = true }
 
-# Logging & Diagnostics
+# Logging and diagnostics
 tracing = { workspace = true }
+
+# URL handling
+url = { workspace = true }
 
 # Macros
 paste = { workspace = true }
 
 [dev-dependencies]
-async-trait = { workspace = true }
+# HTTP testing
 mockito = { workspace = true }
 reqwest = { workspace = true }
+
+# Async testing
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+
+# Logging and diagnostics
 tracing-subscriber = { workspace = true }
 
 [features]
-# Pick the backend(s) you need. SQLite is the default.
+# SQLite is the default backend.
 default = ["sqlite"]
+
+# Database backends
 mysql = ["sqlx/mysql"]
 postgres = ["sqlx/postgres"]
 sqlite = ["sqlx/sqlite"]
 
-[package.metadata.workspaces]
-independent = true
-
-# ----- Auth plugin tests
-
+# Auth plugin integration tests
 [[test]]
 name = "auth_plugin"
 path = "tests/auth_plugin/mod.rs"
+
+[package.metadata.workspaces]
+independent = true

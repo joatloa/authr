@@ -13,15 +13,19 @@ keywords = ["authentication", "auth", "oauth", "sqlx", "session"]
 categories = ["authentication", "web-programming", "database"]
 
 [dependencies]
+# Internal crates
 authr_core = { workspace = true }
+authr_plugins = { workspace = true, default-features = false }
 authr_oauth = { workspace = true, optional = true }
-authr_plugins = { workspace = true }
 
 [features]
 # SQLite is the default backend. Disable default features to choose another.
 default = ["sqlite"]
-# Re-exports `authr_oauth` as `authr::oauth`.
+
+# Re-exports authr_oauth as authr::oauth.
 oauth = ["dep:authr_oauth"]
+
+# Database backends
 mysql = ["authr_plugins/mysql"]
 postgres = ["authr_plugins/postgres"]
 sqlite = ["authr_plugins/sqlite"]

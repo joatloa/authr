@@ -7,20 +7,22 @@ authors.workspace = true
 license.workspace = true
 repository.workspace = true
 documentation = "https://docs.rs/authr_oauth"
-description = "OAuth 2.0 and OpenID Connect clients and provider abstractions for authr."
+description = "OAuth 2.0 and OpenID Connect clients and provider abstractions for Authr."
 readme = "README.md"
 keywords = ["oauth2", "oidc", "openid-connect", "authentication", "pkce"]
 categories = ["authentication", "web-programming"]
 exclude = ["/tests/**"]
 
 [dependencies]
-# OAuth
+# OAuth 2.0 and OpenID Connect
 oauth2 = { workspace = true }
 openidconnect = { workspace = true }
-async-trait = { workspace = true }
 
 # HTTP
 reqwest = { workspace = true }
+
+# Async
+async-trait = { workspace = true }
 
 # Serialization
 serde = { workspace = true }
@@ -28,11 +30,14 @@ serde = { workspace = true }
 # Identifiers
 uuid = { workspace = true }
 
-# Utilities
+# Error handling
 thiserror = { workspace = true }
+
+# URL handling
 url = { workspace = true }
 
 [dev-dependencies]
+# Serialization for tests
 serde_json = { workspace = true }
 
 [package.metadata.workspaces]
