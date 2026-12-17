@@ -1,6 +1,6 @@
 use std::{error::Error, sync::Arc};
 
-use authr_core::{AuthrPool, crypto::create_argon2};
+use authr_core::{AuthrStore, crypto::create_argon2};
 use authr_plugins::{
     auth::{
         database::operations::AuthDatabaseOperations, handlers::password::CHANGE_PASSWORD_PATH,
@@ -21,7 +21,7 @@ use crate::{
     utils::{
         fixtures::{seed_session, seed_user},
         log::init_tracing,
-        pool::execute_sql,
+        store::execute_sql,
     },
 };
 
@@ -112,10 +112,10 @@ async fn change_password_stores_hashed_new_password() -> Result<(), Box<dyn Erro
         .auth_plugin()
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
     let token = sign_up(&router).await?.token.unwrap();
-    let user = pool.find_user_by_email(TEST_EMAIL).await?.unwrap();
+    let user = store.find_user_by_email(TEST_EMAIL).await?.unwrap();
 
     // ----- Execute
     let (status, _) = request_change_password(
@@ -131,7 +131,7 @@ async fn change_password_stores_hashed_new_password() -> Result<(), Box<dyn Erro
     assert_eq!(status, StatusCode::OK);
 
     // Database - Password hash
-    let account = pool
+    let account = store
         .find_account_by_provider("credential", &user.id.to_string())
         .await?
         .unwrap();
@@ -160,11 +160,11 @@ async fn change_password_does_not_revoke_sessions_by_default()
         .auth_plugin()
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
     let token = sign_up(&router).await?.token.unwrap();
-    let user = pool.find_user_by_email(TEST_EMAIL).await?.unwrap();
-    let other = seed_session(pool, &user).await;
+    let user = store.find_user_by_email(TEST_EMAIL).await?.unwrap();
+    let other = seed_session(store, &user).await;
 
     // ----- Execute
     let (status, _) = request_change_password(
@@ -180,8 +180,8 @@ async fn change_password_does_not_revoke_sessions_by_default()
     assert_eq!(status, StatusCode::OK);
 
     // Database - Sessions
-    assert!(pool.find_session_by_token(&token).await?.is_some());
-    assert!(pool.find_session_by_token(&other).await?.is_some());
+    assert!(store.find_session_by_token(&token).await?.is_some());
+    assert!(store.find_session_by_token(&other).await?.is_some());
 
     Ok(())
 }
@@ -196,11 +196,11 @@ async fn change_password_revokes_other_sessions_when_requested()
         .auth_plugin()
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
     let token = sign_up(&router).await?.token.unwrap();
-    let user = pool.find_user_by_email(TEST_EMAIL).await?.unwrap();
-    let other = seed_session(pool, &user).await;
+    let user = store.find_user_by_email(TEST_EMAIL).await?.unwrap();
+    let other = seed_session(store, &user).await;
 
     // ----- Execute
     let (status, _) = request_change_password(
@@ -216,8 +216,8 @@ async fn change_password_revokes_other_sessions_when_requested()
     assert_eq!(status, StatusCode::OK);
 
     // Database - Sessions
-    assert!(pool.find_session_by_token(&token).await?.is_some());
-    assert!(pool.find_session_by_token(&other).await?.is_none());
+    assert!(store.find_session_by_token(&token).await?.is_some());
+    assert!(store.find_session_by_token(&other).await?.is_none());
 
     Ok(())
 }
@@ -236,10 +236,10 @@ async fn change_password_rejects_disabled_email_password_auth()
         })
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
-    let user = seed_user(pool, TEST_EMAIL).await;
-    let token = seed_session(pool, &user).await;
+    let user = seed_user(store, TEST_EMAIL).await;
+    let token = seed_session(store, &user).await;
 
     // ----- Execute
     let (status, _) = request_change_password(
@@ -323,17 +323,17 @@ async fn change_password_rejects_missing_credential_account()
         .auth_plugin()
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
     let token = sign_up(&router).await?.token.unwrap();
-    let user = pool.find_user_by_email(TEST_EMAIL).await?.unwrap();
+    let user = store.find_user_by_email(TEST_EMAIL).await?.unwrap();
 
-    let account = pool
+    let account = store
         .find_account_by_provider("credential", &user.id.to_string())
         .await?
         .unwrap();
 
-    pool.delete_account_by_id(&account.id.to_string()).await?;
+    store.delete_account_by_id(&account.id.to_string()).await?;
 
     // ----- Execute
     let (status, _) = request_change_password(
@@ -361,18 +361,18 @@ async fn change_password_rejects_missing_existing_password_hash()
         .auth_plugin()
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
     let token = sign_up(&router).await?.token.unwrap();
-    let user = pool.find_user_by_email(TEST_EMAIL).await?.unwrap();
+    let user = store.find_user_by_email(TEST_EMAIL).await?.unwrap();
 
-    let mut account = pool
+    let mut account = store
         .find_account_by_provider("credential", &user.id.to_string())
         .await?
         .unwrap();
 
     account.password_hash = None;
-    pool.update_account(account).await?;
+    store.update_account(account).await?;
 
     // ----- Execute
     let (status, _) = request_change_password(
@@ -429,18 +429,18 @@ async fn change_password_returns_verification_operation_error()
         .auth_plugin()
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
     let token = sign_up(&router).await?.token.unwrap();
-    let user = pool.find_user_by_email(TEST_EMAIL).await?.unwrap();
+    let user = store.find_user_by_email(TEST_EMAIL).await?.unwrap();
 
-    let mut account = pool
+    let mut account = store
         .find_account_by_provider("credential", &user.id.to_string())
         .await?
         .unwrap();
 
     account.password_hash = Some("not-a-valid-argon2-hash".to_owned());
-    pool.update_account(account).await?;
+    store.update_account(account).await?;
 
     // ----- Execute
     let (status, _) = request_change_password(
@@ -470,12 +470,12 @@ async fn change_password_returns_error_when_account_update_returns_none()
         .auth_plugin()
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
     let token = sign_up(&router).await?.token.unwrap();
 
     execute_sql(
-        pool,
+        store,
         r#"CREATE TRIGGER remove_account_before_update BEFORE UPDATE ON "account" BEGIN DELETE FROM "account" WHERE id = OLD.id; SELECT RAISE(IGNORE); END"#,
     )
     .await?;
@@ -506,12 +506,12 @@ async fn change_password_propagates_account_update_database_errors()
         .auth_plugin()
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
     let token = sign_up(&router).await?.token.unwrap();
 
     execute_sql(
-        pool,
+        store,
         r#"CREATE TRIGGER block_account_update BEFORE UPDATE ON "account" BEGIN SELECT RAISE(ABORT, 'blocked'); END"#,
     )
     .await?;
@@ -542,15 +542,15 @@ async fn change_password_propagates_session_deletion_database_errors()
         .auth_plugin()
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
     let token = sign_up(&router).await?.token.unwrap();
-    let user = pool.find_user_by_email(TEST_EMAIL).await?.unwrap();
+    let user = store.find_user_by_email(TEST_EMAIL).await?.unwrap();
 
-    seed_session(pool, &user).await;
+    seed_session(store, &user).await;
 
     execute_sql(
-        pool,
+        store,
         r#"CREATE TRIGGER block_session_deletion BEFORE DELETE ON "session" BEGIN SELECT RAISE(ABORT, 'blocked'); END"#,
     )
     .await?;
@@ -581,11 +581,11 @@ async fn change_password_propagates_database_lookup_errors()
         .auth_plugin()
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
     let token = sign_up(&router).await?.token.unwrap();
 
-    execute_sql(pool, r#"DROP TABLE "account""#).await?;
+    execute_sql(store, r#"DROP TABLE "account""#).await?;
 
     // ----- Execute
     let (status, _) = request_change_password(

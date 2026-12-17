@@ -4,7 +4,7 @@ use std::sync::{
 };
 
 use authr_core::{
-    Authr, AuthrConfig, AuthrPool,
+    Authr, AuthrConfig, AuthrStore,
     crypto::{AuthrCrypto, AuthrCryptoConfig, AuthrCryptoError},
 };
 
@@ -152,8 +152,8 @@ mod default_implementations {
         assert!(debug.contains("[REDACTED]"));
         assert!(!debug.contains(SECRET));
 
-        let pool = AuthrPool::with_crypto(Arc::new(()), AuthrCrypto::from_secret(SECRET));
-        let pool_debug = format!("{pool:?}");
+        let store = AuthrStore::with_crypto(Arc::new(()), AuthrCrypto::from_secret(SECRET));
+        let pool_debug = format!("{store:?}");
 
         assert!(pool_debug.contains("[REDACTED]"));
         assert!(!pool_debug.contains(SECRET));
@@ -405,7 +405,7 @@ mod builder_integration {
     async fn configures_pairs_independently_and_uses_them_in_pool() {
         let router = Authr::<()>::new()
             .config(config())
-            .database(Arc::new(()))
+            .store(Arc::new(()))
             .crypto(AuthrCryptoConfig::new().password(
                 |password: String| async move { Ok(format!("custom-password:{password}")) },
                 |password: String, hash: String| async move {
@@ -416,33 +416,35 @@ mod builder_integration {
             .await
             .unwrap();
 
-        let pool = router.get_app_data::<AuthrPool<()>>().unwrap();
+        let store = router.get_app_data::<AuthrStore<()>>().unwrap();
         let default_crypto = AuthrCrypto::from_secret(SECRET);
 
-        let password_hash = pool.hash_password("secret".into()).await.unwrap();
+        let password_hash = store.hash_password("secret".into()).await.unwrap();
         assert_eq!(password_hash, "custom-password:secret");
         assert!(
-            pool.verify_password("secret".into(), password_hash)
+            store
+                .verify_password("secret".into(), password_hash)
                 .await
                 .unwrap()
         );
 
         // Unconfigured pairs keep their defaults.
         assert_eq!(
-            pool.crypto().hash_session_token("token").unwrap(),
+            store.crypto().hash_session_token("token").unwrap(),
             default_crypto.hash_session_token("token").unwrap()
         );
         assert_eq!(
-            pool.crypto()
+            store
+                .crypto()
                 .hash_verification_identifier("identifier")
                 .unwrap(),
             default_crypto
                 .hash_verification_identifier("identifier")
                 .unwrap()
         );
-        let encrypted = pool.encrypt("secret").unwrap();
+        let encrypted = store.encrypt("secret").unwrap();
         assert!(encrypted.starts_with("enc:v1:"));
-        assert_eq!(pool.decrypt(&encrypted).unwrap(), "secret");
+        assert_eq!(store.decrypt(&encrypted).unwrap(), "secret");
     }
 
     #[tokio::test]
@@ -452,7 +454,7 @@ mod builder_integration {
 
         let router = Authr::<()>::new()
             .config(config())
-            .database(Arc::new(()))
+            .store(Arc::new(()))
             .crypto(
                 AuthrCryptoConfig::new()
                     .password(
@@ -487,12 +489,13 @@ mod builder_integration {
             .await
             .unwrap();
 
-        let pool = router.get_app_data::<AuthrPool<()>>().unwrap();
+        let store = router.get_app_data::<AuthrStore<()>>().unwrap();
 
-        let password_hash = pool.hash_password("secret".into()).await.unwrap();
+        let password_hash = store.hash_password("secret".into()).await.unwrap();
         assert_eq!(password_hash, "new:secret");
         assert!(
-            pool.verify_password("secret".into(), "old:secret".into())
+            store
+                .verify_password("secret".into(), "old:secret".into())
                 .await
                 .unwrap()
                 == false
@@ -503,11 +506,11 @@ mod builder_integration {
             "the old verifier must not remain active after replacing the pair"
         );
 
-        let token_hash = pool.hash_session_token("token").unwrap();
+        let token_hash = store.hash_session_token("token").unwrap();
         assert_eq!(token_hash, "new-session:token");
-        assert!(pool.verify_session_token("token", &token_hash).unwrap());
+        assert!(store.verify_session_token("token", &token_hash).unwrap());
         assert!(
-            !pool
+            !store
                 .verify_session_token("token", "old-session:token")
                 .unwrap()
         );
@@ -552,11 +555,11 @@ mod cloning_and_sharing {
             );
 
         let clone = crypto.clone();
-        let pool = AuthrPool::with_crypto(Arc::new(()), crypto);
-        let pool_clone = pool.clone();
+        let store = AuthrStore::with_crypto(Arc::new(()), crypto);
+        let pool_clone = store.clone();
 
         assert_eq!(
-            pool.crypto().hash_verification_identifier("id").unwrap(),
+            store.crypto().hash_verification_identifier("id").unwrap(),
             "shared-verification:id"
         );
         assert_eq!(
@@ -575,7 +578,7 @@ mod cloning_and_sharing {
         assert_eq!(verify_calls.load(Ordering::SeqCst), 1);
 
         let hash = pool_clone.hash_session_token("token").unwrap();
-        assert_eq!(pool.hash_session_token("token").unwrap(), hash);
+        assert_eq!(store.hash_session_token("token").unwrap(), hash);
         assert!(pool_clone.verify_session_token("token", &hash).unwrap());
         assert_eq!(session_calls.load(Ordering::SeqCst), 2);
     }

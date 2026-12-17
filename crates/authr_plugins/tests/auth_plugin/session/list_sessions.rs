@@ -1,6 +1,6 @@
 use std::error::Error;
 
-use authr_core::AuthrPool;
+use authr_core::AuthrStore;
 use authr_plugins::{
     auth::{
         cookies::SESSION_COOKIE_NAME, database::operations::AuthDatabaseOperations,
@@ -22,7 +22,7 @@ use crate::{
     utils::{
         fixtures::{seed_session, seed_user},
         log::init_tracing,
-        pool::execute_sql,
+        store::execute_sql,
     },
 };
 
@@ -59,11 +59,11 @@ async fn list_sessions_returns_active_user_sessions() -> Result<(), Box<dyn Erro
         .auth_plugin()
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
-    let user = seed_user(pool, TEST_EMAIL).await;
-    let first_token = seed_session(pool, &user).await;
-    let second_token = seed_session(pool, &user).await;
+    let user = seed_user(store, TEST_EMAIL).await;
+    let first_token = seed_session(store, &user).await;
+    let second_token = seed_session(store, &user).await;
 
     // ----- Execute
     let (status, body) = request_list_sessions(&router, Some(&first_token)).await;
@@ -79,7 +79,7 @@ async fn list_sessions_returns_active_user_sessions() -> Result<(), Box<dyn Erro
     let sessions = body["sessions"].as_array().unwrap();
 
     for session_token in session_tokens {
-        let session = pool.find_session_by_token(session_token).await?.unwrap();
+        let session = store.find_session_by_token(session_token).await?.unwrap();
 
         assert!(
             sessions
@@ -100,15 +100,15 @@ async fn list_sessions_excludes_expired_sessions() -> Result<(), Box<dyn Error +
         .auth_plugin()
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
-    let user = seed_user(pool, TEST_EMAIL).await;
-    let token = seed_session(pool, &user).await;
+    let user = seed_user(store, TEST_EMAIL).await;
+    let token = seed_session(store, &user).await;
 
     let expired_session = Session::new(user.id, None, None);
     let expired_token = expired_session.token.clone();
 
-    let expired_session = pool
+    let expired_session = store
         .create_session(expired_session, Duration::seconds(-1))
         .await?;
 
@@ -129,7 +129,7 @@ async fn list_sessions_excludes_expired_sessions() -> Result<(), Box<dyn Error +
     );
 
     // Database - Expired session
-    assert!(pool.find_session_by_token(&expired_token).await?.is_some());
+    assert!(store.find_session_by_token(&expired_token).await?.is_some());
 
     Ok(())
 }
@@ -143,10 +143,10 @@ async fn list_sessions_returns_session_metadata() -> Result<(), Box<dyn Error + 
         .auth_plugin()
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
-    let user = seed_user(pool, TEST_EMAIL).await;
-    let token = seed_session(pool, &user).await;
+    let user = seed_user(store, TEST_EMAIL).await;
+    let token = seed_session(store, &user).await;
 
     let session = Session::new(
         user.id,
@@ -154,7 +154,7 @@ async fn list_sessions_returns_session_metadata() -> Result<(), Box<dyn Error + 
         Some("Authr test client".to_owned()),
     );
 
-    let session = pool.create_session(session, Duration::days(1)).await?;
+    let session = store.create_session(session, Duration::days(1)).await?;
 
     // ----- Execute
     let (status, body) = request_list_sessions(&router, Some(&token)).await;
@@ -194,12 +194,12 @@ async fn list_sessions_does_not_expose_session_tokens() -> Result<(), Box<dyn Er
         .auth_plugin()
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
-    let user = seed_user(pool, TEST_EMAIL).await;
-    let token = seed_session(pool, &user).await;
+    let user = seed_user(store, TEST_EMAIL).await;
+    let token = seed_session(store, &user).await;
 
-    let second_token = seed_session(pool, &user).await;
+    let second_token = seed_session(store, &user).await;
 
     // ----- Execute
     let (status, body) = request_list_sessions(&router, Some(&token)).await;
@@ -273,13 +273,13 @@ async fn list_sessions_rejects_expired_current_session() -> Result<(), Box<dyn E
         .auth_plugin()
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
-    let user = crate::utils::fixtures::seed_user(pool, TEST_EMAIL).await;
+    let user = crate::utils::fixtures::seed_user(store, TEST_EMAIL).await;
     let session = Session::new(user.id, None, None);
     let token = session.token.clone();
 
-    pool.create_session(session, Duration::seconds(-1)).await?;
+    store.create_session(session, Duration::seconds(-1)).await?;
 
     // ----- Execute
     let (status, _) = request_list_sessions(&router, Some(&token)).await;
@@ -290,7 +290,7 @@ async fn list_sessions_rejects_expired_current_session() -> Result<(), Box<dyn E
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 
     // Database - Expired session
-    assert!(pool.find_session_by_token(&token).await?.is_none());
+    assert!(store.find_session_by_token(&token).await?.is_none());
 
     Ok(())
 }
@@ -306,10 +306,10 @@ async fn list_sessions_rejects_stale_current_session() -> Result<(), Box<dyn Err
         })
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
-    let user = seed_user(pool, TEST_EMAIL).await;
-    let token = seed_session(pool, &user).await;
+    let user = seed_user(store, TEST_EMAIL).await;
+    let token = seed_session(store, &user).await;
 
     tokio::time::sleep(std::time::Duration::from_millis(10)).await;
 
@@ -336,13 +336,13 @@ async fn list_sessions_does_not_return_another_users_sessions()
         .auth_plugin()
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
-    let user = seed_user(pool, TEST_EMAIL).await;
-    let token = seed_session(pool, &user).await;
+    let user = seed_user(store, TEST_EMAIL).await;
+    let token = seed_session(store, &user).await;
 
-    let other_user = seed_user(pool, "other@example.com").await;
-    let other_token = seed_session(pool, &other_user).await;
+    let other_user = seed_user(store, "other@example.com").await;
+    let other_token = seed_session(store, &other_user).await;
 
     // ----- Execute
     let (status, body) = request_list_sessions(&router, Some(&token)).await;
@@ -354,7 +354,7 @@ async fn list_sessions_does_not_return_another_users_sessions()
     assert_eq!(body["sessions"].as_array().unwrap().len(), 1);
 
     // Database - Other user's session
-    assert!(pool.find_session_by_token(&other_token).await?.is_some());
+    assert!(store.find_session_by_token(&other_token).await?.is_some());
 
     Ok(())
 }
@@ -370,12 +370,12 @@ async fn list_sessions_propagates_database_errors() -> Result<(), Box<dyn Error 
         .auth_plugin()
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
-    let user = seed_user(pool, TEST_EMAIL).await;
-    let token = seed_session(pool, &user).await;
+    let user = seed_user(store, TEST_EMAIL).await;
+    let token = seed_session(store, &user).await;
 
-    execute_sql(pool, r#"DROP TABLE "session""#).await?;
+    execute_sql(store, r#"DROP TABLE "session""#).await?;
 
     // ----- Execute
     let (status, _) = request_list_sessions(&router, Some(&token)).await;

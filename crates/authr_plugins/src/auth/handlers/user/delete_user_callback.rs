@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use uniroute::{HttpRequest, HttpResponse, StatusCode, extract};
 use utoipa::ToSchema;
 
-use authr_core::{AuthrConfig, AuthrPool, middleware::get_request_origin};
+use authr_core::{AuthrConfig, AuthrStore, middleware::get_request_origin};
 
 use super::VERIFICATION_PREFIX_DELETE_USER;
 use crate::auth::{
@@ -98,14 +98,14 @@ impl_auth_error_response!(DeleteUserCallbackError);
 #[tracing::instrument(name = "delete_user_callback", skip_all, err)]
 pub async fn delete_user_callback<P>(
     req: HttpRequest,
-    store: extract::Data<AuthrPool<P>>,
+    store: extract::Data<AuthrStore<P>>,
     authr_cfg: extract::Data<AuthrConfig>,
     plugin_ctx: extract::Data<AuthPluginContext>,
     query: extract::Query<DeleteUserCallbackRequest>,
 ) -> Result<HttpResponse, DeleteUserCallbackError>
 where
     P: Send + Sync + 'static,
-    AuthrPool<P>: AuthDatabaseOperations,
+    AuthrStore<P>: AuthDatabaseOperations,
 {
     let query = query.into_inner();
 

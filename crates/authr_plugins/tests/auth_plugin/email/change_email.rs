@@ -1,6 +1,6 @@
 use std::{error::Error, sync::Arc};
 
-use authr_core::AuthrPool;
+use authr_core::AuthrStore;
 use authr_plugins::{
     auth::{
         cookies::SESSION_COOKIE_NAME,
@@ -74,10 +74,10 @@ async fn change_email_updates_unverified_user_without_verification()
         })
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
-    let user = seed_user(pool, TEST_EMAIL).await;
-    let token = seed_session(pool, &user).await;
+    let user = seed_user(store, TEST_EMAIL).await;
+    let token = seed_session(store, &user).await;
 
     // ----- Execute
     let (status, body) = request_change_email(
@@ -96,7 +96,7 @@ async fn change_email_updates_unverified_user_without_verification()
 
     // Database - User record
     assert_eq!(
-        pool.find_user_by_id(&user.id.to_string())
+        store.find_user_by_id(&user.id.to_string())
             .await?
             .unwrap()
             .email,
@@ -126,10 +126,10 @@ async fn change_email_sends_verification_after_immediate_update_when_available()
         })
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
-    let user = seed_user(pool, TEST_EMAIL).await;
-    let token = seed_session(pool, &user).await;
+    let user = seed_user(store, TEST_EMAIL).await;
+    let token = seed_session(store, &user).await;
 
     // ----- Execute
     let (status, _) =
@@ -146,7 +146,7 @@ async fn change_email_sends_verification_after_immediate_update_when_available()
 
     // Database - Verification record
     assert!(
-        pool.find_verification_by_identifier(&format!("{VERIFICATION_PREFIX_EMAIL}{}", sent.token))
+        store.find_verification_by_identifier(&format!("{VERIFICATION_PREFIX_EMAIL}{}", sent.token))
             .await?
             .is_some()
     );
@@ -170,10 +170,10 @@ async fn change_email_returns_updated_user_for_immediate_change()
         })
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
-    let user = seed_user(pool, TEST_EMAIL).await;
-    let token = seed_session(pool, &user).await;
+    let user = seed_user(store, TEST_EMAIL).await;
+    let token = seed_session(store, &user).await;
 
     // ----- Execute
     let (status, body) = request_change_email(
@@ -209,10 +209,10 @@ async fn change_email_sends_verification_to_new_address() -> Result<(), Box<dyn 
         })
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
-    let user = seed_user(pool, TEST_EMAIL).await;
-    let token = seed_session(pool, &user).await;
+    let user = seed_user(store, TEST_EMAIL).await;
+    let token = seed_session(store, &user).await;
 
     // ----- Execute
     let (status, body) =
@@ -247,10 +247,10 @@ async fn change_email_stores_email_change_verification_payload()
         })
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
-    let user = seed_user(pool, TEST_EMAIL).await;
-    let token = seed_session(pool, &user).await;
+    let user = seed_user(store, TEST_EMAIL).await;
+    let token = seed_session(store, &user).await;
 
     // ----- Execute
     request_change_email(&router, Some(&token), json!({"newEmail":"new@example.com"})).await;
@@ -259,7 +259,7 @@ async fn change_email_stores_email_change_verification_payload()
 
     // Database - Verification payload
     let sent = sender.sent().unwrap();
-    let verification = pool
+    let verification = store
         .find_verification_by_identifier(&format!("{VERIFICATION_PREFIX_EMAIL}{}", sent.token))
         .await?
         .unwrap();
@@ -291,12 +291,12 @@ async fn change_email_sends_confirmation_to_current_address_for_verified_user()
         })
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
-    let mut user = seed_user(pool, TEST_EMAIL).await;
+    let mut user = seed_user(store, TEST_EMAIL).await;
     user.email_verified = true;
-    let user = pool.update_user(user).await?.unwrap();
-    let token = seed_session(pool, &user).await;
+    let user = store.update_user(user).await?.unwrap();
+    let token = seed_session(store, &user).await;
 
     // ----- Execute
     let (status, _) =
@@ -333,12 +333,12 @@ async fn change_email_creates_confirmation_verification_for_verified_user()
         })
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
-    let mut user = seed_user(pool, TEST_EMAIL).await;
+    let mut user = seed_user(store, TEST_EMAIL).await;
     user.email_verified = true;
-    let user = pool.update_user(user).await?.unwrap();
-    let token = seed_session(pool, &user).await;
+    let user = store.update_user(user).await?.unwrap();
+    let token = seed_session(store, &user).await;
 
     // ----- Execute
     let _ =
@@ -348,7 +348,7 @@ async fn change_email_creates_confirmation_verification_for_verified_user()
 
     // Database - Verification payload
     let sent = change_sender.sent().unwrap();
-    let verification = pool
+    let verification = store
         .find_verification_by_identifier(&format!("{VERIFICATION_PREFIX_EMAIL}{}", sent.token))
         .await?
         .unwrap();
@@ -375,10 +375,10 @@ async fn change_email_returns_verification_sent_response()
         })
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
-    let user = seed_user(pool, TEST_EMAIL).await;
-    let token = seed_session(pool, &user).await;
+    let user = seed_user(store, TEST_EMAIL).await;
+    let token = seed_session(store, &user).await;
 
     // ----- Execute
     let (status, body) =
@@ -410,10 +410,10 @@ async fn change_email_removes_verification_when_delivery_fails()
         })
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
-    let user = seed_user(pool, TEST_EMAIL).await;
-    let token = seed_session(pool, &user).await;
+    let user = seed_user(store, TEST_EMAIL).await;
+    let token = seed_session(store, &user).await;
 
     // ----- Execute
     let (status, _) =
@@ -427,7 +427,7 @@ async fn change_email_removes_verification_when_delivery_fails()
     // Database - Verification record
     let sent = sender.sent().unwrap();
     assert!(
-        pool.find_verification_by_identifier(&format!("{VERIFICATION_PREFIX_EMAIL}{}", sent.token))
+        store.find_verification_by_identifier(&format!("{VERIFICATION_PREFIX_EMAIL}{}", sent.token))
             .await?
             .is_none()
     );
@@ -446,10 +446,10 @@ async fn change_email_rejects_disabled_feature() -> Result<(), Box<dyn Error + S
         .auth_plugin()
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
-    let user = seed_user(pool, TEST_EMAIL).await;
-    let token = seed_session(pool, &user).await;
+    let user = seed_user(store, TEST_EMAIL).await;
+    let token = seed_session(store, &user).await;
 
     // ----- Execute
     let (status, _) =
@@ -497,10 +497,10 @@ async fn change_email_rejects_invalid_new_email() -> Result<(), Box<dyn Error + 
         })
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
-    let user = seed_user(pool, TEST_EMAIL).await;
-    let token = seed_session(pool, &user).await;
+    let user = seed_user(store, TEST_EMAIL).await;
+    let token = seed_session(store, &user).await;
 
     // ----- Execute
     let (status, _) =
@@ -529,10 +529,10 @@ async fn change_email_rejects_unchanged_email() -> Result<(), Box<dyn Error + Se
         })
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
-    let user = seed_user(pool, TEST_EMAIL).await;
-    let token = seed_session(pool, &user).await;
+    let user = seed_user(store, TEST_EMAIL).await;
+    let token = seed_session(store, &user).await;
 
     // ----- Execute
     let (status, _) =
@@ -562,11 +562,11 @@ async fn change_email_returns_generic_success_when_new_email_already_exists()
         })
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
-    let user = seed_user(pool, TEST_EMAIL).await;
-    let _other = seed_user(pool, "taken@example.com").await;
-    let token = seed_session(pool, &user).await;
+    let user = seed_user(store, TEST_EMAIL).await;
+    let _other = seed_user(store, "taken@example.com").await;
+    let token = seed_session(store, &user).await;
 
     // ----- Execute
     let (status, body) = request_change_email(
@@ -600,10 +600,10 @@ async fn change_email_requires_verification_sender_for_unverified_user()
         })
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
-    let user = seed_user(pool, TEST_EMAIL).await;
-    let token = seed_session(pool, &user).await;
+    let user = seed_user(store, TEST_EMAIL).await;
+    let token = seed_session(store, &user).await;
 
     // ----- Execute
     let (status, _) =
@@ -630,12 +630,12 @@ async fn change_email_requires_sender_for_verified_user() -> Result<(), Box<dyn 
         })
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
-    let mut user = seed_user(pool, TEST_EMAIL).await;
+    let mut user = seed_user(store, TEST_EMAIL).await;
     user.email_verified = true;
-    let user = pool.update_user(user).await?.unwrap();
-    let token = seed_session(pool, &user).await;
+    let user = store.update_user(user).await?.unwrap();
+    let token = seed_session(store, &user).await;
 
     // ----- Execute
     let (status, _) =

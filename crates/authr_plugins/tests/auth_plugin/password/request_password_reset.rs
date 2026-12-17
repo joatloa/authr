@@ -1,6 +1,6 @@
 use std::{error::Error, sync::Arc};
 
-use authr_core::AuthrPool;
+use authr_core::AuthrStore;
 use authr_plugins::{
     auth::{
         database::operations::AuthDatabaseOperations,
@@ -56,9 +56,9 @@ async fn request_password_reset_creates_verification_and_sends_email()
         })
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
-    let user = seed_user(pool, TEST_EMAIL).await;
+    let user = seed_user(store, TEST_EMAIL).await;
 
     // ----- Execute
     let (status, body) =
@@ -75,7 +75,7 @@ async fn request_password_reset_creates_verification_and_sends_email()
     assert_eq!(sent.user.id, user.id);
 
     // Database - Verification record
-    let verification = pool
+    let verification = store
         .find_verification_by_identifier(&format!("reset-password:{}", sent.token))
         .await?
         .unwrap();
@@ -96,9 +96,9 @@ async fn request_password_reset_normalizes_email() -> Result<(), Box<dyn Error +
         })
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
-    let user = seed_user(pool, TEST_EMAIL).await;
+    let user = seed_user(store, TEST_EMAIL).await;
 
     // ----- Execute
     let (status, _) =
@@ -155,9 +155,9 @@ async fn request_password_reset_returns_generic_success_for_existing_email()
         })
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
-    seed_user(pool, TEST_EMAIL).await;
+    seed_user(store, TEST_EMAIL).await;
 
     // ----- Execute
     let (status, body) =
@@ -188,9 +188,9 @@ async fn request_password_reset_stores_verification_with_expiration()
         })
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
-    let user = seed_user(pool, TEST_EMAIL).await;
+    let user = seed_user(store, TEST_EMAIL).await;
 
     // ----- Execute
     request_request_password_reset(&router, json!({"email": TEST_EMAIL})).await;
@@ -199,7 +199,7 @@ async fn request_password_reset_stores_verification_with_expiration()
 
     // Database - Verification record
     let token = sender.sent().unwrap().token;
-    let verification = pool
+    let verification = store
         .find_verification_by_identifier(&format!("reset-password:{token}"))
         .await?
         .unwrap();
@@ -223,9 +223,9 @@ async fn request_password_reset_builds_reset_url() -> Result<(), Box<dyn Error +
         })
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
-    seed_user(pool, TEST_EMAIL).await;
+    seed_user(store, TEST_EMAIL).await;
 
     // ----- Execute
     request_request_password_reset(
@@ -257,9 +257,9 @@ async fn request_password_reset_removes_verification_when_delivery_fails()
         })
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
-    seed_user(pool, TEST_EMAIL).await;
+    seed_user(store, TEST_EMAIL).await;
 
     // ----- Execute
     let (status, _) = request_request_password_reset(&router, json!({"email": TEST_EMAIL})).await;
@@ -272,7 +272,7 @@ async fn request_password_reset_removes_verification_when_delivery_fails()
     // Database - Verification record
     let token = sender.sent().unwrap().token;
     assert!(
-        pool.find_verification_by_identifier(&format!("reset-password:{token}"))
+        store.find_verification_by_identifier(&format!("reset-password:{token}"))
             .await?
             .is_none()
     );
@@ -459,7 +459,7 @@ async fn request_password_reset_performs_dummy_verification_lookup()
         })
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
     // ----- Execute
     let (status, _) =
@@ -472,7 +472,7 @@ async fn request_password_reset_performs_dummy_verification_lookup()
 
     // Database - Dummy verification record
     assert!(
-        pool.find_verification_by_identifier("dummy-reset-password-token")
+        store.find_verification_by_identifier("dummy-reset-password-token")
             .await?
             .is_none()
     );

@@ -1,6 +1,6 @@
 use std::error::Error;
 
-use authr_core::AuthrPool;
+use authr_core::AuthrStore;
 use authr_oauth::SocialProviders;
 use authr_plugins::{
     auth::{
@@ -58,7 +58,7 @@ async fn sign_out_consumes_current_session() -> Result<(), Box<dyn Error + Send 
         .auth_plugin()
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
     let response = sign_up(&router).await?;
     let token = response.token.unwrap();
@@ -72,7 +72,7 @@ async fn sign_out_consumes_current_session() -> Result<(), Box<dyn Error + Send 
     assert_eq!(status, StatusCode::OK);
 
     // Database - Session record
-    assert!(pool.find_session_by_token(&token).await?.is_none());
+    assert!(store.find_session_by_token(&token).await?.is_none());
 
     Ok(())
 }
@@ -168,12 +168,12 @@ async fn sign_out_succeeds_when_session_consumption_fails()
         .auth_plugin()
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
     let response = sign_up(&router).await?;
     let token = response.token.unwrap();
 
-    pool.pool().close().await;
+    store.pool().close().await;
 
     // ----- Execute
     let (status, _, body) = request_sign_out(&router, Some(&token), json!({})).await;
@@ -285,11 +285,11 @@ async fn sign_out_does_not_create_provider_logout_url_without_session()
         })
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
     let user = User::new("Test User".to_owned(), TEST_EMAIL.to_owned(), false, None);
-    pool.create_user(user.clone()).await?;
-    seed_oidc_account(&pool, &user, "test-oidc").await?;
+    store.create_user(user.clone()).await?;
+    seed_oidc_account(&store, &user, "test-oidc").await?;
 
     // ----- Execute
     let (status, headers, body) = request_sign_out(&router, None, json!({})).await;
@@ -319,11 +319,11 @@ async fn sign_out_returns_provider_logout_url_without_redirect()
         })
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
     let response = sign_up(&router).await?;
-    let user = pool.find_user_by_email(TEST_EMAIL).await?.unwrap();
-    seed_oidc_account(&pool, &user, "test-oidc").await?;
+    let user = store.find_user_by_email(TEST_EMAIL).await?.unwrap();
+    seed_oidc_account(&store, &user, "test-oidc").await?;
 
     let token = response.token.unwrap();
 
@@ -356,11 +356,11 @@ async fn sign_out_redirects_to_provider_logout_url() -> Result<(), Box<dyn Error
         })
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
     let response = sign_up(&router).await?;
-    let user = pool.find_user_by_email(TEST_EMAIL).await?.unwrap();
-    seed_oidc_account(&pool, &user, "test-oidc").await?;
+    let user = store.find_user_by_email(TEST_EMAIL).await?.unwrap();
+    seed_oidc_account(&store, &user, "test-oidc").await?;
 
     let token = response.token.unwrap();
 
@@ -396,11 +396,11 @@ async fn sign_out_passes_state_to_provider_logout() -> Result<(), Box<dyn Error 
         })
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
     let response = sign_up(&router).await?;
-    let user = pool.find_user_by_email(TEST_EMAIL).await?.unwrap();
-    seed_oidc_account(&pool, &user, "test-oidc").await?;
+    let user = store.find_user_by_email(TEST_EMAIL).await?.unwrap();
+    seed_oidc_account(&store, &user, "test-oidc").await?;
 
     let token = response.token.unwrap();
 
@@ -470,11 +470,11 @@ async fn sign_out_returns_success_when_provider_logout_cannot_be_created()
         })
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
     let response = sign_up(&router).await?;
-    let user = pool.find_user_by_email(TEST_EMAIL).await?.unwrap();
-    seed_oidc_account(&pool, &user, "test-oidc").await?;
+    let user = store.find_user_by_email(TEST_EMAIL).await?.unwrap();
+    seed_oidc_account(&store, &user, "test-oidc").await?;
 
     let token = response.token.unwrap();
 

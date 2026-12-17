@@ -1,6 +1,6 @@
 use std::error::Error;
 
-use authr_core::AuthrPool;
+use authr_core::AuthrStore;
 use authr_oauth::SocialProviders;
 use authr_plugins::{
     auth::{database::operations::AuthDatabaseOperations, handlers::auth::SIGN_IN_SOCIAL_PATH},
@@ -130,7 +130,7 @@ async fn sign_in_social_stores_oauth_transaction() -> Result<(), Box<dyn Error +
         })
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
     // ----- Execute
     let (_, _, body) = request_sign_in_social(
@@ -149,7 +149,7 @@ async fn sign_in_social_stores_oauth_transaction() -> Result<(), Box<dyn Error +
         .unwrap()
         .1
         .into_owned();
-    let transaction = pool
+    let transaction = store
         .find_verification_by_identifier(&format!("oauth:{state}"))
         .await?
         .expect("OAuth transaction should be persisted");

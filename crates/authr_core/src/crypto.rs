@@ -35,7 +35,7 @@
 //!         secret: "replace-with-at-least-32-random-bytes".into(),
 //!         trusted_origins: Default::default(),
 //!     })
-//!     .database(pool)
+//!     .store(pool)
 //!     .crypto(
 //!         AuthrCryptoConfig::new()
 //!             .password(

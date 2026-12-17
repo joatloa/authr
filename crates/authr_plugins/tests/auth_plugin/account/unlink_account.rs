@@ -1,6 +1,6 @@
 use std::error::Error;
 
-use authr_core::AuthrPool;
+use authr_core::AuthrStore;
 use authr_plugins::{
     auth::{
         database::operations::AuthDatabaseOperations, handlers::account::UNLINK_ACCOUNT_PATH,
@@ -59,8 +59,8 @@ async fn unlink_account_deletes_owned_account() -> Result<(), Box<dyn Error + Se
     let response = sign_up(&router).await?;
     let token = response.token.unwrap();
 
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
-    let user = pool.find_user_by_email(TEST_EMAIL).await?.unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
+    let user = store.find_user_by_email(TEST_EMAIL).await?.unwrap();
     let account = Account::new_social(
         user.id,
         "test".to_owned(),
@@ -73,7 +73,7 @@ async fn unlink_account_deletes_owned_account() -> Result<(), Box<dyn Error + Se
         None,
     );
     let account_id = account.id.to_string();
-    pool.create_account(account).await?;
+    store.create_account(account).await?;
 
     // ----- Execute
     let (status, body) =
@@ -86,7 +86,7 @@ async fn unlink_account_deletes_owned_account() -> Result<(), Box<dyn Error + Se
     assert_eq!(body["success"], true);
 
     // Database - Account record
-    assert!(pool.find_account_by_id(&account_id).await?.is_none());
+    assert!(store.find_account_by_id(&account_id).await?.is_none());
 
     Ok(())
 }
@@ -100,14 +100,14 @@ async fn unlink_account_returns_success_when_deleted() -> Result<(), Box<dyn Err
         .auth_plugin()
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
-    let user = seed_user(pool, TEST_EMAIL).await;
-    let token = seed_session(pool, &user).await;
-    let account = seed_social_account(pool, &user, "test", "provider-user").await;
+    let user = seed_user(store, TEST_EMAIL).await;
+    let token = seed_session(store, &user).await;
+    let account = seed_social_account(store, &user, "test", "provider-user").await;
 
     // This will be the last account after deletion
-    seed_social_account(pool, &user, "test", "another-provider-user").await;
+    seed_social_account(store, &user, "test", "another-provider-user").await;
 
     // ----- Execute
     let (status, body) =
@@ -159,10 +159,10 @@ async fn unlink_account_rejects_account_owned_by_another_user()
     let response = sign_up(&router).await?;
     let token = response.token.unwrap();
 
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
-    let other_user = seed_user(pool, "other@example.com").await;
-    let other_account = seed_social_account(pool, &other_user, "test", "provider-user").await;
+    let other_user = seed_user(store, "other@example.com").await;
+    let other_account = seed_social_account(store, &other_user, "test", "provider-user").await;
 
     // ----- Execute
     let (status, _) =
@@ -175,7 +175,7 @@ async fn unlink_account_rejects_account_owned_by_another_user()
 
     // Database - Account record
     assert!(
-        pool.find_account_by_id(&other_account.id.to_string())
+        store.find_account_by_id(&other_account.id.to_string())
             .await?
             .is_some()
     );
@@ -198,12 +198,12 @@ async fn unlink_account_rejects_unlinking_last_account_by_default()
     let response = sign_up(&router).await?;
     let token = response.token.unwrap();
 
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
-    let user = pool
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
+    let user = store
         .find_user_by_email(crate::common::TEST_EMAIL)
         .await?
         .unwrap();
-    let account = pool
+    let account = store
         .find_accounts_by_user_id(&user.id.to_string())
         .await?
         .pop()
@@ -224,7 +224,7 @@ async fn unlink_account_rejects_unlinking_last_account_by_default()
 
     // Database - Account record
     assert!(
-        pool.find_account_by_id(&account.id.to_string())
+        store.find_account_by_id(&account.id.to_string())
             .await?
             .is_some()
     );
@@ -247,12 +247,12 @@ async fn unlink_account_allows_unlinking_last_account_when_configured()
     let response = sign_up(&router).await?;
     let token = response.token.unwrap();
 
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
-    let user = pool
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
+    let user = store
         .find_user_by_email(crate::common::TEST_EMAIL)
         .await?
         .unwrap();
-    let account = pool
+    let account = store
         .find_accounts_by_user_id(&user.id.to_string())
         .await?
         .pop()
@@ -271,7 +271,7 @@ async fn unlink_account_allows_unlinking_last_account_when_configured()
 
     // Database - Account record
     assert!(
-        pool.find_account_by_id(&account.id.to_string())
+        store.find_account_by_id(&account.id.to_string())
             .await?
             .is_none()
     );
@@ -292,8 +292,8 @@ async fn unlink_account_allows_unlinking_when_multiple_accounts_exist()
     let response = sign_up(&router).await?;
     let token = response.token.unwrap();
 
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
-    let user = pool
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
+    let user = store
         .find_user_by_email(crate::common::TEST_EMAIL)
         .await?
         .unwrap();
@@ -309,9 +309,9 @@ async fn unlink_account_allows_unlinking_when_multiple_accounts_exist()
         None,
     );
     let account_id = account.id.to_string();
-    pool.create_account(account).await?;
+    store.create_account(account).await?;
     assert_eq!(
-        pool.find_accounts_by_user_id(&user.id.to_string())
+        store.find_accounts_by_user_id(&user.id.to_string())
             .await?
             .len(),
         2
@@ -329,7 +329,7 @@ async fn unlink_account_allows_unlinking_when_multiple_accounts_exist()
 
     // Database - Account record
     assert_eq!(
-        pool.find_accounts_by_user_id(&user.id.to_string())
+        store.find_accounts_by_user_id(&user.id.to_string())
             .await?
             .len(),
         1

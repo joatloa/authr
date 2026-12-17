@@ -1,6 +1,6 @@
 use std::error::Error;
 
-use authr_core::AuthrPool;
+use authr_core::AuthrStore;
 use authr_oauth::{OAuthTransaction, SocialProviders};
 use authr_plugins::{
     auth::{
@@ -308,10 +308,10 @@ async fn link_social_stores_link_transaction() -> Result<(), Box<dyn Error + Sen
         })
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
-    let user = seed_user(pool, TEST_EMAIL).await;
-    let token = seed_session(pool, &user).await;
+    let user = seed_user(store, TEST_EMAIL).await;
+    let token = seed_session(store, &user).await;
 
     // ----- Execute
     let (_, _, body) = request_link_social(
@@ -332,7 +332,7 @@ async fn link_social_stores_link_transaction() -> Result<(), Box<dyn Error + Sen
         .unwrap()
         .1
         .into_owned();
-    let verification = pool
+    let verification = store
         .find_verification_by_identifier(&format!("{VERIFICATION_PREFIX_ACCOUNT_LINKING}{state}"))
         .await?
         .unwrap();

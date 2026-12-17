@@ -1,6 +1,6 @@
 use std::{error::Error, sync::Arc};
 
-use authr_core::AuthrPool;
+use authr_core::AuthrStore;
 use authr_plugins::{
     auth::{
         database::operations::AuthDatabaseOperations, handlers::auth::SIGN_IN_EMAIL_PATH,
@@ -343,10 +343,10 @@ async fn sign_in_email_returns_invalid_credentials_without_credential_account()
         .auth_plugin()
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
     // User without a credential account
-    pool.create_user(User::new(
+    store.create_user(User::new(
         TEST_NAME.to_owned(),
         TEST_EMAIL.to_owned(),
         true,
@@ -380,10 +380,10 @@ async fn sign_in_email_returns_invalid_credentials_without_password_hash()
         .auth_plugin()
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
     // User with a credential account but no password hash
-    let user = pool
+    let user = store
         .create_user(User::new(
             TEST_NAME.to_owned(),
             TEST_EMAIL.to_owned(),
@@ -391,17 +391,17 @@ async fn sign_in_email_returns_invalid_credentials_without_password_hash()
             None,
         ))
         .await?;
-    pool.create_account(authr_plugins::auth::types::Account::new_credential(
+    store.create_account(authr_plugins::auth::types::Account::new_credential(
         user.id,
         String::new(),
     ))
     .await?;
-    let mut account = pool
+    let mut account = store
         .find_account_by_provider("credential", &user.id.to_string())
         .await?
         .unwrap();
     account.password_hash = None;
-    pool.update_account(account).await?;
+    store.update_account(account).await?;
 
     // ----- Execute
     let (status, _, body) = request_sign_in_email(
@@ -429,10 +429,10 @@ async fn sign_in_email_returns_password_verification_error()
         .auth_plugin()
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
     // Credential account with an invalid password hash
-    pool.create_user_with_credential(
+    store.create_user_with_credential(
         User::new(TEST_NAME.to_owned(), TEST_EMAIL.to_owned(), true, None),
         "not-a-valid-argon2-hash".to_owned(),
     )
@@ -518,7 +518,7 @@ async fn sign_in_email_does_not_create_session_for_unverified_user()
         })
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
     request_sign_up_email(
         &router,
@@ -539,9 +539,9 @@ async fn sign_in_email_does_not_create_session_for_unverified_user()
     assert_eq!(status, StatusCode::FORBIDDEN);
 
     // Database - Session records
-    let user = pool.find_user_by_email(TEST_EMAIL).await?.unwrap();
+    let user = store.find_user_by_email(TEST_EMAIL).await?.unwrap();
     assert!(
-        pool.find_sessions_by_user_id(&user.id.to_string())
+        store.find_sessions_by_user_id(&user.id.to_string())
             .await?
             .is_empty()
     );
@@ -561,7 +561,7 @@ async fn sign_in_email_uses_requested_session_lifetime() -> Result<(), Box<dyn E
         })
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
     request_sign_up_email(
         &router,
@@ -583,7 +583,7 @@ async fn sign_in_email_uses_requested_session_lifetime() -> Result<(), Box<dyn E
 
     // Session lifetime
     let token = body["token"].as_str().unwrap();
-    let session = pool.find_session_by_token(token).await?.unwrap();
+    let session = store.find_session_by_token(token).await?.unwrap();
     let remaining = session.expires_at - Utc::now();
     assert!(remaining <= chrono::Duration::days(1));
     assert!(remaining > chrono::Duration::hours(23));
@@ -608,7 +608,7 @@ async fn sign_in_email_creates_session_for_verified_user()
         })
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
     request_sign_up_email(
         &router,
@@ -616,9 +616,9 @@ async fn sign_in_email_creates_session_for_verified_user()
     )
     .await;
 
-    let mut user = pool.find_user_by_email(TEST_EMAIL).await?.unwrap();
+    let mut user = store.find_user_by_email(TEST_EMAIL).await?.unwrap();
     user.email_verified = true;
-    pool.update_user(user.clone()).await?;
+    store.update_user(user.clone()).await?;
 
     // ----- Execute
     let (status, _, body) = request_sign_in_email(
@@ -637,7 +637,7 @@ async fn sign_in_email_creates_session_for_verified_user()
 
     // Database - Session records
     assert_eq!(
-        pool.find_sessions_by_user_id(&user.id.to_string())
+        store.find_sessions_by_user_id(&user.id.to_string())
             .await?
             .len(),
         1
@@ -664,7 +664,7 @@ async fn sign_in_email_creates_session_when_verification_not_required()
         .build()
         .await?;
 
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
     request_sign_up_email(
         &router,
@@ -672,8 +672,8 @@ async fn sign_in_email_creates_session_when_verification_not_required()
     )
     .await;
 
-    let user = pool.find_user_by_email(TEST_EMAIL).await?.unwrap();
-    let sessions_before = pool
+    let user = store.find_user_by_email(TEST_EMAIL).await?.unwrap();
+    let sessions_before = store
         .find_sessions_by_user_id(&user.id.to_string())
         .await?
         .len();
@@ -696,11 +696,11 @@ async fn sign_in_email_creates_session_when_verification_not_required()
         .expect("response should contain token");
 
     // Database - Session records
-    let sessions = pool.find_sessions_by_user_id(&user.id.to_string()).await?;
+    let sessions = store.find_sessions_by_user_id(&user.id.to_string()).await?;
 
     assert_eq!(sessions.len(), sessions_before + 1);
 
-    let session = pool
+    let session = store
         .find_session_by_token(token)
         .await?
         .expect("newly created session should be stored");
@@ -719,7 +719,7 @@ async fn sign_in_email_records_request_metadata() -> Result<(), Box<dyn Error + 
         .auth_plugin()
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
     request_sign_up_email(
         &router,
@@ -743,7 +743,7 @@ async fn sign_in_email_records_request_metadata() -> Result<(), Box<dyn Error + 
     // ----- Verify
 
     // Database - Session metadata
-    let session = pool.find_session_by_token(token).await?.unwrap();
+    let session = store.find_session_by_token(token).await?.unwrap();
     assert_eq!(session.user_agent.as_deref(), Some("Authr Sign-In Test"));
 
     Ok(())
@@ -760,7 +760,7 @@ async fn sign_in_email_uses_remember_me_default() -> Result<(), Box<dyn Error + 
         })
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
     request_sign_up_email(
         &router,
@@ -782,7 +782,7 @@ async fn sign_in_email_uses_remember_me_default() -> Result<(), Box<dyn Error + 
 
     // Session lifetime
     let token = body["token"].as_str().unwrap();
-    let session = pool.find_session_by_token(token).await?.unwrap();
+    let session = store.find_session_by_token(token).await?.unwrap();
     let remaining = session.expires_at - Utc::now();
     assert!(remaining > chrono::Duration::days(1));
     assert!(remaining <= chrono::Duration::days(10));
@@ -902,7 +902,7 @@ async fn sign_in_email_removes_verification_when_delivery_fails()
         .build()
         .await?;
 
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
     request_sign_up_email(
         &router,
@@ -929,7 +929,7 @@ async fn sign_in_email_removes_verification_when_delivery_fails()
 
     // Database - Verification record
     assert!(
-        pool.find_verification_by_identifier(&format!("email-verification:{}", sent.token))
+        store.find_verification_by_identifier(&format!("email-verification:{}", sent.token))
             .await?
             .is_none()
     );
@@ -993,7 +993,7 @@ async fn sign_in_email_propagates_database_errors() -> Result<(), Box<dyn Error 
         .auth_plugin()
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
     request_sign_up_email(
         &router,
@@ -1001,7 +1001,7 @@ async fn sign_in_email_propagates_database_errors() -> Result<(), Box<dyn Error 
     )
     .await;
 
-    pool.pool().close().await;
+    store.pool().close().await;
 
     // ----- Execute
     let (status, _, body) = request_sign_in_email(

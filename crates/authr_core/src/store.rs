@@ -1,9 +1,9 @@
 //! Shared state and schema types passed between Authr and its plugins.
 //!
-//! [`AuthrPool`] wraps a connection pool together with the shared
+//! [`AuthrStore`] wraps a connection pool together with the shared
 //! [`AuthrCrypto`] provider, a lock-protected
 //! [`AuthrDatabaseSchema`], and a generic extension map. Cloning an
-//! `AuthrPool` shares the pool, schema, extensions, and configured
+//! `AuthrStore` shares the pool, schema, extensions, and configured
 //! cryptographic closures, so plugins and middleware see the same state.
 //!
 //! The nested [`schema`] module defines the logical entity and field model
@@ -22,10 +22,10 @@ use crate::crypto::{AuthrCrypto, AuthrCryptoError};
 pub mod schema;
 pub use schema::{AuthrDatabaseSchema, EntitySchema, FieldSchema, FieldType, SchemaError};
 
-/// Shared connection pool, cryptographic provider, schema registry and plugin
+/// Shared store containing the connection pool, cryptographic provider, schema registry and plugin
 /// extensions.
 ///
-/// The pool wrapper provides shared access to the connection pool and
+/// The store provides shared access to the connection pool and
 /// resources used by Authr and its plugins.
 ///
 /// Clones share the same pool, cryptographic closures, schema, and
@@ -33,14 +33,14 @@ pub use schema::{AuthrDatabaseSchema, EntitySchema, FieldSchema, FieldType, Sche
 /// can read and update them from different tasks. `Debug` output includes only
 /// the redacted cryptography and deliberately omits the pool, schema, and
 /// extensions.
-pub struct AuthrPool<P> {
+pub struct AuthrStore<P> {
     pool: Arc<P>,
     crypto: AuthrCrypto,
     extensions: Arc<RwLock<Extensions>>,
     schema: Arc<RwLock<AuthrDatabaseSchema>>,
 }
 
-impl<P> Clone for AuthrPool<P> {
+impl<P> Clone for AuthrStore<P> {
     /// Clones the shared handles without cloning the underlying pool or state.
     fn clone(&self) -> Self {
         Self {
@@ -52,17 +52,17 @@ impl<P> Clone for AuthrPool<P> {
     }
 }
 
-impl<P> fmt::Debug for AuthrPool<P> {
+impl<P> fmt::Debug for AuthrStore<P> {
     /// Formats a summary without exposing the pool, schema, or extensions.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
-            .debug_struct("AuthrPool")
+            .debug_struct("AuthrStore")
             .field("crypto", &self.crypto)
             .finish_non_exhaustive()
     }
 }
 
-impl<P> AuthrPool<P> {
+impl<P> AuthrStore<P> {
     // ----- Construction
 
     /// Wraps a shared connection pool and creates a default cryptographic

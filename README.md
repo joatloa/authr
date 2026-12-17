@@ -65,7 +65,7 @@ Authr is split into a facade, a core infrastructure crate, an authentication plu
 | Crate | Responsibility |
 | --- | --- |
 | [`authr`](crates/authr/README.md) | Facade. Re-exports the other crates and selects the database backend through Cargo features (`sqlite` by default; `postgres`, `mysql`; optional `oauth`). |
-| [`authr_core`](crates/authr_core/README.md) | The `Authr<P>` builder, global configuration, `Plugin<P>` trait, `AuthrPool<P>`, schema registry, cryptographic helpers, CSRF/origin middleware, and rate limiting. |
+| [`authr_core`](crates/authr_core/README.md) | The `Authr<P>` builder, global configuration, `Plugin<P>` trait, `AuthrStore<P>`, schema registry, cryptographic helpers, CSRF/origin middleware, and rate limiting. |
 | [`authr_plugins`](crates/authr_plugins/README.md) | The `auth` plugin: route handlers, session and account logic, SQLx persistence, schema contributions, and migrations. |
 | [`authr_oauth`](crates/authr_oauth/README.md) | OAuth 2.0 and OpenID Connect clients, PKCE, provider abstractions, and the built-in Google provider. Also usable on its own. |
 
@@ -128,7 +128,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
             trusted_origins: ["http://localhost:3000"].into_iter().collect(),
         })
         .rate_limit(RateLimitConfig::default())
-        .database(Arc::new(pool))
+        .store(Arc::new(pool))
         .plugin(AuthPlugin::new(AuthPluginConfig::default()))
         .build()
         .await?;
@@ -176,7 +176,7 @@ use authr::core::{
 
 let router = Authr::new()
     .config(config)
-    .database(pool)
+    .store(pool)
     .crypto(
         AuthrCryptoConfig::new()
             // Password hashing and verification (async).
@@ -223,7 +223,7 @@ The formats above are illustrative—use a real cryptographic implementation. An
 - **Stored password hashes:** existing Argon2id hashes remain verifiable while the default password pair is used. Switching to a custom hasher does not rewrite stored hashes; configure a verifier that accepts old and new formats (or migrate records). The custom hasher's output must be accepted by its paired verifier.
 - **Stored encrypted values:** existing `enc:v1:` ciphertexts (OAuth tokens and verification values) remain decryptable while the same application secret and default encryption pair are used. Changing the encryptor or secret affects stored data; a custom decryptor must understand existing records or they must be migrated. The custom encryptor's output must be accepted by its paired decryptor.
 - **Stored token and identifier hashes:** changing the hasher or application secret invalidates existing stored session tokens and verification identifiers. A custom verifier must accept the stored hash format or those records must be migrated; the hasher must be deterministic and match its verifier.
-- **Key handling:** `AuthrCrypto` derives separate session-token, verification-identifier, and encryption subkeys from the application secret with HKDF-SHA256 for the default pairs, and `AuthrPool::crypto()` exposes the active provider. Keep the application secret private and stable.
+- **Key handling:** `AuthrCrypto` derives separate session-token, verification-identifier, and encryption subkeys from the application secret with HKDF-SHA256 for the default pairs, and `AuthrStore::crypto()` exposes the active provider. Keep the application secret private and stable.
 
 See the `authr_core::crypto` documentation for the complete API and error semantics.
 
@@ -333,7 +333,7 @@ use std::error::Error;
 use async_trait::async_trait;
 use authr::core::{
     Plugin, PluginContext,
-    pool::{AuthrDatabaseSchema, SchemaError},
+    store::{AuthrDatabaseSchema, SchemaError},
 };
 
 struct AuditPlugin;
@@ -357,9 +357,9 @@ where
         &self,
         context: PluginContext<'_, P>,
     ) -> Result<(), Box<dyn Error + Send + Sync>> {
-        // Inspect context.config, context.database, and register routes or
+        // Inspect context.config, context.store, and register routes or
         // middleware on context.router during this phase.
-        let _ = (&context.database, &context.router);
+        let _ = (&context.store, &context.router);
         Ok(())
     }
 }
@@ -371,7 +371,7 @@ The plugin contract has three phases:
 
 - **`identifier`** returns a unique static identifier. Duplicate identifiers fail `Authr::build` with `AuthrError::DuplicatePlugin`.
 - **`register_schema`** contributes logical entities and fields to the shared `AuthrDatabaseSchema`. It runs for every plugin, in registration order, before any plugin initializes, and its changes are rolled back if it returns an error. It describes expected structure only; it must not run migrations or touch the database. Entity names and table names must be unique, as must logical field names and database columns within an entity.
-- **`initialize`** runs in registration order after schema registration. It receives `PluginContext` with the validated `AuthrConfig`, the shared `AuthrPool` (pool, cryptographic provider, schema registry, and extensions), and the mutable Uniroute `Router`. This is where the auth plugin runs migrations and registers endpoints and its plugin context.
+- **`initialize`** runs in registration order after schema registration. It receives `PluginContext` with the validated `AuthrConfig`, the shared `AuthrStore` (connection pool, cryptographic provider, schema registry, and extensions), and the mutable Uniroute `Router`. This is where the auth plugin runs migrations and registers endpoints and its plugin context.
 
 Plugin errors are wrapped in `AuthrError::SchemaRegistration` or `AuthrError::PluginInitialization`. A failing plugin aborts initialization; the router is dropped.
 

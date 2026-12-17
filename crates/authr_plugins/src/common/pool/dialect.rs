@@ -1,6 +1,6 @@
 use chrono::{DateTime, NaiveDateTime, Utc};
 
-use authr_core::pool::{FieldSchema, FieldType};
+use authr_core::store::{FieldSchema, FieldType};
 use serde_json::Value;
 
 use crate::{

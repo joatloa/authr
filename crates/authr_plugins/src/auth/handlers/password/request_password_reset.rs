@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use uniroute::{HttpRequest, HttpResponse, StatusCode, extract};
 
 use authr_core::{
-    AuthrConfig, AuthrPool, crypto::generate_random_token, middleware::get_request_origin,
+    AuthrConfig, AuthrStore, crypto::generate_random_token, middleware::get_request_origin,
 };
 use utoipa::ToSchema;
 
@@ -89,14 +89,14 @@ impl_auth_error_response!(RequestPasswordResetError);
 #[tracing::instrument(name = "request_password_reset", skip_all, err)]
 pub async fn request_password_reset<P>(
     req: HttpRequest,
-    store: extract::Data<AuthrPool<P>>,
+    store: extract::Data<AuthrStore<P>>,
     authr_cfg: extract::Data<AuthrConfig>,
     plugin_ctx: extract::Data<AuthPluginContext>,
     body: extract::Json<RequestPasswordResetRequest>,
 ) -> Result<HttpResponse, RequestPasswordResetError>
 where
     P: Send + Sync + 'static,
-    AuthrPool<P>: AuthDatabaseOperations,
+    AuthrStore<P>: AuthDatabaseOperations,
 {
     let store = store.into_inner();
     let store = store.as_ref();

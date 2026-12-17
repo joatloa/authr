@@ -41,7 +41,7 @@ pub enum FieldType {
 /// # Examples
 ///
 /// ```
-/// use authr_core::pool::{FieldSchema, FieldType};
+/// use authr_core::store::{FieldSchema, FieldType};
 ///
 /// let field = FieldSchema::new("bio", "biography", FieldType::String)
 ///     .with_required(false)

@@ -1,6 +1,6 @@
 use std::{error::Error, sync::Arc};
 
-use authr_core::AuthrPool;
+use authr_core::AuthrStore;
 use authr_plugins::{
     auth::{database::operations::AuthDatabaseOperations, handlers::auth::SIGN_UP_EMAIL_PATH},
     common::SqlxPool,
@@ -22,7 +22,7 @@ use crate::{
         fixtures::{seed_credential_account, seed_user},
         integrations::MockEmailVerificationSender,
         log::init_tracing,
-        pool::{account_count, email_verification_count, session_count, user_count},
+        store::{account_count, email_verification_count, session_count, user_count},
         requests::{assert_error_message, set_cookie},
     },
 };
@@ -59,7 +59,7 @@ async fn sign_up_email_creates_user_and_credential_account()
         .auth_plugin()
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
     // ----- Execute
     let (status, _, body) = request_sign_up_email(
@@ -80,7 +80,7 @@ async fn sign_up_email_creates_user_and_credential_account()
     assert!(body["user"]["id"].is_string());
 
     // Database - User record
-    let user = pool
+    let user = store
         .find_user_by_email(TEST_EMAIL)
         .await?
         .expect("user should exist in the database");
@@ -88,7 +88,7 @@ async fn sign_up_email_creates_user_and_credential_account()
     assert_eq!(user.email, TEST_EMAIL);
 
     // Database - Credential account record
-    let accounts = pool.find_accounts_by_user_id(&user.id.to_string()).await?;
+    let accounts = store.find_accounts_by_user_id(&user.id.to_string()).await?;
 
     let account = accounts
         .iter()
@@ -116,7 +116,7 @@ async fn sign_up_email_normalizes_email() -> Result<(), Box<dyn Error + Send + S
         .auth_plugin()
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
     // ----- Execute
     let (status, _, response) = request_sign_up_email(
@@ -136,7 +136,7 @@ async fn sign_up_email_normalizes_email() -> Result<(), Box<dyn Error + Send + S
     assert_eq!(response["user"]["email"], "user@example.com");
 
     // Database - User email
-    let user = pool
+    let user = store
         .find_user_by_email("user@example.com")
         .await?
         .expect("normalized user should exist");
@@ -154,7 +154,7 @@ async fn sign_up_email_trims_name() -> Result<(), Box<dyn Error + Send + Sync>> 
         .auth_plugin()
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
     // ----- Execute
     let (status, _, response) = request_sign_up_email(
@@ -174,7 +174,7 @@ async fn sign_up_email_trims_name() -> Result<(), Box<dyn Error + Send + Sync>> 
     assert_eq!(response["user"]["name"], "Alice Example");
 
     // Database - User name
-    let user = pool
+    let user = store
         .find_user_by_email(TEST_EMAIL)
         .await?
         .expect("user should exist");
@@ -192,7 +192,7 @@ async fn sign_up_email_preserves_optional_image() -> Result<(), Box<dyn Error + 
         .auth_plugin()
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
     // ----- Execute
     let (status, _, response) = request_sign_up_email(
@@ -213,7 +213,7 @@ async fn sign_up_email_preserves_optional_image() -> Result<(), Box<dyn Error + 
     assert_eq!(response["user"]["image"], "https://example.com/avatar.png");
 
     // Database - User image
-    let user = pool
+    let user = store
         .find_user_by_email(TEST_EMAIL)
         .await?
         .expect("user should exist");
@@ -239,7 +239,7 @@ async fn sign_up_email_rejects_when_email_password_auth_disabled()
         })
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
     // ----- Execute
     let (status, _, body) = request_sign_up_email(
@@ -259,7 +259,7 @@ async fn sign_up_email_rejects_when_email_password_auth_disabled()
     assert_error_message(&body);
 
     // Database - User record
-    assert_eq!(user_count(&pool).await?, 0);
+    assert_eq!(user_count(&store).await?, 0);
 
     Ok(())
 }
@@ -275,7 +275,7 @@ async fn sign_up_email_rejects_when_sign_up_disabled() -> Result<(), Box<dyn Err
         })
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
     // ----- Execute
     let (status, _, body) = request_sign_up_email(
@@ -295,7 +295,7 @@ async fn sign_up_email_rejects_when_sign_up_disabled() -> Result<(), Box<dyn Err
     assert_error_message(&body);
 
     // Database - User record
-    assert_eq!(user_count(&pool).await?, 0);
+    assert_eq!(user_count(&store).await?, 0);
 
     Ok(())
 }
@@ -310,7 +310,7 @@ async fn sign_up_email_rejects_invalid_request_origin() -> Result<(), Box<dyn Er
         .auth_plugin()
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
     // ----- Execute
     let request = TestRequest::post()
@@ -329,7 +329,7 @@ async fn sign_up_email_rejects_invalid_request_origin() -> Result<(), Box<dyn Er
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
 
     // Database - User record
-    assert_eq!(user_count(&pool).await?, 0);
+    assert_eq!(user_count(&store).await?, 0);
 
     Ok(())
 }
@@ -344,7 +344,7 @@ async fn sign_up_email_rejects_disallowed_callback_url() -> Result<(), Box<dyn E
         .auth_plugin()
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
     // ----- Execute
     let (status, _, body) = request_sign_up_email(
@@ -365,7 +365,7 @@ async fn sign_up_email_rejects_disallowed_callback_url() -> Result<(), Box<dyn E
     assert_error_message(&body);
 
     // Database - User record
-    assert_eq!(user_count(&pool).await?, 0);
+    assert_eq!(user_count(&store).await?, 0);
 
     Ok(())
 }
@@ -379,7 +379,7 @@ async fn sign_up_email_rejects_invalid_email() -> Result<(), Box<dyn Error + Sen
         .auth_plugin()
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
     // ----- Execute
     let (status, _, body) = request_sign_up_email(
@@ -399,7 +399,7 @@ async fn sign_up_email_rejects_invalid_email() -> Result<(), Box<dyn Error + Sen
     assert_error_message(&body);
 
     // Database - User record
-    assert_eq!(user_count(&pool).await?, 0);
+    assert_eq!(user_count(&store).await?, 0);
 
     Ok(())
 }
@@ -413,7 +413,7 @@ async fn sign_up_email_rejects_invalid_password() -> Result<(), Box<dyn Error + 
         .auth_plugin()
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
     // ----- Execute
     let (status, _, body) = request_sign_up_email(
@@ -433,7 +433,7 @@ async fn sign_up_email_rejects_invalid_password() -> Result<(), Box<dyn Error + 
     assert_error_message(&body);
 
     // Database - User record
-    assert_eq!(user_count(&pool).await?, 0);
+    assert_eq!(user_count(&store).await?, 0);
 
     Ok(())
 }
@@ -447,7 +447,7 @@ async fn sign_up_email_rejects_invalid_name() -> Result<(), Box<dyn Error + Send
         .auth_plugin()
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
     // ----- Execute
     let (status, _, body) = request_sign_up_email(
@@ -467,7 +467,7 @@ async fn sign_up_email_rejects_invalid_name() -> Result<(), Box<dyn Error + Send
     assert_error_message(&body);
 
     // Database - User record
-    assert_eq!(user_count(&pool).await?, 0);
+    assert_eq!(user_count(&store).await?, 0);
 
     Ok(())
 }
@@ -484,10 +484,10 @@ async fn sign_up_email_returns_user_already_exists_for_duplicate_email()
         .auth_plugin()
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
-    let user = seed_user(&pool, TEST_EMAIL).await;
-    seed_credential_account(&pool, &user).await;
+    let user = seed_user(&store, TEST_EMAIL).await;
+    seed_credential_account(&store, &user).await;
 
     // ----- Execute
     let (status, _, body) = request_sign_up_email(
@@ -507,10 +507,10 @@ async fn sign_up_email_returns_user_already_exists_for_duplicate_email()
     assert_error_message(&body);
 
     // Database - User record
-    assert_eq!(user_count(&pool).await?, 1);
+    assert_eq!(user_count(&store).await?, 1);
 
     // Database - Credential account record
-    assert_eq!(account_count(&pool).await?, 1);
+    assert_eq!(account_count(&store).await?, 1);
 
     Ok(())
 }
@@ -527,7 +527,7 @@ async fn sign_up_email_returns_generic_response_for_duplicate_email()
         })
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
     // ----- Execute
     let (status, _, body) = request_sign_up_email(
@@ -548,10 +548,10 @@ async fn sign_up_email_returns_generic_response_for_duplicate_email()
     assert_eq!(body["user"]["email"], TEST_EMAIL);
 
     // Database - User record
-    assert_eq!(user_count(&pool).await?, 1);
+    assert_eq!(user_count(&store).await?, 1);
 
     // Database - Credential account record
-    assert_eq!(account_count(&pool).await?, 1);
+    assert_eq!(account_count(&store).await?, 1);
 
     Ok(())
 }
@@ -568,12 +568,12 @@ async fn sign_up_email_hashes_password_for_duplicate_email_response()
         })
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
-    let user = seed_user(&pool, TEST_EMAIL).await;
-    seed_credential_account(&pool, &user).await;
+    let user = seed_user(&store, TEST_EMAIL).await;
+    seed_credential_account(&store, &user).await;
 
-    let accounts = pool.find_accounts_by_user_id(&user.id.to_string()).await?;
+    let accounts = store.find_accounts_by_user_id(&user.id.to_string()).await?;
     let original_hash = accounts
         .iter()
         .find(|account| account.provider_id == "credential")
@@ -597,11 +597,11 @@ async fn sign_up_email_hashes_password_for_duplicate_email_response()
     assert_eq!(status, StatusCode::OK);
 
     // Database - Credential account password hash
-    let user = pool
+    let user = store
         .find_user_by_email(TEST_EMAIL)
         .await?
         .expect("user should exist");
-    let accounts = pool.find_accounts_by_user_id(&user.id.to_string()).await?;
+    let accounts = store.find_accounts_by_user_id(&user.id.to_string()).await?;
     let stored_hash = accounts
         .iter()
         .find(|account| account.provider_id == "credential")
@@ -610,7 +610,7 @@ async fn sign_up_email_hashes_password_for_duplicate_email_response()
     assert_eq!(stored_hash, original_hash);
 
     // Database - User record
-    assert_eq!(user_count(&pool).await?, 1);
+    assert_eq!(user_count(&store).await?, 1);
 
     Ok(())
 }
@@ -634,7 +634,7 @@ async fn sign_up_email_requires_verification_sender_when_sending_verification()
         })
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
     // ----- Execute
     let (status, _, body) = request_sign_up_email(
@@ -654,7 +654,7 @@ async fn sign_up_email_requires_verification_sender_when_sending_verification()
     assert_error_message(&body);
 
     // Database - User record
-    assert_eq!(user_count(&pool).await?, 1);
+    assert_eq!(user_count(&store).await?, 1);
 
     Ok(())
 }
@@ -672,7 +672,7 @@ async fn sign_up_email_creates_verification_when_required()
         .auth_plugin_with(verification_config(Some(sender_config), true))
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
     // ----- Execute
     let (status, _, body) = request_sign_up_email(
@@ -698,10 +698,10 @@ async fn sign_up_email_creates_verification_when_required()
     assert!(sent.url.contains(&sent.token));
 
     // Database - Email verification record
-    assert_eq!(email_verification_count(&pool, &sent.token).await?, 1);
+    assert_eq!(email_verification_count(&store, &sent.token).await?, 1);
 
     // Database - Credential account record
-    assert_eq!(account_count(&pool).await?, 1);
+    assert_eq!(account_count(&store).await?, 1);
 
     Ok(())
 }
@@ -719,7 +719,7 @@ async fn sign_up_email_does_not_send_verification_when_disabled()
         .auth_plugin_with(verification_config(Some(sender_config), false))
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
     // ----- Execute
     let (status, _, body) = request_sign_up_email(
@@ -742,7 +742,7 @@ async fn sign_up_email_does_not_send_verification_when_disabled()
     assert!(sender.sent().is_none());
 
     // Database - User record
-    assert_eq!(user_count(&pool).await?, 1);
+    assert_eq!(user_count(&store).await?, 1);
 
     Ok(())
 }
@@ -760,7 +760,7 @@ async fn sign_up_email_removes_verification_when_email_delivery_fails()
         .auth_plugin_with(verification_config(Some(sender_config), true))
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
     // ----- Execute
     let (status, _, body) = request_sign_up_email(
@@ -781,10 +781,10 @@ async fn sign_up_email_removes_verification_when_email_delivery_fails()
 
     // Database - Email verification record
     let token = sender.sent().expect("Should be recorded").token;
-    assert_eq!(email_verification_count(&pool, &token).await?, 0);
+    assert_eq!(email_verification_count(&store, &token).await?, 0);
 
     // Database - User record
-    assert_eq!(user_count(&pool).await?, 1);
+    assert_eq!(user_count(&store).await?, 1);
 
     Ok(())
 }
@@ -801,7 +801,7 @@ async fn sign_up_email_returns_delivery_error_when_email_fails()
         .auth_plugin_with(verification_config(Some(sender.clone()), true))
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
     // ----- Execute
     let (status, _, body) = request_sign_up_email(
@@ -822,7 +822,7 @@ async fn sign_up_email_returns_delivery_error_when_email_fails()
 
     // Database - Email verification record
     let token = sender.sent().expect("Should be recorded").token;
-    assert_eq!(email_verification_count(&pool, &token).await?, 0);
+    assert_eq!(email_verification_count(&store, &token).await?, 0);
 
     Ok(())
 }
@@ -841,7 +841,7 @@ async fn sign_up_email_does_not_create_session_when_verification_required()
         .auth_plugin_with(verification_config(Some(sender), false))
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
     // ----- Execute
     let (status, headers, body) = request_sign_up_email(
@@ -864,7 +864,7 @@ async fn sign_up_email_does_not_create_session_when_verification_required()
     assert!(set_cookie(&headers).is_none());
 
     // Database - Session records for the user
-    assert_eq!(session_count(&pool).await?, 0);
+    assert_eq!(session_count(&store).await?, 0);
 
     Ok(())
 }
@@ -881,7 +881,7 @@ async fn sign_up_email_does_not_create_session_when_auto_sign_in_disabled()
         })
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
     // ----- Execute
     let (status, headers, body) = request_sign_up_email(
@@ -904,7 +904,7 @@ async fn sign_up_email_does_not_create_session_when_auto_sign_in_disabled()
     assert!(set_cookie(&headers).is_none());
 
     // Database - Session records for the user
-    assert_eq!(session_count(&pool).await?, 0);
+    assert_eq!(session_count(&store).await?, 0);
 
     Ok(())
 }
@@ -919,7 +919,7 @@ async fn sign_up_email_creates_session_when_auto_sign_in_enabled()
         .auth_plugin()
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
     // ----- Execute
     let (status, headers, body) = request_sign_up_email(
@@ -946,7 +946,7 @@ async fn sign_up_email_creates_session_when_auto_sign_in_enabled()
     assert!(set_cookie(&headers).is_some());
 
     // Database - Session records for the user
-    assert_eq!(session_count(&pool).await?, 1);
+    assert_eq!(session_count(&store).await?, 1);
 
     Ok(())
 }
@@ -963,7 +963,7 @@ async fn sign_up_email_uses_remember_me_session_lifetime()
         })
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
     // ----- Execute
     let (status, _, response) = request_sign_up_email(
@@ -984,7 +984,7 @@ async fn sign_up_email_uses_remember_me_session_lifetime()
     let token = response["token"].as_str().unwrap();
 
     // Database - Session expiration
-    let session = pool.find_session_by_token(token).await.unwrap().unwrap();
+    let session = store.find_session_by_token(token).await.unwrap().unwrap();
     assert!(session.expires_at > Utc::now() + Duration::days(29));
 
     Ok(())
@@ -1001,7 +1001,7 @@ async fn sign_up_email_uses_default_session_lifetime() -> Result<(), Box<dyn Err
         })
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
     // ----- Execute
     let (omitted_status, _, omitted_response) = request_sign_up_email(
@@ -1032,7 +1032,7 @@ async fn sign_up_email_uses_default_session_lifetime() -> Result<(), Box<dyn Err
 
     // Database - Session expiration
     let omitted_token = omitted_response["token"].as_str().unwrap();
-    let omitted_session = pool
+    let omitted_session = store
         .find_session_by_token(omitted_token)
         .await
         .unwrap()
@@ -1041,7 +1041,7 @@ async fn sign_up_email_uses_default_session_lifetime() -> Result<(), Box<dyn Err
     assert!(omitted_session.expires_at < Utc::now() + Duration::hours(25));
 
     let false_token = false_response["token"].as_str().unwrap();
-    let false_session = pool
+    let false_session = store
         .find_session_by_token(false_token)
         .await
         .unwrap()
@@ -1101,7 +1101,7 @@ async fn sign_up_email_records_request_metadata() -> Result<(), Box<dyn Error + 
         .auth_plugin()
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
     // ----- Execute
     let request = TestRequest::post()
@@ -1124,14 +1124,14 @@ async fn sign_up_email_records_request_metadata() -> Result<(), Box<dyn Error + 
     assert_eq!(response.status(), StatusCode::OK);
 
     // Database - Session records for the user
-    assert_eq!(session_count(&pool).await?, 1);
+    assert_eq!(session_count(&store).await?, 1);
 
     // Database - Session request metadata
-    let user = pool
+    let user = store
         .find_user_by_email(TEST_EMAIL)
         .await?
         .expect("user should exist");
-    let sessions = pool.find_sessions_by_user_id(&user.id.to_string()).await?;
+    let sessions = store.find_sessions_by_user_id(&user.id.to_string()).await?;
     let session = sessions.first().expect("session should exist");
 
     // TestRequest does not provide a peer socket address.
@@ -1152,9 +1152,9 @@ async fn sign_up_email_propagates_database_errors() -> Result<(), Box<dyn Error 
         .auth_plugin()
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
-    pool.pool().close().await;
+    store.pool().close().await;
 
     // ----- Execute
     let (status, _, body) = request_sign_up_email(

@@ -1,6 +1,6 @@
 use std::error::Error;
 
-use authr_core::AuthrPool;
+use authr_core::AuthrStore;
 use authr_plugins::{
     auth::{
         cookies::SESSION_COOKIE_NAME, database::operations::AuthDatabaseOperations,
@@ -22,7 +22,7 @@ use crate::{
     utils::{
         fixtures::{seed_credential_account, seed_session, seed_user},
         log::init_tracing,
-        pool::execute_sql,
+        store::execute_sql,
     },
 };
 
@@ -66,11 +66,11 @@ async fn verify_password_accepts_correct_password() -> Result<(), Box<dyn Error 
         .auth_plugin()
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
-    let user = seed_user(pool, TEST_EMAIL).await;
-    seed_credential_account(pool, &user).await;
-    let token = seed_session(pool, &user).await;
+    let user = seed_user(store, TEST_EMAIL).await;
+    seed_credential_account(store, &user).await;
+    let token = seed_session(store, &user).await;
 
     // ----- Execute
     let (status, body) =
@@ -98,10 +98,10 @@ async fn verify_password_rejects_disabled_email_password_auth()
         })
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
-    let user = seed_user(pool, TEST_EMAIL).await;
-    let token = seed_session(pool, &user).await;
+    let user = seed_user(store, TEST_EMAIL).await;
+    let token = seed_session(store, &user).await;
 
     // ----- Execute
     let (status, _) =
@@ -125,10 +125,10 @@ async fn verify_password_rejects_missing_authenticated_session()
         .auth_plugin()
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
-    let user = seed_user(pool, TEST_EMAIL).await;
-    seed_credential_account(pool, &user).await;
+    let user = seed_user(store, TEST_EMAIL).await;
+    seed_credential_account(store, &user).await;
 
     // ----- Execute
     let (status, _) =
@@ -150,9 +150,9 @@ async fn verify_password_rejects_missing_credential_account()
         .auth_plugin()
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
-    let user = seed_user(pool, TEST_EMAIL).await;
-    let token = seed_session(pool, &user).await;
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
+    let user = seed_user(store, TEST_EMAIL).await;
+    let token = seed_session(store, &user).await;
 
     // ----- Execute
     let (status, _) =
@@ -174,14 +174,14 @@ async fn verify_password_rejects_missing_password_hash() -> Result<(), Box<dyn E
         .auth_plugin()
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
-    let user = seed_user(pool, TEST_EMAIL).await;
-    let mut account = seed_credential_account(pool, &user).await;
-    let token = seed_session(pool, &user).await;
+    let user = seed_user(store, TEST_EMAIL).await;
+    let mut account = seed_credential_account(store, &user).await;
+    let token = seed_session(store, &user).await;
 
     account.password_hash = None;
-    pool.update_account(account).await?;
+    store.update_account(account).await?;
 
     // ----- Execute
     let (status, _) =
@@ -204,11 +204,11 @@ async fn verify_password_rejects_incorrect_password() -> Result<(), Box<dyn Erro
         .auth_plugin()
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
-    let user = seed_user(pool, TEST_EMAIL).await;
-    seed_credential_account(pool, &user).await;
-    let token = seed_session(pool, &user).await;
+    let user = seed_user(store, TEST_EMAIL).await;
+    seed_credential_account(store, &user).await;
+    let token = seed_session(store, &user).await;
 
     // ----- Execute
     let (status, _) = request_verify_password(
@@ -234,14 +234,14 @@ async fn verify_password_returns_verification_operation_error()
         .auth_plugin()
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
-    let user = seed_user(pool, TEST_EMAIL).await;
-    let mut account = seed_credential_account(pool, &user).await;
-    let token = seed_session(pool, &user).await;
+    let user = seed_user(store, TEST_EMAIL).await;
+    let mut account = seed_credential_account(store, &user).await;
+    let token = seed_session(store, &user).await;
 
     account.password_hash = Some("not-a-valid-argon2-hash".to_owned());
-    pool.update_account(account).await?;
+    store.update_account(account).await?;
 
     // ----- Execute
     let (status, _) =
@@ -264,13 +264,13 @@ async fn verify_password_propagates_database_errors() -> Result<(), Box<dyn Erro
         .auth_plugin()
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
-    let user = seed_user(pool, TEST_EMAIL).await;
-    seed_credential_account(pool, &user).await;
-    let token = seed_session(pool, &user).await;
+    let user = seed_user(store, TEST_EMAIL).await;
+    seed_credential_account(store, &user).await;
+    let token = seed_session(store, &user).await;
 
-    execute_sql(pool, r#"DROP TABLE "account""#).await?;
+    execute_sql(store, r#"DROP TABLE "account""#).await?;
 
     // ----- Execute
     let (status, _) =

@@ -1,6 +1,6 @@
 use std::{error::Error, sync::Arc};
 
-use authr_core::AuthrPool;
+use authr_core::AuthrStore;
 use authr_plugins::{
     auth::{
         cookies::SESSION_COOKIE_NAME,
@@ -71,10 +71,10 @@ async fn verify_email_verifies_unverified_user() -> Result<(), Box<dyn Error + S
         .build()
         .await?;
 
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
-    let user = seed_user(pool, TEST_EMAIL).await;
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
+    let user = seed_user(store, TEST_EMAIL).await;
 
-    pool.create_verification(Verification::new(
+    store.create_verification(Verification::new(
         format!("{VERIFICATION_PREFIX_EMAIL}valid"),
         user.id.to_string(),
         Utc::now() + Duration::minutes(5),
@@ -91,7 +91,7 @@ async fn verify_email_verifies_unverified_user() -> Result<(), Box<dyn Error + S
 
     // Database - User record
     assert!(
-        pool.find_user_by_id(&user.id.to_string())
+        store.find_user_by_id(&user.id.to_string())
             .await?
             .unwrap()
             .email_verified
@@ -112,10 +112,10 @@ async fn verify_email_consumes_verification() -> Result<(), Box<dyn Error + Send
         .build()
         .await?;
 
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
-    let user = seed_user(pool, TEST_EMAIL).await;
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
+    let user = seed_user(store, TEST_EMAIL).await;
 
-    pool.create_verification(Verification::new(
+    store.create_verification(Verification::new(
         format!("{VERIFICATION_PREFIX_EMAIL}once"),
         user.id.to_string(),
         Utc::now() + Duration::minutes(5),
@@ -131,7 +131,7 @@ async fn verify_email_consumes_verification() -> Result<(), Box<dyn Error + Send
 
     // Database - Verification record
     assert!(
-        pool.find_verification_by_identifier(&format!("{VERIFICATION_PREFIX_EMAIL}once"))
+        store.find_verification_by_identifier(&format!("{VERIFICATION_PREFIX_EMAIL}once"))
             .await?
             .is_none()
     );
@@ -152,13 +152,13 @@ async fn verify_email_does_not_update_already_verified_user()
         .build()
         .await?;
 
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
-    let mut user = seed_user(pool, TEST_EMAIL).await;
+    let mut user = seed_user(store, TEST_EMAIL).await;
     user.email_verified = true;
-    let user = pool.update_user(user).await?.unwrap();
+    let user = store.update_user(user).await?.unwrap();
 
-    pool.create_verification(Verification::new(
+    store.create_verification(Verification::new(
         format!("{VERIFICATION_PREFIX_EMAIL}already"),
         user.id.to_string(),
         Utc::now() + Duration::minutes(5),
@@ -188,10 +188,10 @@ async fn verify_email_updates_user_once() -> Result<(), Box<dyn Error + Send + S
         .build()
         .await?;
 
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
-    let user = seed_user(pool, TEST_EMAIL).await;
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
+    let user = seed_user(store, TEST_EMAIL).await;
 
-    pool.create_verification(Verification::new(
+    store.create_verification(Verification::new(
         format!("{VERIFICATION_PREFIX_EMAIL}one"),
         user.id.to_string(),
         Utc::now() + Duration::minutes(5),
@@ -207,7 +207,7 @@ async fn verify_email_updates_user_once() -> Result<(), Box<dyn Error + Send + S
 
     // Database - User record
     assert!(
-        pool.find_user_by_id(&user.id.to_string())
+        store.find_user_by_id(&user.id.to_string())
             .await?
             .unwrap()
             .email_verified
@@ -229,10 +229,10 @@ async fn verify_email_returns_user_when_no_callback_url() -> Result<(), Box<dyn 
         .build()
         .await?;
 
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
-    let user = seed_user(pool, TEST_EMAIL).await;
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
+    let user = seed_user(store, TEST_EMAIL).await;
 
-    pool.create_verification(Verification::new(
+    store.create_verification(Verification::new(
         format!("{VERIFICATION_PREFIX_EMAIL}json"),
         user.id.to_string(),
         Utc::now() + Duration::minutes(5),
@@ -263,10 +263,10 @@ async fn verify_email_redirects_after_successful_verification()
         .build()
         .await?;
 
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
-    let user = seed_user(pool, TEST_EMAIL).await;
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
+    let user = seed_user(store, TEST_EMAIL).await;
 
-    pool.create_verification(Verification::new(
+    store.create_verification(Verification::new(
         format!("{VERIFICATION_PREFIX_EMAIL}redirect"),
         user.id.to_string(),
         Utc::now() + Duration::minutes(5),
@@ -304,8 +304,8 @@ async fn verify_email_handles_existing_email_change_verification()
         .build()
         .await?;
 
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
-    let user = seed_user(pool, TEST_EMAIL).await;
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
+    let user = seed_user(store, TEST_EMAIL).await;
 
     let value = json!({
         "request_type": EMAIL_CHANGE_VERIFICATION,
@@ -315,7 +315,7 @@ async fn verify_email_handles_existing_email_change_verification()
     })
     .to_string();
 
-    pool.create_verification(Verification::new(
+    store.create_verification(Verification::new(
         format!("{VERIFICATION_PREFIX_EMAIL}change"),
         value,
         Utc::now() + Duration::minutes(5),
@@ -346,7 +346,7 @@ async fn verify_email_rejects_email_change_for_missing_user()
         .build()
         .await?;
 
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
     let value = json!({
         "request_type": EMAIL_CHANGE_VERIFICATION,
@@ -356,7 +356,7 @@ async fn verify_email_rejects_email_change_for_missing_user()
     })
     .to_string();
 
-    pool.create_verification(Verification::new(
+    store.create_verification(Verification::new(
         format!("{VERIFICATION_PREFIX_EMAIL}missing"),
         value,
         Utc::now() + Duration::minutes(5),
@@ -386,11 +386,11 @@ async fn verify_email_rejects_email_change_when_current_email_changed()
         .build()
         .await?;
 
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
-    let mut user = seed_user(pool, TEST_EMAIL).await;
+    let mut user = seed_user(store, TEST_EMAIL).await;
     user.email = "other@example.com".to_owned();
-    let user = pool.update_user(user).await?.unwrap();
+    let user = store.update_user(user).await?.unwrap();
 
     let value = json!({
         "request_type": EMAIL_CHANGE_VERIFICATION,
@@ -400,7 +400,7 @@ async fn verify_email_rejects_email_change_when_current_email_changed()
     })
     .to_string();
 
-    pool.create_verification(Verification::new(
+    store.create_verification(Verification::new(
         format!("{VERIFICATION_PREFIX_EMAIL}stale"),
         value,
         Utc::now() + Duration::minutes(5),
@@ -433,8 +433,8 @@ async fn verify_email_handles_confirmation_at_current_address()
         .build()
         .await?;
 
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
-    let user = seed_user(pool, TEST_EMAIL).await;
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
+    let user = seed_user(store, TEST_EMAIL).await;
 
     let value = json!({
         "request_type": EMAIL_CHANGE_CONFIRMATION,
@@ -444,7 +444,7 @@ async fn verify_email_handles_confirmation_at_current_address()
     })
     .to_string();
 
-    pool.create_verification(Verification::new(
+    store.create_verification(Verification::new(
         format!("{VERIFICATION_PREFIX_EMAIL}confirm"),
         value,
         Utc::now() + Duration::minutes(5),
@@ -477,8 +477,8 @@ async fn verify_email_requires_sender_for_confirmation_flow()
         .build()
         .await?;
 
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
-    let user = seed_user(pool, TEST_EMAIL).await;
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
+    let user = seed_user(store, TEST_EMAIL).await;
 
     let value = json!({
         "request_type": EMAIL_CHANGE_CONFIRMATION,
@@ -488,7 +488,7 @@ async fn verify_email_requires_sender_for_confirmation_flow()
     })
     .to_string();
 
-    pool.create_verification(Verification::new(
+    store.create_verification(Verification::new(
         format!("{VERIFICATION_PREFIX_EMAIL}nosender"),
         value,
         Utc::now() + Duration::minutes(5),
@@ -521,8 +521,8 @@ async fn verify_email_sends_second_stage_verification_to_new_address()
         .build()
         .await?;
 
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
-    let user = seed_user(pool, TEST_EMAIL).await;
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
+    let user = seed_user(store, TEST_EMAIL).await;
 
     let value = json!({
         "request_type": EMAIL_CHANGE_CONFIRMATION,
@@ -532,7 +532,7 @@ async fn verify_email_sends_second_stage_verification_to_new_address()
     })
     .to_string();
 
-    pool.create_verification(Verification::new(
+    store.create_verification(Verification::new(
         format!("{VERIFICATION_PREFIX_EMAIL}second"),
         value,
         Utc::now() + Duration::minutes(5),
@@ -568,8 +568,8 @@ async fn verify_email_removes_second_stage_verification_when_delivery_fails()
         .build()
         .await?;
 
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
-    let user = seed_user(pool, TEST_EMAIL).await;
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
+    let user = seed_user(store, TEST_EMAIL).await;
 
     let value = json!({
         "request_type": EMAIL_CHANGE_CONFIRMATION,
@@ -579,7 +579,7 @@ async fn verify_email_removes_second_stage_verification_when_delivery_fails()
     })
     .to_string();
 
-    pool.create_verification(Verification::new(
+    store.create_verification(Verification::new(
         format!("{VERIFICATION_PREFIX_EMAIL}secondfail"),
         value,
         Utc::now() + Duration::minutes(5),
@@ -597,7 +597,7 @@ async fn verify_email_removes_second_stage_verification_when_delivery_fails()
     let sent = sender.sent().unwrap();
 
     assert!(
-        pool.find_verification_by_identifier(&format!("{VERIFICATION_PREFIX_EMAIL}{}", sent.token))
+        store.find_verification_by_identifier(&format!("{VERIFICATION_PREFIX_EMAIL}{}", sent.token))
             .await?
             .is_none()
     );
@@ -618,8 +618,8 @@ async fn verify_email_rejects_unknown_email_change_request_type()
         .build()
         .await?;
 
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
-    let user = seed_user(pool, TEST_EMAIL).await;
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
+    let user = seed_user(store, TEST_EMAIL).await;
 
     let value = json!({
         "request_type": "unsupported",
@@ -629,7 +629,7 @@ async fn verify_email_rejects_unknown_email_change_request_type()
     })
     .to_string();
 
-    pool.create_verification(Verification::new(
+    store.create_verification(Verification::new(
         format!("{VERIFICATION_PREFIX_EMAIL}unsupported"),
         value,
         Utc::now() + Duration::minutes(5),
@@ -659,10 +659,10 @@ async fn verify_email_rejects_email_change_when_new_address_is_taken()
         .build()
         .await?;
 
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
-    let user = seed_user(pool, TEST_EMAIL).await;
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
+    let user = seed_user(store, TEST_EMAIL).await;
 
-    seed_user(pool, "taken@example.com").await;
+    seed_user(store, "taken@example.com").await;
 
     let value = json!({
         "request_type": EMAIL_CHANGE_VERIFICATION,
@@ -672,7 +672,7 @@ async fn verify_email_rejects_email_change_when_new_address_is_taken()
     })
     .to_string();
 
-    pool.create_verification(Verification::new(
+    store.create_verification(Verification::new(
         format!("{VERIFICATION_PREFIX_EMAIL}taken"),
         value,
         Utc::now() + Duration::minutes(5),
@@ -702,8 +702,8 @@ async fn verify_email_updates_email_after_second_stage_verification()
         .build()
         .await?;
 
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
-    let user = seed_user(pool, TEST_EMAIL).await;
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
+    let user = seed_user(store, TEST_EMAIL).await;
 
     let value = json!({
         "request_type": EMAIL_CHANGE_VERIFICATION,
@@ -713,7 +713,7 @@ async fn verify_email_updates_email_after_second_stage_verification()
     })
     .to_string();
 
-    pool.create_verification(Verification::new(
+    store.create_verification(Verification::new(
         format!("{VERIFICATION_PREFIX_EMAIL}final"),
         value,
         Utc::now() + Duration::minutes(5),
@@ -729,7 +729,7 @@ async fn verify_email_updates_email_after_second_stage_verification()
 
     // Database - User record
     assert_eq!(
-        pool.find_user_by_id(&user.id.to_string())
+        store.find_user_by_id(&user.id.to_string())
             .await?
             .unwrap()
             .email,
@@ -753,8 +753,8 @@ async fn verify_email_does_not_create_session_for_email_change()
         .build()
         .await?;
 
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
-    let user = seed_user(pool, TEST_EMAIL).await;
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
+    let user = seed_user(store, TEST_EMAIL).await;
 
     let value = json!({
         "request_type": EMAIL_CHANGE_VERIFICATION,
@@ -764,14 +764,14 @@ async fn verify_email_does_not_create_session_for_email_change()
     })
     .to_string();
 
-    pool.create_verification(Verification::new(
+    store.create_verification(Verification::new(
         format!("{VERIFICATION_PREFIX_EMAIL}nosession"),
         value,
         Utc::now() + Duration::minutes(5),
     ))
     .await?;
 
-    let sessions_before = pool
+    let sessions_before = store
         .find_sessions_by_user_id(&user.id.to_string())
         .await?
         .len();
@@ -785,7 +785,7 @@ async fn verify_email_does_not_create_session_for_email_change()
 
     // Database - Session records
     assert_eq!(
-        pool.find_sessions_by_user_id(&user.id.to_string())
+        store.find_sessions_by_user_id(&user.id.to_string())
             .await?
             .len(),
         sessions_before
@@ -850,10 +850,10 @@ async fn verify_email_rejects_expired_token() -> Result<(), Box<dyn Error + Send
         .build()
         .await?;
 
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
-    let user = seed_user(pool, TEST_EMAIL).await;
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
+    let user = seed_user(store, TEST_EMAIL).await;
 
-    pool.create_verification(Verification::new(
+    store.create_verification(Verification::new(
         format!("{VERIFICATION_PREFIX_EMAIL}expired"),
         user.id.to_string(),
         Utc::now() - Duration::minutes(1),
@@ -882,9 +882,9 @@ async fn verify_email_rejects_missing_user() -> Result<(), Box<dyn Error + Send 
         .build()
         .await?;
 
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
-    pool.create_verification(Verification::new(
+    store.create_verification(Verification::new(
         format!("{VERIFICATION_PREFIX_EMAIL}nouser"),
         "00000000-0000-0000-0000-000000000001".to_owned(),
         Utc::now() + Duration::minutes(5),
@@ -949,10 +949,10 @@ async fn verify_email_redirects_expired_token_with_error_code()
         .build()
         .await?;
 
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
-    let user = seed_user(pool, TEST_EMAIL).await;
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
+    let user = seed_user(store, TEST_EMAIL).await;
 
-    pool.create_verification(Verification::new(
+    store.create_verification(Verification::new(
         format!("{VERIFICATION_PREFIX_EMAIL}expiredredirect"),
         user.id.to_string(),
         Utc::now() - Duration::minutes(1),
@@ -994,9 +994,9 @@ async fn verify_email_redirects_missing_user_with_error_code()
         .build()
         .await?;
 
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
-    pool.create_verification(Verification::new(
+    store.create_verification(Verification::new(
         format!("{VERIFICATION_PREFIX_EMAIL}missingredirect"),
         "00000000-0000-0000-0000-000000000001".to_owned(),
         Utc::now() + Duration::minutes(5),

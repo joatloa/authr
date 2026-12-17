@@ -12,7 +12,7 @@ use sqlx::sqlite::SqliteRow;
 
 use authr_core::{
     crypto::AuthrCrypto,
-    pool::{FieldSchema, FieldType},
+    store::{FieldSchema, FieldType},
 };
 
 use crate::{

@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use uniroute::{HttpRequest, HttpResponse, StatusCode, extract};
 use utoipa::ToSchema;
 
-use authr_core::AuthrPool;
+use authr_core::AuthrStore;
 
 use crate::auth::{
     AuthPluginContext,
@@ -89,13 +89,13 @@ impl_auth_error_response!(AccountInfoError);
 #[tracing::instrument(name = "account_info", skip_all, err)]
 pub async fn account_info<P>(
     req: HttpRequest,
-    store: extract::Data<AuthrPool<P>>,
+    store: extract::Data<AuthrStore<P>>,
     plugin_ctx: extract::Data<AuthPluginContext>,
     query: extract::Query<AccountInfoRequest>,
 ) -> Result<HttpResponse, AccountInfoError>
 where
     P: Send + Sync + 'static,
-    AuthrPool<P>: AuthDatabaseOperations,
+    AuthrStore<P>: AuthDatabaseOperations,
 {
     // ----- Get authenticated user
     let user_id = {

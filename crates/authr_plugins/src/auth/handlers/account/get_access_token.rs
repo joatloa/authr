@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use uniroute::{HttpRequest, HttpResponse, StatusCode, extract};
 use utoipa::ToSchema;
 
-use authr_core::AuthrPool;
+use authr_core::AuthrStore;
 
 use crate::auth::{
     AuthPluginContext,
@@ -80,13 +80,13 @@ impl_auth_error_response!(GetAccessTokenError);
 #[tracing::instrument(name = "get_access_token", skip_all, err)]
 pub async fn get_access_token<P>(
     req: HttpRequest,
-    store: extract::Data<AuthrPool<P>>,
+    store: extract::Data<AuthrStore<P>>,
     plugin_ctx: extract::Data<AuthPluginContext>,
     body: extract::Json<GetAccessTokenRequest>,
 ) -> Result<HttpResponse, GetAccessTokenError>
 where
     P: Send + Sync + 'static,
-    AuthrPool<P>: AuthDatabaseOperations,
+    AuthrStore<P>: AuthDatabaseOperations,
 {
     // ----- Get authenticated user
     let user_id = {

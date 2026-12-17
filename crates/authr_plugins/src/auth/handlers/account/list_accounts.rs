@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use uniroute::{HttpRequest, HttpResponse, StatusCode, extract};
 use utoipa::ToSchema;
 
-use authr_core::AuthrPool;
+use authr_core::AuthrStore;
 
 use crate::auth::{
     database::operations::AuthDatabaseOperations,
@@ -73,11 +73,11 @@ impl_auth_error_response!(ListAccountsError);
 #[tracing::instrument(name = "list_accounts", skip_all, err)]
 pub async fn list_accounts<P>(
     req: HttpRequest,
-    store: extract::Data<AuthrPool<P>>,
+    store: extract::Data<AuthrStore<P>>,
 ) -> Result<HttpResponse, ListAccountsError>
 where
     P: Send + Sync + 'static,
-    AuthrPool<P>: AuthDatabaseOperations,
+    AuthrStore<P>: AuthDatabaseOperations,
 {
     // ----- Get authenticated user
     let user_id = {

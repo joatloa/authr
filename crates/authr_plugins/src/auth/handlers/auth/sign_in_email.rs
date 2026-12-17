@@ -4,7 +4,7 @@ use uniroute::{HttpRequest, HttpResponse, StatusCode, extract};
 use utoipa::ToSchema;
 
 use authr_core::{
-    AuthrConfig, AuthrPool, crypto::generate_random_token, middleware::get_request_origin,
+    AuthrConfig, AuthrStore, crypto::generate_random_token, middleware::get_request_origin,
 };
 
 use crate::auth::{
@@ -129,14 +129,14 @@ impl_auth_error_response!(SignInEmailError);
 )]
 pub async fn sign_in_email<P>(
     req: HttpRequest,
-    store: extract::Data<AuthrPool<P>>,
+    store: extract::Data<AuthrStore<P>>,
     authr_cfg: extract::Data<AuthrConfig>,
     plugin_ctx: extract::Data<AuthPluginContext>,
     body: extract::Json<SignInEmailRequest>,
 ) -> Result<HttpResponse, SignInEmailError>
 where
     P: Send + Sync + 'static,
-    AuthrPool<P>: AuthDatabaseOperations,
+    AuthrStore<P>: AuthDatabaseOperations,
 {
     let body = body.into_inner();
     let plugin_cfg = &plugin_ctx.config;

@@ -4,7 +4,7 @@ use async_trait::async_trait;
 
 use authr_core::{
     Plugin, PluginContext,
-    pool::{AuthrDatabaseSchema, SchemaError},
+    store::{AuthrDatabaseSchema, SchemaError},
 };
 
 use crate::{
@@ -41,11 +41,11 @@ impl Plugin<SqlxPool> for AuthPlugin {
         context: PluginContext<'_, SqlxPool>,
     ) -> Result<(), Box<dyn Error + Send + Sync>> {
         // ----- Setup Database
-        run_pending_migrations(context.database.pool()).await?;
+        run_pending_migrations(context.store.pool()).await?;
 
         // ----- Register Resolved Schema
-        let columns = AuthColumns::load(context.database)?;
-        context.database.insert_extension(columns);
+        let columns = AuthColumns::load(context.store)?;
+        context.store.insert_extension(columns);
 
         // ---- Add middleware
         let mut updated_router = std::mem::take(context.router);

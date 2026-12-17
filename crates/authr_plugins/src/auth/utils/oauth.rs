@@ -1,6 +1,6 @@
 use std::{collections::HashSet, str::FromStr};
 
-use authr_core::AuthrPool;
+use authr_core::AuthrStore;
 use chrono::{Duration, Utc};
 use url::Url;
 use uuid::Uuid;
@@ -24,7 +24,7 @@ use super::{AuthUtilityError, serialize_scopes};
 /// when no provider can generate a logout URL, or when linked accounts
 /// cannot be retrieved.
 pub async fn create_provider_logout_url<P>(
-    store: &AuthrPool<P>,
+    store: &AuthrStore<P>,
     plugin_ctx: &AuthPluginContext,
     user_id: Uuid,
     post_logout_redirect_uri: Option<&Url>,
@@ -32,7 +32,7 @@ pub async fn create_provider_logout_url<P>(
 ) -> Option<Url>
 where
     P: Send + Sync + 'static,
-    AuthrPool<P>: AuthDatabaseOperations,
+    AuthrStore<P>: AuthDatabaseOperations,
 {
     let accounts = match store.find_accounts_by_user_id(&user_id.to_string()).await {
         Ok(accounts) => accounts,
@@ -130,14 +130,14 @@ where
 /// expiration time is within five seconds. When `force` is `true`, a refresh
 /// is attempted regardless of the recorded expiration time.
 pub async fn refresh_account<P>(
-    store: &AuthrPool<P>,
+    store: &AuthrStore<P>,
     plugin_ctx: &AuthPluginContext,
     account: &mut Account,
     force: bool,
 ) -> Result<(), AuthUtilityError>
 where
     P: Send + Sync + 'static,
-    AuthrPool<P>: AuthDatabaseOperations,
+    AuthrStore<P>: AuthDatabaseOperations,
 {
     let now = Utc::now();
 

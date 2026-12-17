@@ -10,7 +10,7 @@
 //! those live in independent extension crates.
 //!
 //! The crate is built around [`Authr`], which combines an [`AuthrConfig`], a
-//! shared connection-pool value wrapped in [`AuthrPool`], a
+//! shared store wrapped in [`AuthrStore`], a
 //! [`RateLimitConfig`](config::RateLimitConfig), and any number of
 //! [`Plugin`] values into a [`uniroute::Router`]. Most applications use the
 //! `authr` facade crate, which re-exports this crate as `authr::core`, rather
@@ -31,7 +31,7 @@
 //!   and in-memory rate limiting for invocation on a Uniroute router.
 //! - [`plugin`] defines the [`Plugin`] trait and [`PluginContext`] supplied
 //!   during initialization.
-//! - [`pool`] wraps shared application resources in [`AuthrPool`] and defines
+//! - [`store`] wraps shared application resources in [`AuthrStore`] and defines
 //!   the logical database schema registry.
 //!
 //! # Initialization Pipeline
@@ -40,7 +40,7 @@
 //!
 //! 1. Validate the required global [`AuthrConfig`] and the optional
 //!    `RateLimitConfig` (defaulting to [`RateLimitConfig::default`](config::RateLimitConfig::default)).
-//! 2. Require a shared pool and derive the [`AuthrPool`], including the
+//! 2. Require a shared store and derive the [`AuthrStore`], including the
 //!    [`AuthrCrypto`](crypto::AuthrCrypto) provider configured from the
 //!    application secret and any atomic cryptographic pairs on the builder.
 //! 3. Reject duplicate plugin identifiers.
@@ -52,7 +52,7 @@
 //!    middleware, and an error hook that converts pipeline errors into JSON or
 //!    empty responses.
 //! 6. Call [`Plugin::initialize`] for each plugin in registration order,
-//!    passing a borrow of the configuration, the shared pool, and the mutable
+//!    passing a borrow of the configuration, the shared store, and the mutable
 //!    router.
 //!
 //! The returned router is not served by this crate. The application decides
@@ -72,7 +72,7 @@
 //! struct ApplicationPool;
 //!
 //! async fn build_router(
-//!     pool: Arc<ApplicationPool>,
+//!     store: Arc<ApplicationPool>,
 //! ) -> Result<(), authr_core::AuthrError> {
 //!     let router = Authr::new()
 //!         .config(AuthrConfig {
@@ -83,7 +83,7 @@
 //!             trusted_origins: Default::default(),
 //!         })
 //!         .rate_limit(Default::default())
-//!         .database(pool)
+//!         .store(store)
 //!         .build()
 //!         .await?;
 //!
@@ -104,7 +104,7 @@
 //! each pair can be replaced independently, and replacing a pair does not
 //! migrate stored data, so custom verifiers and decryptors must remain
 //! compatible with existing records or a migration must be performed.
-//! [`AuthrPool`] and [`crypto::AuthrCrypto`] redact key material in their
+//! [`AuthrStore`] and [`crypto::AuthrCrypto`] redact key material in their
 //! `Debug` output, but [`AuthrConfig`] derives `Debug` and therefore exposes
 //! its `secret` field if formatted.
 //!
@@ -120,10 +120,10 @@ pub mod crypto;
 pub mod error;
 pub mod middleware;
 pub mod plugin;
-pub mod pool;
+pub mod store;
 
 pub use authr::Authr;
 pub use config::AuthrConfig;
 pub use error::AuthrError;
 pub use plugin::{Plugin, PluginContext};
-pub use pool::AuthrPool;
+pub use store::AuthrStore;

@@ -1,4 +1,4 @@
-use authr_core::{AuthrConfig, AuthrPool, middleware::get_request_origin};
+use authr_core::{AuthrConfig, AuthrStore, middleware::get_request_origin};
 use serde::{Deserialize, Serialize};
 use uniroute::{HttpRequest, HttpResponse, StatusCode, extract, header};
 use url::Url;
@@ -86,14 +86,14 @@ impl_auth_error_response!(SignOutError);
 )]
 pub async fn sign_out<P>(
     req: HttpRequest,
-    store: extract::Data<AuthrPool<P>>,
+    store: extract::Data<AuthrStore<P>>,
     authr_cfg: extract::Data<AuthrConfig>,
     plugin_ctx: extract::Data<AuthPluginContext>,
     body: extract::Json<SignOutRequest>,
 ) -> Result<HttpResponse, SignOutError>
 where
     P: Send + Sync + 'static,
-    AuthrPool<P>: AuthDatabaseOperations,
+    AuthrStore<P>: AuthDatabaseOperations,
 {
     let body = body.into_inner();
 

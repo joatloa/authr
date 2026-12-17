@@ -3,7 +3,7 @@ use serde::Serialize;
 use uniroute::{HttpRequest, HttpResponse, StatusCode, extract};
 use utoipa::ToSchema;
 
-use authr_core::AuthrPool;
+use authr_core::AuthrStore;
 
 use super::SessionResponse;
 use crate::auth::{
@@ -68,12 +68,12 @@ impl_auth_error_response!(ListSessionsError);
 #[tracing::instrument(name = "list_sessions", skip_all, err)]
 pub async fn list_sessions<P>(
     req: HttpRequest,
-    store: extract::Data<AuthrPool<P>>,
+    store: extract::Data<AuthrStore<P>>,
     plugin_ctx: extract::Data<AuthPluginContext>,
 ) -> Result<HttpResponse, ListSessionsError>
 where
     P: Send + Sync + 'static,
-    AuthrPool<P>: AuthDatabaseOperations,
+    AuthrStore<P>: AuthDatabaseOperations,
 {
     let store = store.into_inner();
     let store = store.as_ref();

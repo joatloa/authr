@@ -6,7 +6,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use authr_core::{
-    AuthrConfig, AuthrPool, crypto::generate_random_token, middleware::get_request_origin,
+    AuthrConfig, AuthrStore, crypto::generate_random_token, middleware::get_request_origin,
 };
 
 use super::{EMAIL_CHANGE_CONFIRMATION, EMAIL_CHANGE_VERIFICATION, VERIFICATION_PREFIX_EMAIL};
@@ -125,14 +125,14 @@ impl_auth_error_response!(ChangeEmailError);
 #[tracing::instrument(name = "change_email", skip_all, err)]
 pub async fn change_email<P>(
     req: HttpRequest,
-    store: extract::Data<AuthrPool<P>>,
+    store: extract::Data<AuthrStore<P>>,
     authr_cfg: extract::Data<AuthrConfig>,
     plugin_ctx: extract::Data<AuthPluginContext>,
     body: extract::Json<ChangeEmailRequest>,
 ) -> Result<HttpResponse, ChangeEmailError>
 where
     P: Send + Sync + 'static,
-    AuthrPool<P>: AuthDatabaseOperations,
+    AuthrStore<P>: AuthDatabaseOperations,
 {
     let body = body.into_inner();
     let plugin_cfg = &plugin_ctx.config;

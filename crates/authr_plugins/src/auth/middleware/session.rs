@@ -3,7 +3,7 @@ use uniroute::{
     header::{HeaderValue, SET_COOKIE},
 };
 
-use authr_core::AuthrPool;
+use authr_core::AuthrStore;
 
 use crate::auth::{
     AuthPluginContext,
@@ -40,10 +40,10 @@ pub async fn require_session<P>(
 ) -> Result<HttpResponse, UnirouteError>
 where
     P: Send + Sync + 'static,
-    AuthrPool<P>: AuthDatabaseOperations,
+    AuthrStore<P>: AuthDatabaseOperations,
 {
     // ----- Retrieve Data
-    let Some(store) = request.app_data::<AuthrPool<P>>() else {
+    let Some(store) = request.app_data::<AuthrStore<P>>() else {
         tracing::error!("AuthContext is missing from router application data");
         return Ok(HttpResponse::InternalServerError().finish());
     };

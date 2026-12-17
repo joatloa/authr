@@ -1,6 +1,6 @@
 use std::error::Error;
 
-use authr_core::AuthrPool;
+use authr_core::AuthrStore;
 use authr_plugins::{
     auth::{
         database::operations::AuthDatabaseOperations,
@@ -63,7 +63,7 @@ async fn reset_password_callback_redirects_with_valid_token()
         .auth_plugin()
         .build()
         .await?;
-    let store = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
     let user = seed_user(store, TEST_EMAIL).await;
     store
         .create_verification(Verification::new(
@@ -130,7 +130,7 @@ async fn reset_password_callback_redirects_with_expired_token()
         .auth_plugin()
         .build()
         .await?;
-    let store = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
     store
         .create_verification(Verification::new(

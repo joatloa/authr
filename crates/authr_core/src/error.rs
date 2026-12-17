@@ -6,7 +6,7 @@
 
 use thiserror::Error;
 
-use crate::pool::SchemaError;
+use crate::store::SchemaError;
 
 /// Errors returned while configuring or initializing Authr.
 ///

@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use uniroute::{HttpRequest, HttpResponse, StatusCode, extract};
 use utoipa::ToSchema;
 
-use authr_core::AuthrPool;
+use authr_core::AuthrStore;
 
 use crate::auth::{
     AuthPluginContext,
@@ -75,13 +75,13 @@ impl_auth_error_response!(UnlinkAccountError);
 #[tracing::instrument(name = "unlink_account", skip_all, err)]
 pub async fn unlink_account<P>(
     req: HttpRequest,
-    store: extract::Data<AuthrPool<P>>,
+    store: extract::Data<AuthrStore<P>>,
     plugin_ctx: extract::Data<AuthPluginContext>,
     body: extract::Json<UnlinkAccountRequest>,
 ) -> Result<HttpResponse, UnlinkAccountError>
 where
     P: Send + Sync + 'static,
-    AuthrPool<P>: AuthDatabaseOperations,
+    AuthrStore<P>: AuthDatabaseOperations,
 {
     let config = &plugin_ctx.config;
 

@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use uniroute::{HttpResponse, StatusCode, extract};
 use utoipa::ToSchema;
 
-use authr_core::AuthrPool;
+use authr_core::AuthrStore;
 
 use super::VERIFICATION_PREFIX_RESET_PASSWORD;
 use crate::auth::{
@@ -99,14 +99,14 @@ impl_auth_error_response!(ResetPasswordError);
 )]
 #[tracing::instrument(name = "reset_password", skip_all, err)]
 pub async fn reset_password<P>(
-    store: extract::Data<AuthrPool<P>>,
+    store: extract::Data<AuthrStore<P>>,
     plugin_ctx: extract::Data<AuthPluginContext>,
     query: Option<extract::Query<ResetPasswordQuery>>,
     body: extract::Json<ResetPasswordRequest>,
 ) -> Result<HttpResponse, ResetPasswordError>
 where
     P: Send + Sync + 'static,
-    AuthrPool<P>: AuthDatabaseOperations,
+    AuthrStore<P>: AuthDatabaseOperations,
 {
     let store = store.into_inner();
     let store = store.as_ref();

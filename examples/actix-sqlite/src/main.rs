@@ -59,7 +59,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 .collect(),
         })
         .rate_limit(RateLimitConfig::default())
-        .database(Arc::new(pool))
+        .store(Arc::new(pool))
         .plugin(AuthPlugin::new({
             let email_sender = Arc::new(ConsoleEmailSender);
 

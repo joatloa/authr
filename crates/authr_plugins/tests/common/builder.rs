@@ -31,7 +31,7 @@ impl AuthrTestBuilder {
         let authr = Authr::new()
             .rate_limit(RateLimitConfig::disabled())
             .config(config)
-            .database(pool);
+            .store(pool);
 
         Self {
             authr,
@@ -54,7 +54,7 @@ impl AuthrTestBuilder {
         let authr = Authr::new()
             .rate_limit(RateLimitConfig::disabled())
             .config(config)
-            .database(pool);
+            .store(pool);
 
         Self {
             authr,

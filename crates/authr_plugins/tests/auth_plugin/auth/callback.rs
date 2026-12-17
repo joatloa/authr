@@ -1,6 +1,6 @@
 use std::error::Error;
 
-use authr_core::AuthrPool;
+use authr_core::AuthrStore;
 use authr_oauth::{OAuthTransaction, SocialProviders};
 use authr_plugins::{
     auth::{
@@ -131,10 +131,10 @@ async fn oauth_callback_rejects_expired_transaction() -> Result<(), Box<dyn Erro
         .build()
         .await?;
 
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
     // Expired OAuth transaction
-    pool.create_verification(Verification::new(
+    store.create_verification(Verification::new(
         "oauth:expired-state".to_owned(),
         "{}".to_owned(),
         Utc::now() - Duration::minutes(1),
@@ -168,10 +168,10 @@ async fn oauth_callback_rejects_malformed_transaction() -> Result<(), Box<dyn Er
         .build()
         .await?;
 
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
     // Malformed OAuth transaction
-    pool.create_verification(Verification::new(
+    store.create_verification(Verification::new(
         "oauth:malformed-state".to_owned(),
         "not-json".to_owned(),
         Utc::now() + Duration::minutes(5),
@@ -204,7 +204,7 @@ async fn oauth_callback_rejects_provider_mismatch() -> Result<(), Box<dyn Error 
         .build()
         .await?;
 
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
     // OAuth transaction for a different provider
     let transaction = OAuthTransaction {
@@ -215,7 +215,7 @@ async fn oauth_callback_rejects_provider_mismatch() -> Result<(), Box<dyn Error 
         link: None,
         browser_binding_hash: "unused".to_owned(),
     };
-    pool.create_verification(Verification::new(
+    store.create_verification(Verification::new(
         "oauth:mismatched-state".to_owned(),
         serde_json::to_string(&transaction)?,
         Utc::now() + Duration::minutes(5),
@@ -251,7 +251,7 @@ async fn oauth_callback_rejects_missing_browser_binding() -> Result<(), Box<dyn 
         .build()
         .await?;
 
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
     // OAuth transaction with an expected browser binding
     let transaction = OAuthTransaction {
@@ -260,9 +260,9 @@ async fn oauth_callback_rejects_missing_browser_binding() -> Result<(), Box<dyn 
         callback_url: None,
         nonce: None,
         link: None,
-        browser_binding_hash: pool.hash_session_token("expected-binding")?,
+        browser_binding_hash: store.hash_session_token("expected-binding")?,
     };
-    pool.create_verification(Verification::new(
+    store.create_verification(Verification::new(
         "oauth:missing-binding".to_owned(),
         serde_json::to_string(&transaction)?,
         Utc::now() + Duration::minutes(5),
@@ -296,7 +296,7 @@ async fn oauth_callback_rejects_invalid_browser_binding() -> Result<(), Box<dyn 
         .build()
         .await?;
 
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
     // OAuth transaction with an expected browser binding
     let transaction = OAuthTransaction {
@@ -305,9 +305,9 @@ async fn oauth_callback_rejects_invalid_browser_binding() -> Result<(), Box<dyn 
         callback_url: None,
         nonce: None,
         link: None,
-        browser_binding_hash: pool.hash_session_token("expected-binding")?,
+        browser_binding_hash: store.hash_session_token("expected-binding")?,
     };
-    pool.create_verification(Verification::new(
+    store.create_verification(Verification::new(
         "oauth:invalid-binding".to_owned(),
         serde_json::to_string(&transaction)?,
         Utc::now() + Duration::minutes(5),
@@ -342,7 +342,7 @@ async fn oauth_callback_consumes_transaction() -> Result<(), Box<dyn Error + Sen
         .build()
         .await?;
 
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
     let binding = "matching-browser-binding";
 
     // OAuth transaction with a matching browser binding
@@ -352,9 +352,9 @@ async fn oauth_callback_consumes_transaction() -> Result<(), Box<dyn Error + Sen
         callback_url: None,
         nonce: None,
         link: None,
-        browser_binding_hash: pool.hash_session_token(binding)?,
+        browser_binding_hash: store.hash_session_token(binding)?,
     };
-    pool.create_verification(Verification::new(
+    store.create_verification(Verification::new(
         "oauth:consume-state".to_owned(),
         serde_json::to_string(&transaction)?,
         Utc::now() + Duration::minutes(5),
@@ -372,7 +372,7 @@ async fn oauth_callback_consumes_transaction() -> Result<(), Box<dyn Error + Sen
 
     // Database - OAuth transaction
     assert!(
-        pool.find_verification_by_identifier("oauth:consume-state")
+        store.find_verification_by_identifier("oauth:consume-state")
             .await?
             .is_none()
     );
@@ -396,8 +396,8 @@ async fn oauth_callback_returns_provider_error() -> Result<(), Box<dyn Error + S
         .build()
         .await?;
 
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
-    seed_oauth_transaction(pool, "provider-error", "binding").await?;
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
+    seed_oauth_transaction(store, "provider-error", "binding").await?;
 
     // ----- Execute
     let (status, _, body) = request_oauth_callback(
@@ -432,8 +432,8 @@ async fn oauth_callback_removes_binding_cookie_on_provider_error()
         .build()
         .await?;
 
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
-    seed_oauth_transaction(pool, "provider-error-cookie", "binding").await?;
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
+    seed_oauth_transaction(store, "provider-error-cookie", "binding").await?;
 
     // ----- Execute
     let (_, headers, _) = request_oauth_callback(
@@ -480,8 +480,8 @@ async fn oauth_callback_rejects_missing_authorization_code()
         .build()
         .await?;
 
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
-    seed_oauth_transaction(pool, "missing-code", "binding").await?;
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
+    seed_oauth_transaction(store, "missing-code", "binding").await?;
 
     // ----- Execute
     let (status, _, _) =
@@ -494,7 +494,7 @@ async fn oauth_callback_rejects_missing_authorization_code()
 
     // Database - OAuth transaction
     assert!(
-        pool.find_verification_by_identifier("oauth:missing-code")
+        store.find_verification_by_identifier("oauth:missing-code")
             .await?
             .is_none()
     );
@@ -518,8 +518,8 @@ async fn oauth_callback_handles_token_exchange_failure() -> Result<(), Box<dyn E
         .build()
         .await?;
 
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
-    seed_oauth_transaction(pool, "token-exchange-failure", "binding").await?;
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
+    seed_oauth_transaction(store, "token-exchange-failure", "binding").await?;
 
     // ----- Execute
     let (status, _, body) = request_oauth_callback(
@@ -557,8 +557,8 @@ async fn oauth_callback_handles_provider_user_info_failure()
         .build()
         .await?;
 
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
-    seed_oauth_transaction(pool, "user-info-failure", "binding").await?;
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
+    seed_oauth_transaction(store, "user-info-failure", "binding").await?;
 
     // ----- Execute
     let (status, _, body) = request_oauth_callback(
@@ -593,11 +593,11 @@ async fn identify_oauth_callback_returns_sign_in_for_sign_in_transaction()
         .auth_plugin()
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
-    seed_oauth_transaction(&pool, "sign-in-state", "binding-token").await?;
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
+    seed_oauth_transaction(&store, "sign-in-state", "binding-token").await?;
 
     // ----- Execute
-    let flow = identify_oauth_callback(&pool, "sign-in-state").await?;
+    let flow = identify_oauth_callback(&store, "sign-in-state").await?;
 
     // ----- Verify
 
@@ -617,7 +617,7 @@ async fn identify_oauth_callback_returns_link_account_for_link_transaction()
         .auth_plugin()
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
     let transaction = OAuthTransaction {
         provider_id: "test".to_owned(),
         code_verifier: "verifier".to_owned(),
@@ -629,7 +629,7 @@ async fn identify_oauth_callback_returns_link_account_for_link_transaction()
         }),
         browser_binding_hash: "binding-hash".to_owned(),
     };
-    pool.create_verification(Verification::new(
+    store.create_verification(Verification::new(
         "oauth:link-state".to_owned(),
         serde_json::to_string(&transaction)?,
         Utc::now() + Duration::minutes(5),
@@ -637,7 +637,7 @@ async fn identify_oauth_callback_returns_link_account_for_link_transaction()
     .await?;
 
     // ----- Execute
-    let flow = identify_oauth_callback(&pool, "link-state").await?;
+    let flow = identify_oauth_callback(&store, "link-state").await?;
 
     // ----- Verify
 
@@ -657,10 +657,10 @@ async fn identify_oauth_callback_rejects_unknown_state() -> Result<(), Box<dyn E
         .auth_plugin()
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
     // ----- Execute
-    let result = identify_oauth_callback(&pool, "unknown-state").await;
+    let result = identify_oauth_callback(&store, "unknown-state").await;
 
     // ----- Verify
 
@@ -683,8 +683,8 @@ async fn identify_oauth_callback_rejects_malformed_transaction()
         .auth_plugin()
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
-    pool.create_verification(Verification::new(
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
+    store.create_verification(Verification::new(
         "oauth:malformed-identify".to_owned(),
         "not-json".to_owned(),
         Utc::now() + Duration::minutes(5),
@@ -692,7 +692,7 @@ async fn identify_oauth_callback_rejects_malformed_transaction()
     .await?;
 
     // ----- Execute
-    let result = identify_oauth_callback(&pool, "malformed-identify").await;
+    let result = identify_oauth_callback(&store, "malformed-identify").await;
 
     // ----- Verify
 
@@ -715,7 +715,7 @@ async fn identify_oauth_callback_rejects_expired_transaction()
         .auth_plugin()
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
     let transaction = OAuthTransaction {
         provider_id: "test".to_owned(),
         code_verifier: "verifier".to_owned(),
@@ -724,7 +724,7 @@ async fn identify_oauth_callback_rejects_expired_transaction()
         link: None,
         browser_binding_hash: "binding-hash".to_owned(),
     };
-    pool.create_verification(Verification::new(
+    store.create_verification(Verification::new(
         "oauth:expired-identify".to_owned(),
         serde_json::to_string(&transaction)?,
         Utc::now() - Duration::minutes(1),
@@ -732,7 +732,7 @@ async fn identify_oauth_callback_rejects_expired_transaction()
     .await?;
 
     // ----- Execute
-    let result = identify_oauth_callback(&pool, "expired-identify").await;
+    let result = identify_oauth_callback(&store, "expired-identify").await;
 
     // ----- Verify
 

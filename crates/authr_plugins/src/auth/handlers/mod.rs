@@ -18,7 +18,7 @@ use user::*;
 
 use uniroute::Endpoint;
 
-use authr_core::AuthrPool;
+use authr_core::AuthrStore;
 
 use crate::{
     auth::database::AuthDatabaseOperations,
@@ -29,7 +29,7 @@ use crate::{
 pub fn auth_endpoints<P>(base_path: &str) -> Vec<Endpoint>
 where
     P: Send + Sync + 'static,
-    AuthrPool<P>: AuthDatabaseOperations,
+    AuthrStore<P>: AuthDatabaseOperations,
 {
     [
         // ---------- Auth Flow

@@ -4,7 +4,7 @@ use uniroute::{HttpRequest, HttpResponse, StatusCode, extract};
 use utoipa::ToSchema;
 
 use authr_core::{
-    AuthrConfig, AuthrPool, crypto::generate_random_token, middleware::get_request_origin,
+    AuthrConfig, AuthrStore, crypto::generate_random_token, middleware::get_request_origin,
 };
 
 use super::VERIFICATION_PREFIX_DELETE_USER;
@@ -117,14 +117,14 @@ impl_auth_error_response!(DeleteUserError);
 #[tracing::instrument(name = "delete_user", skip_all, err)]
 pub async fn delete_user<P>(
     req: HttpRequest,
-    store: extract::Data<AuthrPool<P>>,
+    store: extract::Data<AuthrStore<P>>,
     authr_cfg: extract::Data<AuthrConfig>,
     plugin_ctx: extract::Data<AuthPluginContext>,
     body: extract::Json<DeleteUserRequest>,
 ) -> Result<HttpResponse, DeleteUserError>
 where
     P: Send + Sync + 'static,
-    AuthrPool<P>: AuthDatabaseOperations,
+    AuthrStore<P>: AuthDatabaseOperations,
 {
     let config = &plugin_ctx.config;
     let body = body.into_inner();

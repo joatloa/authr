@@ -1,6 +1,6 @@
 use std::error::Error;
 
-use authr_core::AuthrPool;
+use authr_core::AuthrStore;
 use authr_plugins::{
     auth::{
         database::operations::AuthDatabaseOperations, handlers::session::GET_SESSION_PATH,
@@ -102,12 +102,12 @@ async fn get_session_returns_null_for_expired_session() -> Result<(), Box<dyn Er
         .auth_plugin()
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
-    let user = seed_user(pool, TEST_EMAIL).await;
+    let user = seed_user(store, TEST_EMAIL).await;
     let session = Session::new(user.id, None, None);
     let token = session.token.clone();
-    pool.create_session(session, Duration::seconds(-1)).await?;
+    store.create_session(session, Duration::seconds(-1)).await?;
 
     // ----- Execute
     let (status, body) = request_get_session(&router, Some(&token)).await;
@@ -119,7 +119,7 @@ async fn get_session_returns_null_for_expired_session() -> Result<(), Box<dyn Er
     assert!(body.is_null());
 
     // Database - Session record
-    assert!(pool.find_session_by_token(&token).await?.is_none());
+    assert!(store.find_session_by_token(&token).await?.is_none());
 
     Ok(())
 }

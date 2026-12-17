@@ -1,6 +1,6 @@
 use std::error::Error;
 
-use authr_core::AuthrPool;
+use authr_core::AuthrStore;
 use authr_plugins::{
     auth::{
         database::operations::AuthDatabaseOperations, handlers::account::LIST_ACCOUNTS_PATH,
@@ -58,11 +58,11 @@ async fn list_accounts_returns_accounts_for_authenticated_user()
         .auth_plugin()
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
-    let user = seed_user(pool, TEST_EMAIL).await;
-    let token = seed_session(pool, &user).await;
-    seed_social_account(pool, &user, "test", "provider-user").await;
+    let user = seed_user(store, TEST_EMAIL).await;
+    let token = seed_session(store, &user).await;
+    seed_social_account(store, &user, "test", "provider-user").await;
 
     // ----- Execute
     let (status, body) = request_list_accounts(&router, Some(&token)).await;
@@ -76,7 +76,7 @@ async fn list_accounts_returns_accounts_for_authenticated_user()
     assert_eq!(accounts.len(), 1);
 
     // Database - Account records
-    let accounts = pool.find_accounts_by_user_id(&user.id.to_string()).await?;
+    let accounts = store.find_accounts_by_user_id(&user.id.to_string()).await?;
     assert_eq!(accounts.len(), 1);
 
     Ok(())
@@ -91,11 +91,11 @@ async fn list_accounts_maps_account_fields() -> Result<(), Box<dyn Error + Send 
         .auth_plugin()
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
-    let user = seed_user(pool, TEST_EMAIL).await;
-    let token = seed_session(pool, &user).await;
-    let account = seed_social_account(pool, &user, "test", "provider-user").await;
+    let user = seed_user(store, TEST_EMAIL).await;
+    let token = seed_session(store, &user).await;
+    let account = seed_social_account(store, &user, "test", "provider-user").await;
 
     let account_id = account.id.to_string();
     let user_id = account.user_id.to_string();
@@ -133,10 +133,10 @@ async fn list_accounts_parses_scopes() -> Result<(), Box<dyn Error + Send + Sync
         .auth_plugin()
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
-    let user = seed_user(pool, TEST_EMAIL).await;
-    let token = seed_session(pool, &user).await;
+    let user = seed_user(store, TEST_EMAIL).await;
+    let token = seed_session(store, &user).await;
 
     let account = Account::new_social(
         user.id,
@@ -150,7 +150,7 @@ async fn list_accounts_parses_scopes() -> Result<(), Box<dyn Error + Send + Sync
         None,
     );
     let account_id = account.id.to_string();
-    pool.create_account(account).await?;
+    store.create_account(account).await?;
 
     // ----- Execute
     let (status, body) = request_list_accounts(&router, Some(&token)).await;
@@ -185,10 +185,10 @@ async fn list_accounts_returns_null_scopes_when_absent() -> Result<(), Box<dyn E
         .auth_plugin()
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
-    let user = seed_user(pool, TEST_EMAIL).await;
-    let token = seed_session(pool, &user).await;
+    let user = seed_user(store, TEST_EMAIL).await;
+    let token = seed_session(store, &user).await;
 
     let account = Account::new_social(
         user.id,
@@ -202,7 +202,7 @@ async fn list_accounts_returns_null_scopes_when_absent() -> Result<(), Box<dyn E
         None,
     );
     let account_id = account.id.to_string();
-    pool.create_account(account).await?;
+    store.create_account(account).await?;
 
     // ----- Execute
     let (status, body) = request_list_accounts(&router, Some(&token)).await;

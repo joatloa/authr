@@ -1,6 +1,6 @@
 use std::error::Error;
 
-use authr_core::AuthrPool;
+use authr_core::AuthrStore;
 use authr_oauth::OAuthTransaction;
 use authr_plugins::{
     auth::{
@@ -21,8 +21,8 @@ use crate::common::{TEST_NAME, TEST_PASSWORD};
 
 // ----- Seed User/Account/Session
 
-pub async fn seed_user(pool: &AuthrPool<SqlxPool>, email: &str) -> User {
-    pool.create_user(User::new(
+pub async fn seed_user(store: &AuthrStore<SqlxPool>, email: &str) -> User {
+    store.create_user(User::new(
         TEST_NAME.to_owned(),
         email.to_owned(),
         false,
@@ -33,7 +33,7 @@ pub async fn seed_user(pool: &AuthrPool<SqlxPool>, email: &str) -> User {
 }
 
 pub async fn seed_social_account(
-    pool: &AuthrPool<SqlxPool>,
+    store: &AuthrStore<SqlxPool>,
     user: &User,
     provider_id: &str,
     account_id: &str,
@@ -50,15 +50,15 @@ pub async fn seed_social_account(
         None,
     );
 
-    pool.create_account(account).await.unwrap()
+    store.create_account(account).await.unwrap()
 }
 
 pub async fn seed_oidc_account(
-    pool: &AuthrPool<SqlxPool>,
+    store: &AuthrStore<SqlxPool>,
     user: &User,
     provider_id: &str,
 ) -> Result<(), Box<dyn Error + Send + Sync>> {
-    pool.create_account(Account::new_social(
+    store.create_account(Account::new_social(
         user.id,
         provider_id.to_owned(),
         "provider-user".to_owned(),
@@ -74,20 +74,20 @@ pub async fn seed_oidc_account(
     Ok(())
 }
 
-// Creates a credential account using the pool's configured password hasher.
-pub async fn seed_credential_account(pool: &AuthrPool<SqlxPool>, user: &User) -> Account {
-    let password_hash = pool.hash_password(TEST_PASSWORD.to_string()).await.unwrap();
+// Creates a credential account using the store's configured password hasher.
+pub async fn seed_credential_account(store: &AuthrStore<SqlxPool>, user: &User) -> Account {
+    let password_hash = store.hash_password(TEST_PASSWORD.to_string()).await.unwrap();
 
     let account_data = Account::new_credential(user.id, password_hash);
 
-    pool.create_account(account_data).await.unwrap()
+    store.create_account(account_data).await.unwrap()
 }
 
-pub async fn seed_session(pool: &AuthrPool<SqlxPool>, user: &User) -> String {
+pub async fn seed_session(store: &AuthrStore<SqlxPool>, user: &User) -> String {
     let session = Session::new(user.id, None, None);
     let token = session.token.clone();
 
-    pool.create_session(session, Duration::days(1))
+    store.create_session(session, Duration::days(1))
         .await
         .unwrap();
 
@@ -98,12 +98,12 @@ pub async fn seed_session(pool: &AuthrPool<SqlxPool>, user: &User) -> String {
 
 /// Stores a deletion verification for the given user ID.
 pub async fn seed_delete_user_verification(
-    pool: &AuthrPool<SqlxPool>,
+    store: &AuthrStore<SqlxPool>,
     token: &str,
     value: &str,
     lifetime: Duration,
 ) -> Result<(), Box<dyn Error + Send + Sync>> {
-    pool.create_verification(Verification::new(
+    store.create_verification(Verification::new(
         format!("{VERIFICATION_PREFIX_DELETE_USER}{token}"),
         value.to_owned(),
         Utc::now() + lifetime,
@@ -114,12 +114,12 @@ pub async fn seed_delete_user_verification(
 }
 
 pub async fn seed_password_reset_token(
-    pool: &AuthrPool<SqlxPool>,
+    store: &AuthrStore<SqlxPool>,
     token: &str,
     user_id: &str,
     lifetime: Duration,
 ) -> Result<(), Box<dyn Error + Send + Sync>> {
-    pool.create_verification(Verification::new(
+    store.create_verification(Verification::new(
         format!("{VERIFICATION_PREFIX_RESET_PASSWORD}{token}"),
         user_id.to_owned(),
         Utc::now() + lifetime,
@@ -129,7 +129,7 @@ pub async fn seed_password_reset_token(
 }
 
 pub async fn seed_oauth_transaction(
-    pool: &AuthrPool<SqlxPool>,
+    store: &AuthrStore<SqlxPool>,
     state: &str,
     binding: &str,
 ) -> Result<(), Box<dyn Error + Send + Sync>> {
@@ -139,10 +139,10 @@ pub async fn seed_oauth_transaction(
         callback_url: None,
         nonce: None,
         link: None,
-        browser_binding_hash: pool.hash_session_token(binding)?,
+        browser_binding_hash: store.hash_session_token(binding)?,
     };
 
-    pool.create_verification(Verification::new(
+    store.create_verification(Verification::new(
         format!("{VERIFICATION_PREFIX_OAUTH}{state}"),
         serde_json::to_string(&transaction)?,
         Utc::now() + Duration::minutes(5),

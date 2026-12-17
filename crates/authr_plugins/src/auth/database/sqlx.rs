@@ -1,7 +1,7 @@
 use async_trait::async_trait;
 use chrono::{DateTime, Duration, Utc};
 
-use authr_core::{AuthrPool, crypto::AuthrCrypto};
+use authr_core::{AuthrStore, crypto::AuthrCrypto};
 
 use crate::{
     auth::{
@@ -445,7 +445,7 @@ fn verification_update(
 // -------------------- AuthDatabaseOperations --------------------
 
 #[async_trait]
-impl AuthDatabaseOperations for AuthrPool<SqlxPool> {
+impl AuthDatabaseOperations for AuthrStore<SqlxPool> {
     // -------------------- Users --------------------
     async fn create_user(&self, mut user_data: User) -> Result<User, DatabaseOperationsError> {
         let schema = self.extension::<AuthColumns>().ok_or_else(|| {

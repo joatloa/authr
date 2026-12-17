@@ -1,6 +1,6 @@
 use authr_core::{
-    AuthrPool,
-    pool::{AuthrDatabaseSchema, EntitySchema, FieldSchema, FieldType, SchemaError},
+    AuthrStore,
+    store::{AuthrDatabaseSchema, EntitySchema, FieldSchema, FieldType, SchemaError},
 };
 
 use crate::common::DatabaseOperationsError;
@@ -206,11 +206,11 @@ pub(crate) struct AuthColumns {
 
 impl AuthColumns {
     /// Resolves the auth entities from the database's shared schema registry.
-    pub(crate) fn load<P>(database: &AuthrPool<P>) -> Result<Self, DatabaseOperationsError>
+    pub(crate) fn load<P>(store: &AuthrStore<P>) -> Result<Self, DatabaseOperationsError>
     where
         P: Send + Sync + 'static,
     {
-        Self::resolve(&database.schema())
+        Self::resolve(&store.schema())
     }
 
     pub(crate) fn resolve(schema: &AuthrDatabaseSchema) -> Result<Self, DatabaseOperationsError> {

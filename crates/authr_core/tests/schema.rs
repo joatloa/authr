@@ -1,4 +1,4 @@
-use authr_core::pool::{AuthrDatabaseSchema, EntitySchema, FieldSchema, FieldType, SchemaError};
+use authr_core::store::{AuthrDatabaseSchema, EntitySchema, FieldSchema, FieldType, SchemaError};
 
 fn field(name: &str, column: &str) -> FieldSchema {
     FieldSchema::new(name, column, FieldType::String)

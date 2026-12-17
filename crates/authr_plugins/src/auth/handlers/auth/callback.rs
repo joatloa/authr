@@ -5,7 +5,7 @@ use uniroute::{HttpRequest, HttpResponse, StatusCode, extract, header, types::Bo
 use url::Url;
 use utoipa::ToSchema;
 
-use authr_core::{AuthrConfig, AuthrPool, middleware::get_request_origin};
+use authr_core::{AuthrConfig, AuthrStore, middleware::get_request_origin};
 use authr_oauth::{OAuthTransaction, PkceCodeVerifier, ProviderUser, TokenResponse};
 
 use super::VERIFICATION_PREFIX_OAUTH;
@@ -177,14 +177,14 @@ impl_auth_error_response!(OAuthCallbackError);
 pub async fn callback<P>(
     req: HttpRequest,
     query: extract::Query<OAuthCallbackQuery>,
-    store: extract::Data<AuthrPool<P>>,
+    store: extract::Data<AuthrStore<P>>,
     authr_cfg: extract::Data<AuthrConfig>,
     plugin_ctx: extract::Data<AuthPluginContext>,
     path: extract::Path<OAuthCallbackPath>,
 ) -> Result<HttpResponse, OAuthCallbackError>
 where
     P: Send + Sync + 'static,
-    AuthrPool<P>: AuthDatabaseOperations,
+    AuthrStore<P>: AuthDatabaseOperations,
 {
     // ----- Extract callback parameters
     let provider_id = path.into_inner().provider;
@@ -249,7 +249,7 @@ where
 // -------------------- OAuth Sign In Callback --------------------
 
 async fn handle_oauth_callback<P>(
-    store: &AuthrPool<P>,
+    store: &AuthrStore<P>,
     plugin_ctx: &AuthPluginContext,
     provider_id: &str,
     browser_binding_token: Option<&str>,
@@ -260,7 +260,7 @@ async fn handle_oauth_callback<P>(
 ) -> Result<HttpResponse<BoxBody>, OAuthCallbackError>
 where
     P: Send + Sync + 'static,
-    AuthrPool<P>: AuthDatabaseOperations,
+    AuthrStore<P>: AuthDatabaseOperations,
 {
     let state = query
         .state
@@ -604,7 +604,7 @@ where
 // -------------------- OAuth Account Link Callback --------------------
 
 async fn handle_account_link_callback<P>(
-    store: &AuthrPool<P>,
+    store: &AuthrStore<P>,
     plugin_ctx: &AuthPluginContext,
     provider_id: &str,
     browser_binding_token: Option<&str>,
@@ -613,7 +613,7 @@ async fn handle_account_link_callback<P>(
 ) -> Result<HttpResponse<BoxBody>, OAuthCallbackError>
 where
     P: Send + Sync + 'static,
-    AuthrPool<P>: AuthDatabaseOperations,
+    AuthrStore<P>: AuthDatabaseOperations,
 {
     let plugin_cfg = &plugin_ctx.config;
 
@@ -922,12 +922,12 @@ where
 // -------------------- Helpers --------------------
 
 pub async fn identify_oauth_callback<P>(
-    store: &AuthrPool<P>,
+    store: &AuthrStore<P>,
     state: &str,
 ) -> Result<OAuthCallbackFlow, OAuthCallbackError>
 where
     P: Send + Sync + 'static,
-    AuthrPool<P>: AuthDatabaseOperations,
+    AuthrStore<P>: AuthDatabaseOperations,
 {
     let identifier = format!("{VERIFICATION_PREFIX_OAUTH}{state}");
 

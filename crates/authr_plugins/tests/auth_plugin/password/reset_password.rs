@@ -1,6 +1,6 @@
 use std::error::Error;
 
-use authr_core::AuthrPool;
+use authr_core::AuthrStore;
 use authr_plugins::{
     auth::{
         database::operations::AuthDatabaseOperations, handlers::password::RESET_PASSWORD_PATH,
@@ -62,7 +62,7 @@ async fn reset_password_updates_password_with_body_token()
         .auth_plugin()
         .build()
         .await?;
-    let store = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
     let user = seed_user(store, TEST_EMAIL).await;
     seed_credential_account(store, &user).await;
@@ -116,7 +116,7 @@ async fn reset_password_updates_password_with_query_token()
         .auth_plugin()
         .build()
         .await?;
-    let store = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
     let user = seed_user(store, TEST_EMAIL).await;
     seed_credential_account(store, &user).await;
@@ -162,7 +162,7 @@ async fn reset_password_prefers_body_token_over_query_token()
         .auth_plugin()
         .build()
         .await?;
-    let store = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
     let user = seed_user(store, TEST_EMAIL).await;
     seed_credential_account(store, &user).await;
@@ -220,7 +220,7 @@ async fn reset_password_hashes_new_password() -> Result<(), Box<dyn Error + Send
         .auth_plugin()
         .build()
         .await?;
-    let store = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
     let user = seed_user(store, TEST_EMAIL).await;
     seed_credential_account(store, &user).await;
@@ -266,7 +266,7 @@ async fn reset_password_consumes_verification() -> Result<(), Box<dyn Error + Se
         .auth_plugin()
         .build()
         .await?;
-    let store = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
     let user = seed_user(store, TEST_EMAIL).await;
     seed_credential_account(store, &user).await;
@@ -312,7 +312,7 @@ async fn reset_password_revokes_sessions_when_configured()
         .auth_plugin()
         .build()
         .await?;
-    let store = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
     let user = seed_user(store, TEST_EMAIL).await;
     seed_credential_account(store, &user).await;
@@ -361,7 +361,7 @@ async fn reset_password_preserves_sessions_when_revocation_disabled()
         })
         .build()
         .await?;
-    let store = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
     let user = seed_user(store, TEST_EMAIL).await;
     seed_credential_account(store, &user).await;
@@ -536,7 +536,7 @@ async fn reset_password_rejects_expired_token() -> Result<(), Box<dyn Error + Se
         .auth_plugin()
         .build()
         .await?;
-    let store = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
     let user = seed_user(store, TEST_EMAIL).await;
     seed_credential_account(store, &user).await;
@@ -571,7 +571,7 @@ async fn reset_password_rejects_missing_user() -> Result<(), Box<dyn Error + Sen
         .auth_plugin()
         .build()
         .await?;
-    let store = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
     seed_password_reset_token(
         store,
@@ -605,7 +605,7 @@ async fn reset_password_rejects_missing_credential_account()
         .auth_plugin()
         .build()
         .await?;
-    let store = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
     let user = seed_user(store, TEST_EMAIL).await;
     seed_password_reset_token(

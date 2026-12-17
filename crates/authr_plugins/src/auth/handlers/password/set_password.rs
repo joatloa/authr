@@ -3,7 +3,7 @@ use uniroute::{HttpRequest, HttpResponse, StatusCode, extract};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use authr_core::AuthrPool;
+use authr_core::AuthrStore;
 
 use crate::auth::{
     AuthPluginContext,
@@ -90,13 +90,13 @@ impl_auth_error_response!(SetPasswordError);
 #[tracing::instrument(name = "set_password", skip_all)]
 pub async fn set_password<P>(
     req: HttpRequest,
-    store: extract::Data<AuthrPool<P>>,
+    store: extract::Data<AuthrStore<P>>,
     plugin_ctx: extract::Data<AuthPluginContext>,
     body: extract::Json<SetPasswordRequest>,
 ) -> Result<HttpResponse, SetPasswordError>
 where
     P: Send + Sync + 'static,
-    AuthrPool<P>: AuthDatabaseOperations,
+    AuthrStore<P>: AuthDatabaseOperations,
 {
     let store = store.into_inner();
     let store = store.as_ref();

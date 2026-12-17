@@ -1,6 +1,6 @@
 use std::error::Error;
 
-use authr_core::AuthrPool;
+use authr_core::AuthrStore;
 use authr_plugins::{
     auth::{
         database::operations::AuthDatabaseOperations, handlers::session::REVOKE_OTHER_SESSIONS_PATH,
@@ -22,7 +22,7 @@ use crate::{
     utils::{
         fixtures::{seed_session, seed_user},
         log::init_tracing,
-        pool::execute_sql,
+        store::execute_sql,
         requests::{assert_error_message, set_cookie},
     },
 };
@@ -67,12 +67,12 @@ async fn revoke_other_sessions_deletes_other_user_sessions()
         .auth_plugin()
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
     let token = sign_up(&router).await?.token.unwrap();
-    let user = pool.find_user_by_email(TEST_EMAIL).await?.unwrap();
-    let second = seed_session(pool, &user).await;
-    let third = seed_session(pool, &user).await;
+    let user = store.find_user_by_email(TEST_EMAIL).await?.unwrap();
+    let second = seed_session(store, &user).await;
+    let third = seed_session(store, &user).await;
 
     // ----- Execute
     let (status, _, body) = request_revoke_other_sessions(&router, Some(&token)).await;
@@ -84,8 +84,8 @@ async fn revoke_other_sessions_deletes_other_user_sessions()
     assert_eq!(body["success"], true);
 
     // Database - Session records
-    assert!(pool.find_session_by_token(&second).await?.is_none());
-    assert!(pool.find_session_by_token(&third).await?.is_none());
+    assert!(store.find_session_by_token(&second).await?.is_none());
+    assert!(store.find_session_by_token(&third).await?.is_none());
 
     Ok(())
 }
@@ -100,11 +100,11 @@ async fn revoke_other_sessions_preserves_current_session()
         .auth_plugin()
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
     let token = sign_up(&router).await?.token.unwrap();
-    let user = pool.find_user_by_email(TEST_EMAIL).await?.unwrap();
-    seed_session(pool, &user).await;
+    let user = store.find_user_by_email(TEST_EMAIL).await?.unwrap();
+    seed_session(store, &user).await;
 
     // ----- Execute
     let (status, _, _) = request_revoke_other_sessions(&router, Some(&token)).await;
@@ -115,9 +115,9 @@ async fn revoke_other_sessions_preserves_current_session()
     assert_eq!(status, StatusCode::OK);
 
     // Database - Session records
-    let sessions = pool.find_sessions_by_user_id(&user.id.to_string()).await?;
+    let sessions = store.find_sessions_by_user_id(&user.id.to_string()).await?;
     assert_eq!(sessions.len(), 1);
-    assert!(pool.find_session_by_token(&token).await?.is_some());
+    assert!(store.find_session_by_token(&token).await?.is_some());
 
     Ok(())
 }
@@ -132,11 +132,11 @@ async fn revoke_other_sessions_does_not_clear_current_session_cookie()
         .auth_plugin()
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
     let token = sign_up(&router).await?.token.unwrap();
-    let user = pool.find_user_by_email(TEST_EMAIL).await?.unwrap();
-    seed_session(pool, &user).await;
+    let user = store.find_user_by_email(TEST_EMAIL).await?.unwrap();
+    seed_session(store, &user).await;
 
     // ----- Execute
     let (status, headers, _) = request_revoke_other_sessions(&router, Some(&token)).await;
@@ -150,7 +150,7 @@ async fn revoke_other_sessions_does_not_clear_current_session_cookie()
     assert!(set_cookie(&headers).is_none());
 
     // Database - Current session record
-    assert!(pool.find_session_by_token(&token).await?.is_some());
+    assert!(store.find_session_by_token(&token).await?.is_some());
 
     Ok(())
 }
@@ -165,11 +165,11 @@ async fn revoke_other_sessions_does_not_delete_other_users_sessions()
         .auth_plugin()
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
     let token = sign_up(&router).await?.token.unwrap();
-    let other_user = seed_user(pool, "other@example.com").await;
-    let other_token = seed_session(pool, &other_user).await;
+    let other_user = seed_user(store, "other@example.com").await;
+    let other_token = seed_session(store, &other_user).await;
 
     // ----- Execute
     let (status, _, _) = request_revoke_other_sessions(&router, Some(&token)).await;
@@ -180,7 +180,7 @@ async fn revoke_other_sessions_does_not_delete_other_users_sessions()
     assert_eq!(status, StatusCode::OK);
 
     // Database - Other user's session record
-    assert!(pool.find_session_by_token(&other_token).await?.is_some());
+    assert!(store.find_session_by_token(&other_token).await?.is_some());
 
     Ok(())
 }
@@ -197,11 +197,11 @@ async fn revoke_other_sessions_rejects_missing_authenticated_session()
         .auth_plugin()
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
     let token = sign_up(&router).await?.token.unwrap();
-    let user = pool.find_user_by_email(TEST_EMAIL).await?.unwrap();
-    let second = seed_session(pool, &user).await;
+    let user = store.find_user_by_email(TEST_EMAIL).await?.unwrap();
+    let second = seed_session(store, &user).await;
 
     // ----- Execute
     let (status, _, body) = request_revoke_other_sessions(&router, None).await;
@@ -213,8 +213,8 @@ async fn revoke_other_sessions_rejects_missing_authenticated_session()
     assert_eq!(body["message"], "Unauthorized");
 
     // Database - Session records
-    assert!(pool.find_session_by_token(&token).await?.is_some());
-    assert!(pool.find_session_by_token(&second).await?.is_some());
+    assert!(store.find_session_by_token(&token).await?.is_some());
+    assert!(store.find_session_by_token(&second).await?.is_some());
 
     Ok(())
 }
@@ -231,11 +231,11 @@ async fn revoke_other_sessions_rejects_stale_current_session()
         })
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
     let token = sign_up(&router).await?.token.unwrap();
-    let user = pool.find_user_by_email(TEST_EMAIL).await?.unwrap();
-    let second = seed_session(pool, &user).await;
+    let user = store.find_user_by_email(TEST_EMAIL).await?.unwrap();
+    let second = seed_session(store, &user).await;
 
     tokio::time::sleep(std::time::Duration::from_millis(10)).await;
 
@@ -249,8 +249,8 @@ async fn revoke_other_sessions_rejects_stale_current_session()
     assert_error_message(&body);
 
     // Database - Session records
-    assert!(pool.find_session_by_token(&token).await?.is_some());
-    assert!(pool.find_session_by_token(&second).await?.is_some());
+    assert!(store.find_session_by_token(&token).await?.is_some());
+    assert!(store.find_session_by_token(&second).await?.is_some());
 
     Ok(())
 }
@@ -267,13 +267,13 @@ async fn revoke_other_sessions_propagates_database_errors()
         .auth_plugin()
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
     let token = sign_up(&router).await?.token.unwrap();
-    let user = pool.find_user_by_email(TEST_EMAIL).await?.unwrap();
-    let second = seed_session(pool, &user).await;
+    let user = store.find_user_by_email(TEST_EMAIL).await?.unwrap();
+    let second = seed_session(store, &user).await;
 
-    execute_sql(pool, BLOCK_SESSION_DELETION).await?;
+    execute_sql(store, BLOCK_SESSION_DELETION).await?;
 
     // ----- Execute
     let (status, _, body) = request_revoke_other_sessions(&router, Some(&token)).await;
@@ -285,8 +285,8 @@ async fn revoke_other_sessions_propagates_database_errors()
     assert_error_message(&body);
 
     // Database - Session records
-    assert!(pool.find_session_by_token(&token).await?.is_some());
-    assert!(pool.find_session_by_token(&second).await?.is_some());
+    assert!(store.find_session_by_token(&token).await?.is_some());
+    assert!(store.find_session_by_token(&second).await?.is_some());
 
     Ok(())
 }

@@ -6,7 +6,7 @@ use url::Url;
 use utoipa::ToSchema;
 
 use authr_core::{
-    AuthrConfig, AuthrPool, crypto::generate_random_token, middleware::get_request_origin,
+    AuthrConfig, AuthrStore, crypto::generate_random_token, middleware::get_request_origin,
 };
 
 use super::{
@@ -108,14 +108,14 @@ impl_auth_error_response!(VerifyEmailError);
 #[tracing::instrument(name = "verify_email", skip_all, err)]
 pub async fn verify_email<P>(
     req: HttpRequest,
-    store: extract::Data<AuthrPool<P>>,
+    store: extract::Data<AuthrStore<P>>,
     authr_cfg: extract::Data<AuthrConfig>,
     plugin_ctx: extract::Data<AuthPluginContext>,
     query: extract::Query<VerifyEmailQuery>,
 ) -> Result<HttpResponse, VerifyEmailError>
 where
     P: Send + Sync + 'static,
-    AuthrPool<P>: AuthDatabaseOperations,
+    AuthrStore<P>: AuthDatabaseOperations,
 {
     let plugin_cfg = &plugin_ctx.config;
     let query = query.into_inner();

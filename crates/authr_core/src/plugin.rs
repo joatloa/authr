@@ -13,7 +13,7 @@ use uniroute::Router;
 
 use crate::{
     config::AuthrConfig,
-    pool::{AuthrDatabaseSchema, AuthrPool, SchemaError},
+    store::{AuthrDatabaseSchema, AuthrStore, SchemaError},
 };
 
 /// Shared resources available to a plugin during initialization.
@@ -27,9 +27,9 @@ where
     /// Global Authr configuration.
     pub config: &'a AuthrConfig,
 
-    /// Shared database pool, cryptographic provider, schema registry
+    /// Shared store, cryptographic provider, schema registry
     /// and plugin extensions.
-    pub database: &'a AuthrPool<P>,
+    pub store: &'a AuthrStore<P>,
 
     /// Application router to which the plugin can register endpoints
     /// and middleware.

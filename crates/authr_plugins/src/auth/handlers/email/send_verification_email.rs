@@ -4,7 +4,7 @@ use uniroute::{HttpRequest, HttpResponse, StatusCode, extract};
 use utoipa::ToSchema;
 
 use authr_core::{
-    AuthrConfig, AuthrPool, crypto::generate_random_token, middleware::get_request_origin,
+    AuthrConfig, AuthrStore, crypto::generate_random_token, middleware::get_request_origin,
 };
 
 use super::VERIFICATION_PREFIX_EMAIL;
@@ -90,14 +90,14 @@ impl_auth_error_response!(SendVerificationEmailError);
 #[tracing::instrument(name = "send_verification_email", skip_all, err)]
 pub async fn send_verification_email<P>(
     req: HttpRequest,
-    store: extract::Data<AuthrPool<P>>,
+    store: extract::Data<AuthrStore<P>>,
     authr_cfg: extract::Data<AuthrConfig>,
     plugin_ctx: extract::Data<AuthPluginContext>,
     body: extract::Json<SendVerificationEmailRequest>,
 ) -> Result<HttpResponse, SendVerificationEmailError>
 where
     P: Send + Sync + 'static,
-    AuthrPool<P>: AuthDatabaseOperations,
+    AuthrStore<P>: AuthDatabaseOperations,
 {
     let plugin_cfg = &plugin_ctx.config;
     let body = body.into_inner();

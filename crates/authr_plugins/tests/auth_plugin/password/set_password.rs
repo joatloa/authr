@@ -1,7 +1,7 @@
 use std::{error::Error, sync::Arc};
 
 use authr_core::{
-    AuthrPool,
+    AuthrStore,
     crypto::{create_argon2, verify_password},
 };
 use authr_plugins::{
@@ -24,7 +24,7 @@ use crate::{
     utils::{
         fixtures::{seed_credential_account, seed_session, seed_user},
         log::init_tracing,
-        pool::execute_sql,
+        store::execute_sql,
     },
 };
 
@@ -66,10 +66,10 @@ async fn set_password_creates_credential_account() -> Result<(), Box<dyn Error +
         .auth_plugin()
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
-    let user = seed_user(pool, TEST_EMAIL).await;
-    let token = seed_session(pool, &user).await;
+    let user = seed_user(store, TEST_EMAIL).await;
+    let token = seed_session(store, &user).await;
 
     // ----- Execute
     let (status, body) = request_set_password(
@@ -86,7 +86,7 @@ async fn set_password_creates_credential_account() -> Result<(), Box<dyn Error +
     assert_eq!(body["status"], true);
 
     // Database - Account
-    let account = pool
+    let account = store
         .find_account_by_provider("credential", &user.id.to_string())
         .await?
         .unwrap();
@@ -105,10 +105,10 @@ async fn set_password_updates_existing_account_without_password()
         .auth_plugin()
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
-    let user = seed_user(pool, TEST_EMAIL).await;
-    let token = seed_session(pool, &user).await;
+    let user = seed_user(store, TEST_EMAIL).await;
+    let token = seed_session(store, &user).await;
     let account = Account::new_social(
         user.id,
         "credential".to_owned(),
@@ -120,7 +120,7 @@ async fn set_password_updates_existing_account_without_password()
         Some("scope".to_owned()),
         Some("id-token".to_owned()),
     );
-    pool.create_account(account).await?;
+    store.create_account(account).await?;
 
     // ----- Execute
     let (status, _) = request_set_password(
@@ -136,7 +136,7 @@ async fn set_password_updates_existing_account_without_password()
     assert_eq!(status, StatusCode::OK);
 
     // Database - Account
-    let account = pool
+    let account = store
         .find_account_by_provider("credential", &user.id.to_string())
         .await?
         .unwrap();
@@ -155,10 +155,10 @@ async fn set_password_stores_hashed_password() -> Result<(), Box<dyn Error + Sen
         .auth_plugin()
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
-    let user = seed_user(pool, TEST_EMAIL).await;
-    let token = seed_session(pool, &user).await;
+    let user = seed_user(store, TEST_EMAIL).await;
+    let token = seed_session(store, &user).await;
 
     // ----- Execute
     let (status, _) = request_set_password(
@@ -174,7 +174,7 @@ async fn set_password_stores_hashed_password() -> Result<(), Box<dyn Error + Sen
     assert_eq!(status, StatusCode::OK);
 
     // Database - Password
-    let account = pool
+    let account = store
         .find_account_by_provider("credential", &user.id.to_string())
         .await?
         .unwrap();
@@ -207,10 +207,10 @@ async fn set_password_rejects_disabled_email_password_auth()
         })
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
-    let user = seed_user(pool, TEST_EMAIL).await;
-    let token = seed_session(pool, &user).await;
+    let user = seed_user(store, TEST_EMAIL).await;
+    let token = seed_session(store, &user).await;
 
     // ----- Execute
     let (status, _) = request_set_password(
@@ -258,10 +258,10 @@ async fn set_password_rejects_invalid_new_password() -> Result<(), Box<dyn Error
         .auth_plugin()
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
-    let user = seed_user(pool, TEST_EMAIL).await;
-    let token = seed_session(pool, &user).await;
+    let user = seed_user(store, TEST_EMAIL).await;
+    let token = seed_session(store, &user).await;
 
     // ----- Execute
     let (status, _) =
@@ -283,11 +283,11 @@ async fn set_password_rejects_when_password_already_set() -> Result<(), Box<dyn 
         .auth_plugin()
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
-    let user = seed_user(pool, TEST_EMAIL).await;
-    seed_credential_account(pool, &user).await;
-    let token = seed_session(pool, &user).await;
+    let user = seed_user(store, TEST_EMAIL).await;
+    seed_credential_account(store, &user).await;
+    let token = seed_session(store, &user).await;
 
     // ----- Execute
     let (status, _) = request_set_password(
@@ -315,10 +315,10 @@ async fn set_password_returns_error_when_account_update_returns_none()
         .auth_plugin()
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
-    let user = seed_user(pool, TEST_EMAIL).await;
-    let token = seed_session(pool, &user).await;
+    let user = seed_user(store, TEST_EMAIL).await;
+    let token = seed_session(store, &user).await;
     let account = Account::new_social(
         user.id,
         "credential".to_owned(),
@@ -330,9 +330,9 @@ async fn set_password_returns_error_when_account_update_returns_none()
         None,
         None,
     );
-    pool.create_account(account).await?;
+    store.create_account(account).await?;
     execute_sql(
-        pool,
+        store,
         r#"
             CREATE TRIGGER remove_account_before_update
             BEFORE UPDATE ON "account"
@@ -368,11 +368,11 @@ async fn set_password_propagates_account_lookup_database_errors()
         .auth_plugin()
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
-    let user = seed_user(pool, TEST_EMAIL).await;
-    let token = seed_session(pool, &user).await;
-    execute_sql(pool, r#"DROP TABLE "account""#).await?;
+    let user = seed_user(store, TEST_EMAIL).await;
+    let token = seed_session(store, &user).await;
+    execute_sql(store, r#"DROP TABLE "account""#).await?;
 
     // ----- Execute
     let (status, _) = request_set_password(
@@ -398,12 +398,12 @@ async fn set_password_propagates_account_creation_database_errors()
         .auth_plugin()
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
-    let user = seed_user(pool, TEST_EMAIL).await;
-    let token = seed_session(pool, &user).await;
+    let user = seed_user(store, TEST_EMAIL).await;
+    let token = seed_session(store, &user).await;
     execute_sql(
-        pool,
+        store,
         r#"
             CREATE TRIGGER block_account_creation
             BEFORE INSERT ON "account"
@@ -438,10 +438,10 @@ async fn set_password_propagates_account_update_database_errors()
         .auth_plugin()
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
-    let user = seed_user(pool, TEST_EMAIL).await;
-    let token = seed_session(pool, &user).await;
+    let user = seed_user(store, TEST_EMAIL).await;
+    let token = seed_session(store, &user).await;
     let account = Account::new_social(
         user.id,
         "credential".to_owned(),
@@ -453,9 +453,9 @@ async fn set_password_propagates_account_update_database_errors()
         None,
         None,
     );
-    pool.create_account(account).await?;
+    store.create_account(account).await?;
     execute_sql(
-        pool,
+        store,
         r#"
             CREATE TRIGGER block_account_update
             BEFORE UPDATE ON "account"

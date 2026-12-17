@@ -3,7 +3,7 @@ use uniroute::{HttpRequest, HttpResponse, StatusCode, extract, header};
 use utoipa::ToSchema;
 
 use authr_core::{
-    AuthrConfig, AuthrPool, crypto::generate_random_token, middleware::get_request_origin,
+    AuthrConfig, AuthrStore, crypto::generate_random_token, middleware::get_request_origin,
 };
 use authr_oauth::{OAuthTransaction, generate_pkce_pair};
 
@@ -113,14 +113,14 @@ impl_auth_error_response!(SignInSocialError);
 )]
 pub async fn sign_in_social<P>(
     req: HttpRequest,
-    store: extract::Data<AuthrPool<P>>,
+    store: extract::Data<AuthrStore<P>>,
     authr_cfg: extract::Data<AuthrConfig>,
     plugin_ctx: extract::Data<AuthPluginContext>,
     body: extract::Json<SignInSocialRequest>,
 ) -> Result<HttpResponse, SignInSocialError>
 where
     P: Send + Sync + 'static,
-    AuthrPool<P>: AuthDatabaseOperations,
+    AuthrStore<P>: AuthDatabaseOperations,
 {
     // ----- Parse request
     let body = body.into_inner();

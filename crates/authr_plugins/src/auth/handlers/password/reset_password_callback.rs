@@ -4,7 +4,7 @@ use uniroute::{HttpRequest, HttpResponse, StatusCode, extract, header};
 use url::Url;
 use utoipa::ToSchema;
 
-use authr_core::{AuthrConfig, AuthrPool, middleware::get_request_origin};
+use authr_core::{AuthrConfig, AuthrStore, middleware::get_request_origin};
 
 use super::VERIFICATION_PREFIX_RESET_PASSWORD;
 use crate::auth::{
@@ -76,14 +76,14 @@ impl_auth_error_response!(ResetPasswordCallbackError);
 #[tracing::instrument(name = "reset_password_callback", skip_all, err)]
 pub async fn reset_password_callback<P>(
     req: HttpRequest,
-    store: extract::Data<AuthrPool<P>>,
+    store: extract::Data<AuthrStore<P>>,
     authr_cfg: extract::Data<AuthrConfig>,
     path: extract::Path<ResetPasswordCallbackPath>,
     query: extract::Query<ResetPasswordCallbackQuery>,
 ) -> Result<HttpResponse, ResetPasswordCallbackError>
 where
     P: Send + Sync + 'static,
-    AuthrPool<P>: AuthDatabaseOperations,
+    AuthrStore<P>: AuthDatabaseOperations,
 {
     let store = store.into_inner();
     let store = store.as_ref();

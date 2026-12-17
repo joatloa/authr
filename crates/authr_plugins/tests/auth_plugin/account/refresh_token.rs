@@ -1,6 +1,6 @@
 use std::error::Error;
 
-use authr_core::AuthrPool;
+use authr_core::AuthrStore;
 use authr_oauth::SocialProviders;
 use authr_plugins::{
     auth::{
@@ -64,8 +64,8 @@ async fn refresh_token_refreshes_account_tokens() -> Result<(), Box<dyn Error + 
     let response = sign_up(&router).await?;
     let token = response.token.unwrap();
 
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
-    let user = pool.find_user_by_email(TEST_EMAIL).await?.unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
+    let user = store.find_user_by_email(TEST_EMAIL).await?.unwrap();
     let account = Account::new_social(
         user.id,
         "test".to_owned(),
@@ -78,7 +78,7 @@ async fn refresh_token_refreshes_account_tokens() -> Result<(), Box<dyn Error + 
         None,
     );
     let account_id = account.id.to_string();
-    pool.create_account(account).await?;
+    store.create_account(account).await?;
 
     // ----- Execute
     let (status, body) =
@@ -94,7 +94,7 @@ async fn refresh_token_refreshes_account_tokens() -> Result<(), Box<dyn Error + 
     assert_eq!(body["scopes"], json!(["profile", "email"]));
 
     // Database - Account record
-    let account = pool.find_account_by_id(&account_id).await?.unwrap();
+    let account = store.find_account_by_id(&account_id).await?.unwrap();
     assert_eq!(account.access_token.as_deref(), Some("test-access-token"));
 
     // OAuth provider interaction
@@ -140,8 +140,8 @@ async fn refresh_token_rejects_account_owned_by_another_user()
     let response = sign_up(&router).await?;
     let token = response.token.unwrap();
 
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
-    let other = seed_user(pool, "other-refresh@example.com").await;
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
+    let other = seed_user(store, "other-refresh@example.com").await;
     let account = Account::new_social(
         other.id,
         "test".to_owned(),
@@ -154,7 +154,7 @@ async fn refresh_token_rejects_account_owned_by_another_user()
         None,
     );
     let account_id = account.id.to_string();
-    pool.create_account(account).await?;
+    store.create_account(account).await?;
 
     // ----- Execute
     let (status, _) =
@@ -166,7 +166,7 @@ async fn refresh_token_rejects_account_owned_by_another_user()
     assert_eq!(status, StatusCode::NOT_FOUND);
 
     // Database - Account record
-    assert!(pool.find_account_by_id(&account_id).await?.is_some());
+    assert!(store.find_account_by_id(&account_id).await?.is_some());
 
     Ok(())
 }
@@ -186,8 +186,8 @@ async fn refresh_token_parses_scopes() -> Result<(), Box<dyn Error + Send + Sync
     let response = sign_up(&router).await?;
     let token = response.token.unwrap();
 
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
-    let user = pool.find_user_by_email(TEST_EMAIL).await?.unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
+    let user = store.find_user_by_email(TEST_EMAIL).await?.unwrap();
     let account = Account::new_social(
         user.id,
         "test".to_owned(),
@@ -200,7 +200,7 @@ async fn refresh_token_parses_scopes() -> Result<(), Box<dyn Error + Send + Sync
         None,
     );
     let account_id = account.id.to_string();
-    pool.create_account(account).await?;
+    store.create_account(account).await?;
 
     // ----- Execute
     let (status, body) =
@@ -231,8 +231,8 @@ async fn refresh_token_returns_refreshed_access_token() -> Result<(), Box<dyn Er
     let response = sign_up(&router).await?;
     let token = response.token.unwrap();
 
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
-    let user = pool.find_user_by_email(TEST_EMAIL).await?.unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
+    let user = store.find_user_by_email(TEST_EMAIL).await?.unwrap();
     let account = Account::new_social(
         user.id,
         "test".to_owned(),
@@ -245,7 +245,7 @@ async fn refresh_token_returns_refreshed_access_token() -> Result<(), Box<dyn Er
         None,
     );
     let account_id = account.id.to_string();
-    pool.create_account(account).await?;
+    store.create_account(account).await?;
 
     // ----- Execute
     let (status, body) =
@@ -276,8 +276,8 @@ async fn refresh_token_returns_refresh_token_and_expiry() -> Result<(), Box<dyn 
     let response = sign_up(&router).await?;
     let token = response.token.unwrap();
 
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
-    let user = pool.find_user_by_email(TEST_EMAIL).await?.unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
+    let user = store.find_user_by_email(TEST_EMAIL).await?.unwrap();
     let account = Account::new_social(
         user.id,
         "test".to_owned(),
@@ -290,7 +290,7 @@ async fn refresh_token_returns_refresh_token_and_expiry() -> Result<(), Box<dyn 
         None,
     );
     let account_id = account.id.to_string();
-    pool.create_account(account).await?;
+    store.create_account(account).await?;
 
     // ----- Execute
     let (status, body) =
@@ -329,8 +329,8 @@ async fn refresh_token_returns_null_scopes_when_absent() -> Result<(), Box<dyn E
     let response = sign_up(&router).await?;
     let token = response.token.unwrap();
 
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
-    let user = pool.find_user_by_email(TEST_EMAIL).await?.unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
+    let user = store.find_user_by_email(TEST_EMAIL).await?.unwrap();
     let account = Account::new_social(
         user.id,
         "test".to_owned(),
@@ -343,7 +343,7 @@ async fn refresh_token_returns_null_scopes_when_absent() -> Result<(), Box<dyn E
         None,
     );
     let account_id = account.id.to_string();
-    pool.create_account(account).await?;
+    store.create_account(account).await?;
 
     // ----- Execute
     let (status, body) =
@@ -374,8 +374,8 @@ async fn refresh_token_propagates_refresh_errors() -> Result<(), Box<dyn Error +
     let response = sign_up(&router).await?;
     let token = response.token.unwrap();
 
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
-    let user = pool.find_user_by_email(TEST_EMAIL).await?.unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
+    let user = store.find_user_by_email(TEST_EMAIL).await?.unwrap();
     let account = Account::new_social(
         user.id,
         "test".to_owned(),
@@ -388,7 +388,7 @@ async fn refresh_token_propagates_refresh_errors() -> Result<(), Box<dyn Error +
         None,
     );
     let account_id = account.id.to_string();
-    pool.create_account(account).await?;
+    store.create_account(account).await?;
 
     // ----- Execute
     let (status, _) =
@@ -418,10 +418,10 @@ async fn refresh_token_rejects_missing_access_token_after_refresh()
         })
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
-    let user = seed_user(pool, TEST_EMAIL).await;
-    let token = seed_session(pool, &user).await;
+    let user = seed_user(store, TEST_EMAIL).await;
+    let token = seed_session(store, &user).await;
 
     let account = Account::new_social(
         user.id,
@@ -435,7 +435,7 @@ async fn refresh_token_rejects_missing_access_token_after_refresh()
         None,
     );
     let account_id = account.id.to_string();
-    pool.create_account(account).await?;
+    store.create_account(account).await?;
 
     // ----- Execute
     let (status, _) =

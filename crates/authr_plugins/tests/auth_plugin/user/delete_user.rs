@@ -1,6 +1,6 @@
 use std::{error::Error, sync::Arc};
 
-use authr_core::AuthrPool;
+use authr_core::AuthrStore;
 use authr_plugins::{
     auth::{
         database::operations::AuthDatabaseOperations,
@@ -27,7 +27,7 @@ use crate::{
         fixtures::{seed_credential_account, seed_session, seed_user},
         integrations::MockDeleteAccountVerificationSender,
         log::init_tracing,
-        pool::execute_sql,
+        store::execute_sql,
         requests::{assert_error_message, set_cookie},
     },
 };
@@ -71,10 +71,10 @@ async fn delete_user_rejects_disabled_feature() -> Result<(), Box<dyn Error + Se
         .auth_plugin()
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
-    let user = seed_user(pool, TEST_EMAIL).await;
-    let token = seed_session(pool, &user).await;
+    let user = seed_user(store, TEST_EMAIL).await;
+    let token = seed_session(store, &user).await;
 
     // ----- Execute
     let (status, _, body) = request_delete_user(&router, Some(&token), json!({})).await;
@@ -86,7 +86,7 @@ async fn delete_user_rejects_disabled_feature() -> Result<(), Box<dyn Error + Se
     assert_error_message(&body);
 
     // Database - User record
-    assert!(pool.find_user_by_email(TEST_EMAIL).await?.is_some());
+    assert!(store.find_user_by_email(TEST_EMAIL).await?.is_some());
 
     Ok(())
 }
@@ -103,10 +103,10 @@ async fn delete_user_rejects_missing_authenticated_session()
         })
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
-    let user = seed_user(pool, TEST_EMAIL).await;
-    seed_session(pool, &user).await;
+    let user = seed_user(store, TEST_EMAIL).await;
+    seed_session(store, &user).await;
 
     // ----- Execute
     let (status, _, body) = request_delete_user(&router, None, json!({})).await;
@@ -118,7 +118,7 @@ async fn delete_user_rejects_missing_authenticated_session()
     assert_eq!(body["message"], "Unauthorized");
 
     // Database - User record
-    assert!(pool.find_user_by_email(TEST_EMAIL).await?.is_some());
+    assert!(store.find_user_by_email(TEST_EMAIL).await?.is_some());
 
     Ok(())
 }
@@ -134,10 +134,10 @@ async fn delete_user_rejects_invalid_request_origin() -> Result<(), Box<dyn Erro
         })
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
-    let user = seed_user(pool, TEST_EMAIL).await;
-    let token = seed_session(pool, &user).await;
+    let user = seed_user(store, TEST_EMAIL).await;
+    let token = seed_session(store, &user).await;
 
     // ----- Execute
     let request = TestRequest::post()
@@ -153,7 +153,7 @@ async fn delete_user_rejects_invalid_request_origin() -> Result<(), Box<dyn Erro
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
 
     // Database - User record
-    assert!(pool.find_user_by_email(TEST_EMAIL).await?.is_some());
+    assert!(store.find_user_by_email(TEST_EMAIL).await?.is_some());
 
     Ok(())
 }
@@ -169,10 +169,10 @@ async fn delete_user_rejects_disallowed_callback_url() -> Result<(), Box<dyn Err
         })
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
-    let user = seed_user(pool, TEST_EMAIL).await;
-    let token = seed_session(pool, &user).await;
+    let user = seed_user(store, TEST_EMAIL).await;
+    let token = seed_session(store, &user).await;
 
     // ----- Execute
     let (status, _, body) = request_delete_user(
@@ -189,7 +189,7 @@ async fn delete_user_rejects_disallowed_callback_url() -> Result<(), Box<dyn Err
     assert_error_message(&body);
 
     // Database - User record
-    assert!(pool.find_user_by_email(TEST_EMAIL).await?.is_some());
+    assert!(store.find_user_by_email(TEST_EMAIL).await?.is_some());
 
     Ok(())
 }
@@ -207,11 +207,11 @@ async fn delete_user_verifies_supplied_password() -> Result<(), Box<dyn Error + 
         })
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
-    let user = seed_user(pool, TEST_EMAIL).await;
-    seed_credential_account(pool, &user).await;
-    let token = seed_session(pool, &user).await;
+    let user = seed_user(store, TEST_EMAIL).await;
+    seed_credential_account(store, &user).await;
+    let token = seed_session(store, &user).await;
 
     // ----- Execute
     let (status, _, body) =
@@ -224,7 +224,7 @@ async fn delete_user_verifies_supplied_password() -> Result<(), Box<dyn Error + 
     assert_eq!(body["success"], true);
 
     // Database - User record
-    assert!(pool.find_user_by_email(TEST_EMAIL).await?.is_none());
+    assert!(store.find_user_by_email(TEST_EMAIL).await?.is_none());
 
     Ok(())
 }
@@ -240,11 +240,11 @@ async fn delete_user_rejects_incorrect_password() -> Result<(), Box<dyn Error + 
         })
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
-    let user = seed_user(pool, TEST_EMAIL).await;
-    seed_credential_account(pool, &user).await;
-    let token = seed_session(pool, &user).await;
+    let user = seed_user(store, TEST_EMAIL).await;
+    seed_credential_account(store, &user).await;
+    let token = seed_session(store, &user).await;
 
     // ----- Execute
     let (status, _, body) =
@@ -257,7 +257,7 @@ async fn delete_user_rejects_incorrect_password() -> Result<(), Box<dyn Error + 
     assert_error_message(&body);
 
     // Database - User record
-    assert!(pool.find_user_by_email(TEST_EMAIL).await?.is_some());
+    assert!(store.find_user_by_email(TEST_EMAIL).await?.is_some());
 
     Ok(())
 }
@@ -274,10 +274,10 @@ async fn delete_user_rejects_password_without_credential_account()
         })
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
-    let user = seed_user(pool, TEST_EMAIL).await;
-    let token = seed_session(pool, &user).await;
+    let user = seed_user(store, TEST_EMAIL).await;
+    let token = seed_session(store, &user).await;
 
     // ----- Execute
     let (status, _, body) =
@@ -290,7 +290,7 @@ async fn delete_user_rejects_password_without_credential_account()
     assert_error_message(&body);
 
     // Database - User record
-    assert!(pool.find_user_by_id(&user.id.to_string()).await?.is_some());
+    assert!(store.find_user_by_id(&user.id.to_string()).await?.is_some());
 
     Ok(())
 }
@@ -307,15 +307,15 @@ async fn delete_user_rejects_password_without_password_hash()
         })
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
-    let user = seed_user(pool, TEST_EMAIL).await;
-    let token = seed_session(pool, &user).await;
+    let user = seed_user(store, TEST_EMAIL).await;
+    let token = seed_session(store, &user).await;
 
     // Credential account without a password hash
     let mut account = Account::new_credential(user.id, String::new());
     account.password_hash = None;
-    pool.create_account(account).await?;
+    store.create_account(account).await?;
 
     // ----- Execute
     let (status, _, body) =
@@ -328,7 +328,7 @@ async fn delete_user_rejects_password_without_password_hash()
     assert_error_message(&body);
 
     // Database - User record
-    assert!(pool.find_user_by_id(&user.id.to_string()).await?.is_some());
+    assert!(store.find_user_by_id(&user.id.to_string()).await?.is_some());
 
     Ok(())
 }
@@ -346,10 +346,10 @@ async fn delete_user_rejects_password_exceeding_maximum_length()
         })
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
-    let user = seed_user(pool, TEST_EMAIL).await;
-    let token = seed_session(pool, &user).await;
+    let user = seed_user(store, TEST_EMAIL).await;
+    let token = seed_session(store, &user).await;
 
     // ----- Execute
     let (status, _, body) =
@@ -362,7 +362,7 @@ async fn delete_user_rejects_password_exceeding_maximum_length()
     assert_error_message(&body);
 
     // Database - User record
-    assert!(pool.find_user_by_email(TEST_EMAIL).await?.is_some());
+    assert!(store.find_user_by_email(TEST_EMAIL).await?.is_some());
 
     Ok(())
 }
@@ -382,10 +382,10 @@ async fn delete_user_requires_fresh_session_when_password_omitted()
         })
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
-    let user = seed_user(pool, TEST_EMAIL).await;
-    let token = seed_session(pool, &user).await;
+    let user = seed_user(store, TEST_EMAIL).await;
+    let token = seed_session(store, &user).await;
 
     // Let the session age past the freshness window
     std::thread::sleep(std::time::Duration::from_millis(20));
@@ -400,7 +400,7 @@ async fn delete_user_requires_fresh_session_when_password_omitted()
     assert_error_message(&body);
 
     // Database - User record
-    assert!(pool.find_user_by_email(TEST_EMAIL).await?.is_some());
+    assert!(store.find_user_by_email(TEST_EMAIL).await?.is_some());
 
     Ok(())
 }
@@ -417,10 +417,10 @@ async fn delete_user_allows_fresh_session_without_password()
         })
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
-    let user = seed_user(pool, TEST_EMAIL).await;
-    let token = seed_session(pool, &user).await;
+    let user = seed_user(store, TEST_EMAIL).await;
+    let token = seed_session(store, &user).await;
 
     // ----- Execute
     let (status, _, body) = request_delete_user(&router, Some(&token), json!({})).await;
@@ -432,7 +432,7 @@ async fn delete_user_allows_fresh_session_without_password()
     assert_eq!(body["success"], true);
 
     // Database - User record
-    assert!(pool.find_user_by_email(TEST_EMAIL).await?.is_none());
+    assert!(store.find_user_by_email(TEST_EMAIL).await?.is_none());
 
     Ok(())
 }
@@ -450,11 +450,11 @@ async fn delete_user_does_not_require_fresh_session_when_password_supplied()
         })
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
-    let user = seed_user(pool, TEST_EMAIL).await;
-    seed_credential_account(pool, &user).await;
-    let token = seed_session(pool, &user).await;
+    let user = seed_user(store, TEST_EMAIL).await;
+    seed_credential_account(store, &user).await;
+    let token = seed_session(store, &user).await;
 
     // Let the session age past the freshness window
     std::thread::sleep(std::time::Duration::from_millis(20));
@@ -470,7 +470,7 @@ async fn delete_user_does_not_require_fresh_session_when_password_supplied()
     assert_eq!(body["success"], true);
 
     // Database - User record
-    assert!(pool.find_user_by_email(TEST_EMAIL).await?.is_none());
+    assert!(store.find_user_by_email(TEST_EMAIL).await?.is_none());
 
     Ok(())
 }
@@ -491,10 +491,10 @@ async fn delete_user_creates_verification_when_sender_configured()
         })
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
-    let user = seed_user(pool, TEST_EMAIL).await;
-    let token = seed_session(pool, &user).await;
+    let user = seed_user(store, TEST_EMAIL).await;
+    let token = seed_session(store, &user).await;
 
     // ----- Execute
     let (status, _, _) = request_delete_user(&router, Some(&token), json!({})).await;
@@ -511,7 +511,7 @@ async fn delete_user_creates_verification_when_sender_configured()
     // Database - Verification record
     let identifier = format!("{VERIFICATION_PREFIX_DELETE_USER}{}", sent.token);
     assert!(
-        pool.find_verification_by_identifier(&identifier)
+        store.find_verification_by_identifier(&identifier)
             .await?
             .is_some()
     );
@@ -533,11 +533,11 @@ async fn delete_user_stores_correct_verification_value() -> Result<(), Box<dyn E
         })
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
-    let user = seed_user(pool, TEST_EMAIL).await;
-    let token = seed_session(pool, &user).await;
-    let user = pool.find_user_by_email(TEST_EMAIL).await?.unwrap();
+    let user = seed_user(store, TEST_EMAIL).await;
+    let token = seed_session(store, &user).await;
+    let user = store.find_user_by_email(TEST_EMAIL).await?.unwrap();
 
     // ----- Execute
     let (status, _, _) = request_delete_user(&router, Some(&token), json!({})).await;
@@ -550,7 +550,7 @@ async fn delete_user_stores_correct_verification_value() -> Result<(), Box<dyn E
     // Database - Verification record
     let sent = sender.sent().expect("deletion email should be sent");
     let identifier = format!("{VERIFICATION_PREFIX_DELETE_USER}{}", sent.token);
-    let verification = pool
+    let verification = store
         .find_verification_by_identifier(&identifier)
         .await?
         .expect("verification should be stored");
@@ -573,10 +573,10 @@ async fn delete_user_builds_callback_url() -> Result<(), Box<dyn Error + Send + 
         })
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
-    let user = seed_user(pool, TEST_EMAIL).await;
-    let token = seed_session(pool, &user).await;
+    let user = seed_user(store, TEST_EMAIL).await;
+    let token = seed_session(store, &user).await;
 
     // ----- Execute
     let (status, _, _) = request_delete_user(
@@ -624,10 +624,10 @@ async fn delete_user_returns_verification_sent_response() -> Result<(), Box<dyn 
         })
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
-    let user = seed_user(pool, TEST_EMAIL).await;
-    let token = seed_session(pool, &user).await;
+    let user = seed_user(store, TEST_EMAIL).await;
+    let token = seed_session(store, &user).await;
 
     // ----- Execute
     let (status, headers, body) = request_delete_user(&router, Some(&token), json!({})).await;
@@ -643,8 +643,8 @@ async fn delete_user_returns_verification_sent_response() -> Result<(), Box<dyn 
     assert!(set_cookie(&headers).is_none());
 
     // Database - User and session records
-    assert!(pool.find_user_by_email(TEST_EMAIL).await?.is_some());
-    assert!(pool.find_session_by_token(&token).await?.is_some());
+    assert!(store.find_user_by_email(TEST_EMAIL).await?.is_some());
+    assert!(store.find_session_by_token(&token).await?.is_some());
 
     Ok(())
 }
@@ -663,10 +663,10 @@ async fn delete_user_removes_verification_when_email_delivery_fails()
         })
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
-    let user = seed_user(pool, TEST_EMAIL).await;
-    let token = seed_session(pool, &user).await;
+    let user = seed_user(store, TEST_EMAIL).await;
+    let token = seed_session(store, &user).await;
 
     // ----- Execute
     let (status, _, _) = request_delete_user(&router, Some(&token), json!({})).await;
@@ -682,7 +682,7 @@ async fn delete_user_removes_verification_when_email_delivery_fails()
         .expect("sender should receive the attempted email");
     let identifier = format!("{VERIFICATION_PREFIX_DELETE_USER}{}", sent.token);
     assert!(
-        pool.find_verification_by_identifier(&identifier)
+        store.find_verification_by_identifier(&identifier)
             .await?
             .is_none()
     );
@@ -704,10 +704,10 @@ async fn delete_user_returns_delivery_error_when_email_fails()
         })
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
-    let user = seed_user(pool, TEST_EMAIL).await;
-    let token = seed_session(pool, &user).await;
+    let user = seed_user(store, TEST_EMAIL).await;
+    let token = seed_session(store, &user).await;
 
     // ----- Execute
     let (status, headers, body) = request_delete_user(&router, Some(&token), json!({})).await;
@@ -722,7 +722,7 @@ async fn delete_user_returns_delivery_error_when_email_fails()
     assert!(set_cookie(&headers).is_none());
 
     // Database - User record
-    assert!(pool.find_user_by_email(TEST_EMAIL).await?.is_some());
+    assert!(store.find_user_by_email(TEST_EMAIL).await?.is_some());
 
     Ok(())
 }
@@ -740,10 +740,10 @@ async fn delete_user_deletes_account_immediately() -> Result<(), Box<dyn Error +
         })
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
-    let user = seed_user(pool, TEST_EMAIL).await;
-    let token = seed_session(pool, &user).await;
+    let user = seed_user(store, TEST_EMAIL).await;
+    let token = seed_session(store, &user).await;
 
     // ----- Execute
     let (status, _, body) = request_delete_user(&router, Some(&token), json!({})).await;
@@ -757,9 +757,9 @@ async fn delete_user_deletes_account_immediately() -> Result<(), Box<dyn Error +
 
     // Database - User, account and session records
     let user_id = user.id.to_string();
-    assert!(pool.find_user_by_id(&user_id).await?.is_none());
-    assert!(pool.find_accounts_by_user_id(&user_id).await?.is_empty());
-    assert!(pool.find_session_by_token(&token).await?.is_none());
+    assert!(store.find_user_by_id(&user_id).await?.is_none());
+    assert!(store.find_accounts_by_user_id(&user_id).await?.is_empty());
+    assert!(store.find_session_by_token(&token).await?.is_none());
 
     Ok(())
 }
@@ -776,10 +776,10 @@ async fn delete_user_deletes_account_immediately_when_no_sender()
         })
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
-    let user = seed_user(pool, TEST_EMAIL).await;
-    let token = seed_session(pool, &user).await;
+    let user = seed_user(store, TEST_EMAIL).await;
+    let token = seed_session(store, &user).await;
 
     // ----- Execute
     let (status, _, _) = request_delete_user(
@@ -795,7 +795,7 @@ async fn delete_user_deletes_account_immediately_when_no_sender()
     assert_eq!(status, StatusCode::OK);
 
     // Database - User record
-    assert!(pool.find_user_by_email(TEST_EMAIL).await?.is_none());
+    assert!(store.find_user_by_email(TEST_EMAIL).await?.is_none());
 
     Ok(())
 }
@@ -812,10 +812,10 @@ async fn delete_user_clears_session_cookie_after_immediate_deletion()
         })
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
-    let user = seed_user(pool, TEST_EMAIL).await;
-    let token = seed_session(pool, &user).await;
+    let user = seed_user(store, TEST_EMAIL).await;
+    let token = seed_session(store, &user).await;
 
     // ----- Execute
     let (status, headers, _) = request_delete_user(&router, Some(&token), json!({})).await;
@@ -847,12 +847,12 @@ async fn delete_user_propagates_account_lookup_errors() -> Result<(), Box<dyn Er
         })
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
-    let user = seed_user(pool, TEST_EMAIL).await;
-    let token = seed_session(pool, &user).await;
+    let user = seed_user(store, TEST_EMAIL).await;
+    let token = seed_session(store, &user).await;
 
-    execute_sql(pool, r#"DROP TABLE "account""#).await?;
+    execute_sql(store, r#"DROP TABLE "account""#).await?;
 
     // ----- Execute
     let (status, _, body) =
@@ -881,12 +881,12 @@ async fn delete_user_propagates_verification_storage_errors()
         })
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
-    let user = seed_user(pool, TEST_EMAIL).await;
-    let token = seed_session(pool, &user).await;
+    let user = seed_user(store, TEST_EMAIL).await;
+    let token = seed_session(store, &user).await;
 
-    execute_sql(pool, r#"DROP TABLE "verification""#).await?;
+    execute_sql(store, r#"DROP TABLE "verification""#).await?;
 
     // ----- Execute
     let (status, _, body) = request_delete_user(&router, Some(&token), json!({})).await;
@@ -914,12 +914,12 @@ async fn delete_user_propagates_user_deletion_errors() -> Result<(), Box<dyn Err
         })
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
-    let user = seed_user(pool, TEST_EMAIL).await;
-    let token = seed_session(pool, &user).await;
+    let user = seed_user(store, TEST_EMAIL).await;
+    let token = seed_session(store, &user).await;
 
-    execute_sql(pool, BLOCK_USER_DELETION).await?;
+    execute_sql(store, BLOCK_USER_DELETION).await?;
 
     // ----- Execute
     let (status, headers, body) = request_delete_user(&router, Some(&token), json!({})).await;
@@ -934,7 +934,7 @@ async fn delete_user_propagates_user_deletion_errors() -> Result<(), Box<dyn Err
     assert!(set_cookie(&headers).is_none());
 
     // Database - User record
-    assert!(pool.find_user_by_email(TEST_EMAIL).await?.is_some());
+    assert!(store.find_user_by_email(TEST_EMAIL).await?.is_some());
 
     Ok(())
 }

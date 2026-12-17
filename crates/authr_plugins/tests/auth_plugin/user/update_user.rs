@@ -1,6 +1,6 @@
 use std::error::Error;
 
-use authr_core::AuthrPool;
+use authr_core::AuthrStore;
 use authr_plugins::{
     auth::{
         cookies::SESSION_COOKIE_NAME, database::operations::AuthDatabaseOperations,
@@ -62,10 +62,10 @@ async fn update_user_updates_name() -> Result<(), Box<dyn Error + Send + Sync>> 
         .auth_plugin()
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
-    let user = seed_user(pool, TEST_EMAIL).await;
-    let token = seed_session(pool, &user).await;
+    let user = seed_user(store, TEST_EMAIL).await;
+    let token = seed_session(store, &user).await;
 
     // ----- Execute
     let (status, body) =
@@ -78,7 +78,7 @@ async fn update_user_updates_name() -> Result<(), Box<dyn Error + Send + Sync>> 
     assert_eq!(body["user"]["name"], "Updated User");
 
     // Database - User record
-    let user = pool.find_user_by_email(TEST_EMAIL).await?.unwrap();
+    let user = store.find_user_by_email(TEST_EMAIL).await?.unwrap();
     assert_eq!(user.name, "Updated User");
 
     Ok(())
@@ -93,10 +93,10 @@ async fn update_user_updates_image() -> Result<(), Box<dyn Error + Send + Sync>>
         .auth_plugin()
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
-    let user = seed_user(pool, TEST_EMAIL).await;
-    let token = seed_session(pool, &user).await;
+    let user = seed_user(store, TEST_EMAIL).await;
+    let token = seed_session(store, &user).await;
 
     // ----- Execute
     let (status, body) = request_update_user(
@@ -113,7 +113,7 @@ async fn update_user_updates_image() -> Result<(), Box<dyn Error + Send + Sync>>
     assert_eq!(body["user"]["image"], "https://example.com/avatar.png");
 
     // Database - User record
-    let user = pool.find_user_by_email(TEST_EMAIL).await?.unwrap();
+    let user = store.find_user_by_email(TEST_EMAIL).await?.unwrap();
     assert_eq!(
         user.image.as_deref(),
         Some("https://example.com/avatar.png")
@@ -131,10 +131,10 @@ async fn update_user_removes_image_when_null() -> Result<(), Box<dyn Error + Sen
         .auth_plugin()
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
-    let user = seed_user(pool, TEST_EMAIL).await;
-    let token = seed_session(pool, &user).await;
+    let user = seed_user(store, TEST_EMAIL).await;
+    let token = seed_session(store, &user).await;
 
     let (seed_status, _) = request_update_user(
         &router,
@@ -154,7 +154,7 @@ async fn update_user_removes_image_when_null() -> Result<(), Box<dyn Error + Sen
     assert!(body["user"]["image"].is_null());
 
     // Database - User record
-    let user = pool.find_user_by_email(TEST_EMAIL).await?.unwrap();
+    let user = store.find_user_by_email(TEST_EMAIL).await?.unwrap();
     assert_eq!(user.image, None);
 
     Ok(())
@@ -169,10 +169,10 @@ async fn update_user_preserves_image_when_omitted() -> Result<(), Box<dyn Error 
         .auth_plugin()
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
-    let user = seed_user(pool, TEST_EMAIL).await;
-    let token = seed_session(pool, &user).await;
+    let user = seed_user(store, TEST_EMAIL).await;
+    let token = seed_session(store, &user).await;
 
     let image = "https://example.com/avatar.png";
 
@@ -191,7 +191,7 @@ async fn update_user_preserves_image_when_omitted() -> Result<(), Box<dyn Error 
     assert_eq!(body["user"]["image"], image);
 
     // Database - User record
-    let user = pool.find_user_by_email(TEST_EMAIL).await?.unwrap();
+    let user = store.find_user_by_email(TEST_EMAIL).await?.unwrap();
     assert_eq!(user.image.as_deref(), Some(image));
 
     Ok(())
@@ -206,10 +206,10 @@ async fn update_user_updates_name_and_image_together() -> Result<(), Box<dyn Err
         .auth_plugin()
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
-    let user = seed_user(pool, TEST_EMAIL).await;
-    let token = seed_session(pool, &user).await;
+    let user = seed_user(store, TEST_EMAIL).await;
+    let token = seed_session(store, &user).await;
 
     // ----- Execute
     let (status, body) = request_update_user(
@@ -227,7 +227,7 @@ async fn update_user_updates_name_and_image_together() -> Result<(), Box<dyn Err
     assert_eq!(body["user"]["image"], "https://example.com/new.png");
 
     // Database - User record
-    let user = pool.find_user_by_email(TEST_EMAIL).await?.unwrap();
+    let user = store.find_user_by_email(TEST_EMAIL).await?.unwrap();
     assert_eq!(user.name, "Updated User");
     assert_eq!(user.image.as_deref(), Some("https://example.com/new.png"));
 
@@ -245,10 +245,10 @@ async fn update_user_rejects_empty_update() -> Result<(), Box<dyn Error + Send +
         .auth_plugin()
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
-    let user = seed_user(pool, TEST_EMAIL).await;
-    let token = seed_session(pool, &user).await;
+    let user = seed_user(store, TEST_EMAIL).await;
+    let token = seed_session(store, &user).await;
 
     // ----- Execute
     let (status, body) = request_update_user(&router, Some(&token), json!({})).await;
@@ -271,10 +271,10 @@ async fn update_user_rejects_invalid_name() -> Result<(), Box<dyn Error + Send +
         .auth_plugin()
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
-    let user = seed_user(pool, TEST_EMAIL).await;
-    let token = seed_session(pool, &user).await;
+    let user = seed_user(store, TEST_EMAIL).await;
+    let token = seed_session(store, &user).await;
 
     // ----- Execute
     let (status, body) = request_update_user(&router, Some(&token), json!({"name": "   "})).await;
@@ -297,10 +297,10 @@ async fn update_user_accepts_valid_name() -> Result<(), Box<dyn Error + Send + S
         .auth_plugin()
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
-    let user = seed_user(pool, TEST_EMAIL).await;
-    let token = seed_session(pool, &user).await;
+    let user = seed_user(store, TEST_EMAIL).await;
+    let token = seed_session(store, &user).await;
 
     // ----- Execute
     let (status, body) =
@@ -350,10 +350,10 @@ async fn update_user_returns_updated_user() -> Result<(), Box<dyn Error + Send +
         .auth_plugin()
         .build()
         .await?;
-    let pool = router.get_app_data::<AuthrPool<SqlxPool>>().unwrap();
+    let store = router.get_app_data::<AuthrStore<SqlxPool>>().unwrap();
 
-    let user = seed_user(pool, TEST_EMAIL).await;
-    let token = seed_session(pool, &user).await;
+    let user = seed_user(store, TEST_EMAIL).await;
+    let token = seed_session(store, &user).await;
 
     // ----- Execute
     let (status, body) =

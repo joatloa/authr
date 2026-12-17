@@ -1,6 +1,6 @@
 use std::error::Error;
 
-use authr_core::AuthrPool;
+use authr_core::AuthrStore;
 use chrono::{Duration, Utc};
 use uniroute::Extensions;
 use uuid::Uuid;
@@ -39,7 +39,7 @@ pub fn session_lifetime(plugin_cfg: &AuthPluginConfig, remember_me: bool) -> Dur
 ///
 /// Returns `None` if the session no longer exists or has expired.
 pub async fn refresh_session<P>(
-    store: &AuthrPool<P>,
+    store: &AuthrStore<P>,
     mut session: Session,
     disable_refresh: bool,
     update_age: Duration,
@@ -47,7 +47,7 @@ pub async fn refresh_session<P>(
 ) -> Result<Option<(Session, bool)>, AuthUtilityError>
 where
     P: Send + Sync + 'static,
-    AuthrPool<P>: AuthDatabaseOperations,
+    AuthrStore<P>: AuthDatabaseOperations,
 {
     let now = Utc::now();
 
@@ -119,14 +119,14 @@ pub fn ensure_fresh_session(
 /// - Not be expired.
 /// - Be within the configured session freshness window.
 pub async fn validate_link_session<P>(
-    store: &AuthrPool<P>,
+    store: &AuthrStore<P>,
     plugin_cfg: &AuthPluginConfig,
     user_id: Uuid,
     session_id: Uuid,
 ) -> Result<Session, AuthUtilityError>
 where
     P: Send + Sync + 'static,
-    AuthrPool<P>: AuthDatabaseOperations,
+    AuthrStore<P>: AuthDatabaseOperations,
 {
     let now = Utc::now();
 
@@ -157,13 +157,13 @@ where
 /// no longer exists. Expired and orphaned sessions are deleted from storage.
 #[tracing::instrument(target = "middleware::session::resolve_session", skip_all, err)]
 pub async fn resolve_session<P>(
-    store: &AuthrPool<P>,
+    store: &AuthrStore<P>,
     cfg: &AuthPluginConfig,
     session_token: &str,
 ) -> Result<Option<AuthenticatedSession>, Box<dyn Error>>
 where
     P: Send + Sync + 'static,
-    AuthrPool<P>: AuthDatabaseOperations,
+    AuthrStore<P>: AuthDatabaseOperations,
 {
     // ----- Find Session
     let Some(session) = store.find_session_by_token(session_token).await? else {
